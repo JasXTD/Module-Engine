@@ -1,0 +1,7 @@
+{
+  "browser": "firefox",
+  "success": false,
+  "checks": 71,
+  "error": "AssertionError [ERR_ASSERTION]: Navigation has no uncaught browser errors\n    at check (C:\\Projects\\BlockAds\\tests\\userscripts-firefox.cjs:48:44)\n    at Object.runNavigation (C:\\Projects\\BlockAds\\tests\\navigation-browser.cjs:170:5)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async C:\\Projects\\BlockAds\\tests\\userscripts-firefox.cjs:91:7",
+  "evidence": "C:\\LocalProfile\\AppData\\Local\\Temp\\module-engine-userscripts-firefox-ru0MUe\\evidence.json"
+}
