@@ -2210,7 +2210,7 @@ test('update checks start only from the extension interface, share one run, and 
 // One signed project feed with edited publisher fixtures.
 const listFixture = require('./community-update-fixture.cjs');
 const LIST_SOURCE = 'https://project.example/rules/';
-const NEWER = '202611171200';
+const NEWER = listFixture.easyListVersion(1);
 const listKey = keyPair();
 let defaultListFeed;
 function listHarness({ initial = {}, limit = 5000, now = AFTER_REVIEW, files, session = {}, key = listKey } = {}) {
@@ -2260,7 +2260,7 @@ test('a new install updates its filter lists as a change from the bundled rules,
   assert.deepEqual(disabledRules(h), [1, listFixture.removedSingle.id], 'the bundled rules the new list dropped are switched off');
   assert.deepEqual(state.communityStatus.lists.map(list => list.id), ['easylist', 'easylist-china', 'ublock-filters']);
   assert.equal(h.state.listRequests.some(({ url }) => !url.startsWith(LIST_SOURCE)), false);
-  assert.equal(state.communityStatus.lists[2].lastModified, '19 Nov 2026 02:49 UTC');
+  assert.equal(state.communityStatus.lists[2].lastModified, listFixture.ublockModified);
   assert.deepEqual(listRules(h).map(rule => rule.id), [1000001, 1000002, 1000003]);
   assert.ok(h.state.enabled.includes('community_ruleset'), 'the bundled ruleset stays on beside the change');
   const frame = { id: 'test', url: 'https://www.example.com/', tab: { id: 1, url: 'https://www.example.com/' } };
@@ -2340,7 +2340,7 @@ test('wrong keys, corrupt files, older revisions, version downgrades and truncat
 });
 
 test('a signed uBlock-only change, a changed generic selector and the native Ads switch work independently', async () => {
-  const ublock = listFixture.snapshot('ublock-filters').replace(/^! Last modified: .*$/m, '! Last modified: 01 Dec 2026 01:00 UTC') +
+  const ublock = listFixture.snapshot('ublock-filters') +
     '\n||ublock-refresh.example^\n##.new-generic-ad\nexample.com##.new-ublock-ad\n';
   const core = JSON.parse(listFixture.asset('ads.json'));
   core.push({ id: 210000, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||new-core.example^' } });
@@ -2453,7 +2453,7 @@ test('a change the browser refuses is removed again, keeping the lists that work
   await listsSettled(h);
   const installed = clone(h.state.storage.communityUpdate), dynamic = clone(h.state.dynamic), disabled = disabledRules(h);
   h.server.files = listFixture.feed(listKey, { revision: JSON.parse(installed.signedManifest).payload.revision + 1,
-    texts: { easylist: listFixture.upstream('easylist', { version: '202611180300', changes: false }) } });
+    texts: { easylist: listFixture.upstream('easylist', { version: listFixture.easyListVersion(2), changes: false }) } });
   h.state.faults.staticRules = 1;
   const result = await listCheck(h);
   assert.match(result.communityStatus.updates.error, /^The new lists could not be used\. Changes were not applied\. (Error: )?Injected staticRules failure/);

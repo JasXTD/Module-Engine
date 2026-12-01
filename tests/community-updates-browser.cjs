@@ -15,7 +15,7 @@ const { files: extensionFiles } = require('../scripts/extension-files.cjs');
 const fixture = require('./community-update-fixture.cjs');
 const root = path.resolve(__dirname, '..');
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-const NEWER = '202611171200';
+const NEWER = fixture.easyListVersion(1);
 
 (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-list-updates-${browserName}-`));
@@ -107,7 +107,8 @@ const NEWER = '202611171200';
     const text = id => browser.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`, lists);
     await until('My lists to show the updated lists', async () => (await text('filterListsStatus')).includes('updated: 2 bundled rules switched off, 3 added'));
     check((await text('filterListsStatus')).startsWith(`EasyList ${NEWER}, EasyList China`), 'My lists names the versions in use');
-    check((await text('filterListsStatus')).includes(' and uBlock filters of 19 Nov 2026 · '), 'My lists dates the bundled uBlock filters');
+    const ublockDate = fixture.ublockModified.split(' ').slice(0, 3).join(' ');
+    check((await text('filterListsStatus')).includes(` and uBlock filters of ${ublockDate} · `), 'My lists dates the bundled uBlock filters');
     check((await text('filterListsCheck')).includes('installed newer lists'), 'My lists reports the installed update');
     check(await browser.evaluate("document.getElementById('communityListUpdates').checked", lists), 'My lists shows automatic updates on');
     const point = await browser.evaluate("(() => { const node = document.getElementById('checkFilterLists'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled }; })()", lists);
