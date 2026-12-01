@@ -1,9 +1,9 @@
 [Adblock Plus 2.0]
-! Version: 202612012305
+! Version: 202612012325
 ! Title: EasyList
-! Last modified: 01 Dec 2026 23:05 UTC
+! Last modified: 01 Dec 2026 23:25 UTC
 ! Expires: 4 days (update frequency)
-! Commit: 6f38cfc5a5b530ffbf8804a40df50804191e6390
+! Commit: 14225d61e8ebbebba59368417716abf88f43fff5
 ! *** easylist:template_header.txt ***
 ! 
 ! Please report any unblocked adverts or problems
@@ -27628,6 +27628,7 @@ browsershots.org#@#.advert_area
 ||everyview.info^
 ||evetideparodos.com^
 ||eviafiegoxsru.space^
+||evibremjmmsaa.space^
 ||evicdfiftovcs.space^
 ||evidentlystraighteneddecimal.com^
 ||evilexchanged.com^
@@ -43641,6 +43642,7 @@ browsershots.org#@#.advert_area
 ||playerhq.co^
 ||playerseo.club^
 ||playful-unit.pro^
+||playfulglove.com^
 ||playfulharbor.info^
 ||playhere.win^
 ||playhubconnect.com^
@@ -47241,6 +47243,7 @@ browsershots.org#@#.advert_area
 ||rqlimwprbnyah.website^
 ||rqlvvvpmmbexb.online^
 ||rqmgessslopfy.online^
+||rqpxdrkmwqjdl.space^
 ||rqqimwqpigpqa.site^
 ||rqrrujuxzpety.site^
 ||rqrscydbsjldb.website^
@@ -56221,6 +56224,7 @@ browsershots.org#@#.advert_area
 ||wusvbivefsvez.site^
 ||wuudbopbvctce.online^
 ||wuujae.com^
+||wuutgasqydwms.space^
 ||wuvkwkiouzhkv.website^
 ||wuvudpywmvqoo.online^
 ||wuvvpfgbqlfxy.site^
