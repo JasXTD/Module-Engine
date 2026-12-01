@@ -22,14 +22,17 @@ function Snapshot {
 & $builder -OutputDirectory $output
 $baseline = Snapshot
 $catalog = $original | ConvertFrom-Json -AsHashtable
-$result = Read-ThreatReportCatalog (Join-Path $root 'lists/reported-threats.json') ([DateTimeOffset]'2026-10-18T04:00:00Z')
-Assert-True ($result.Rules.Count -eq 24) '24 independently dated exact hosts'
-Assert-True ($result.Policy.expiresAt -ceq '2027-02-28T00:00:00Z') '180 days from conservative September 1 floor'
+$reviewDate = [DateTimeOffset]::ParseExact($catalog.reviewedOn,'yyyy-MM-dd',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal)
+$result = Read-ThreatReportCatalog (Join-Path $root 'lists/reported-threats.json') $reviewDate
+Assert-True ($result.Rules.Count -eq $catalog.domains.Count) 'one exact rule per reviewed host'
+$earliest = @($catalog.domains.observedOn | ForEach-Object { if ($_.Length -eq 7) { "$_-01" } else { $_ } } | Sort-Object)[0]
+$expectedExpiry = ([datetime]::ParseExact($earliest,'yyyy-MM-dd',[cultureinfo]::InvariantCulture)).AddDays(180).ToString('yyyy-MM-dd') + 'T00:00:00Z'
+Assert-True ($result.Policy.expiresAt -ceq $expectedExpiry) '180 days from the earliest observed date, flooring month-only evidence'
 $display = Get-Content -LiteralPath (Join-Path $output 'threat-evidence.json') -Raw | ConvertFrom-Json -AsHashtable
-Assert-True ($display.schemaVersion -eq 1 -and $display.catalog.domains.Count -eq 24) 'display bundle contains only validated reported hosts'
+Assert-True ($display.schemaVersion -eq 1 -and $display.catalog.domains.Count -eq $catalog.domains.Count) 'display bundle contains all validated reported hosts'
 Assert-True ($display.rulesSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $output 'threats.json')).Hash.ToLowerInvariant()) 'display bundle binds the exact published rule bytes'
 Assert-True ($display.policySha256 -ceq (Get-FileHash -LiteralPath (Join-Path $output 'threat-policy.json')).Hash.ToLowerInvariant()) 'display bundle binds the exact published policy bytes'
-Assert-True ($display.catalog.domains[0].observedOn -ceq $catalog.domains[0].observedOn) 'display retains month-only precision'
+Assert-True (($display.catalog.domains.observedOn -join ',') -ceq ($catalog.domains.observedOn -join ',')) 'display preserves every observation date and its source precision'
 $unverified = (Read-ReviewedDomainCatalog (Join-Path $root 'lists/reviewed-domains.json')).Domains | Where-Object category -CEQ 'unverified'
 foreach ($entry in $unverified) { Assert-True ($entry.domain -cnotin $catalog.domains.host) 'legacy unverified records remain excluded' }
 for ($i = 0; $i -lt $result.Rules.Count; $i++) {
@@ -48,9 +51,9 @@ foreach ($fault in @('undated','future-observation','invalid-date','old-at-revie
     $fixture = $original | ConvertFrom-Json -AsHashtable
     switch ($fault) {
         'undated' { $fixture.domains[0].observedOn = '' }
-        'future-observation' { $fixture.domains[0].observedOn = '2026-09-10' }
+        'future-observation' { $fixture.domains[0].observedOn = $reviewDate.AddDays(1).ToString('yyyy-MM-dd') }
         'invalid-date' { $fixture.domains[0].observedOn = '2026-09-31' }
-        'old-at-review' { $fixture.domains[0].observedOn = '2026-01' }
+        'old-at-review' { $fixture.domains[0].observedOn = $reviewDate.AddDays(-180).ToString('yyyy-MM-dd') }
         'future-review' { $fixture.reviewedOn = '2099-01-01' }
         'bad-policy' { $fixture.maxAgeDays = 365 }
         'old-policy' { $fixture.maxAgeDays = 90 }
@@ -80,7 +83,10 @@ foreach ($fault in @('undated','future-observation','invalid-date','old-at-revie
 # The 180-day window: an observation 179 days before review is accepted, and one
 # exactly 180 days before review is already stale.
 $edge = $original | ConvertFrom-Json -AsHashtable
+$edge.reviewedOn = '2026-10-18'
 $edge.domains = @($edge.domains[0])
+$edge.sources = @($edge.sources | Where-Object { $_.id -ceq $edge.domains[0].sourceId })
+$edge.sources[0].publishedOn = '2026-09-09'
 $edge.domains[0].observedOn = '2026-04-22'
 [IO.File]::WriteAllText($fixturePath, ($edge | ConvertTo-Json -Depth 10))
 $inside = Read-ThreatReportCatalog $fixturePath ([DateTimeOffset]'2026-10-18T04:00:00Z')
@@ -91,6 +97,6 @@ $stale = $false
 try { $null = Read-ThreatReportCatalog $fixturePath ([DateTimeOffset]'2026-10-18T04:00:00Z') } catch { $stale = $true }
 Assert-True $stale 'observation exactly 180 days before review is stale'
 # A later rebuild cannot launder evidence age. The runtime must retire this bundle.
-$late = Read-ThreatReportCatalog (Join-Path $root 'lists/reported-threats.json') ([DateTimeOffset]'2027-03-01T00:00:00Z')
+$late = Read-ThreatReportCatalog (Join-Path $root 'lists/reported-threats.json') ($reviewDate.AddDays(181))
 Assert-True ($late.Policy.expiresAt -ceq $result.Policy.expiresAt) 'rebuild does not extend expiry'
 Write-Host "PASS: $script:checks threat evidence/build assertions. Isolated fixture directory: $temporary"

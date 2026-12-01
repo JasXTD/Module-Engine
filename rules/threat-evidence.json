@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "rulesSha256": "80cd5a22894719b1cdb9d9780b870a735121f5c6b31c3b3b6484a4e4029b1dac",
-  "policySha256": "977446804c449600d26ca20478c850e55af18c688f65a8d71c288dcbf022c4e5",
+  "rulesSha256": "156fe563e131fdf84de48942810fdddf941715ecc5b560ffd66d6d1582a1dc06",
+  "policySha256": "59c0bf1293f8b1fb4c17891d8ab634dd0efb9ae2860233bb1e2f9bddf38b10cc",
   "catalog": {
     "schemaVersion": 1,
     "reviewKind": "passive-dated-threat-reports",
-    "reviewedOn": "2026-10-18",
+    "reviewedOn": "2026-12-01",
     "maxAgeDays": 180,
     "sources": [
       {
@@ -19,6 +19,12 @@
         "publisher": "Volexity",
         "url": "https://www.volexity.com/blog/2026/09/09/mind-the-patch-gap-multiple-chinese-threat-actors-chain-0-day-exploits-in-chrome-windows/",
         "publishedOn": "2026-09-09"
+      },
+      {
+        "id": "volexity-patch-gap-2",
+        "publisher": "Volexity",
+        "url": "https://www.volexity.com/blog/2026/09/21/mind-the-patch-gap-part-2-fake-websites-used-to-deploy-chrome-windows-0-day-exploits/",
+        "publishedOn": "2026-09-21"
       }
     ],
     "domains": [
@@ -213,6 +219,22 @@
         "observedOn": "2026-09-02",
         "role": "exploit-delivery",
         "section": "Network Indicators; September campaign"
+      },
+      {
+        "host": "americanprgoress.top",
+        "match": "exact",
+        "sourceId": "volexity-patch-gap-2",
+        "observedOn": "2026-09",
+        "role": "malware-delivery",
+        "section": "UTA0565 September 3–4 campaigns, final payload download"
+      },
+      {
+        "host": "thecovnresation.com",
+        "match": "exact",
+        "sourceId": "volexity-patch-gap-2",
+        "observedOn": "2026-09",
+        "role": "malware-c2",
+        "section": "UTA0565 September 3–4 campaigns, CLEANGULP C2 traffic"
       }
     ]
   }

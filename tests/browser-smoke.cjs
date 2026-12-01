@@ -67,6 +67,13 @@ async function chromium(extension, profile, denyPort, { headless = true, network
   // Edge may exit its launcher and relaunch for Windows compatibility handling.
   // A pipe belongs to the exited launcher; a loopback endpoint survives relaunch.
   const useSocket = browserName === 'edge';
+  const endpointFile = path.join(profile, 'DevToolsActivePort');
+  // This harness owns the disposable profile. Remove its previous endpoint
+  // before launch so polling cannot hold the old file open while Edge replaces it.
+  if (useSocket) {
+    try { await fs.unlink(endpointFile); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   const child = spawn(executable, [
     ...(headless ? ['--headless=new'] : ['--window-size=1280,900']),
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
@@ -144,11 +151,14 @@ async function chromium(extension, profile, denyPort, { headless = true, network
       for (let i = 0; i < 200; i++) {
         if (spawnError) throw spawnError;
         try {
-          const lines = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
-          if (!/^\d+$/.test(lines[0]) || Number(lines[0]) < 1 || Number(lines[0]) > 65535 ||
-              !/^\/devtools\/browser\/[a-z0-9-]+$/.test(lines[1])) throw new Error('Invalid private debugging endpoint');
-          endpoint = `ws://127.0.0.1:${lines[0]}${lines[1]}`;
-          break;
+          const published = await fs.readFile(endpointFile, 'utf8');
+          if (published.trim()) {
+            const lines = published.trim().split(/\r?\n/);
+            if (!/^\d+$/.test(lines[0]) || Number(lines[0]) < 1 || Number(lines[0]) > 65535 ||
+                !/^\/devtools\/browser\/[a-z0-9-]+$/.test(lines[1])) throw new Error('Invalid private debugging endpoint');
+            endpoint = `ws://127.0.0.1:${lines[0]}${lines[1]}`;
+            break;
+          }
         } catch (error) { if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error; }
         if (child.exitCode !== null && child.exitCode !== 0) throw new Error(`Edge launcher exited ${child.exitCode}`);
         // A successful launcher exit is not browser termination: wait for the

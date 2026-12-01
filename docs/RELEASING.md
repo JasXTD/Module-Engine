@@ -1,6 +1,6 @@
 # Releasing Module Engine
 
-How a version is packaged and how installed copies then update themselves. Every step here runs offline except the uploads, which need the publisher's own accounts; `scripts/package-extension.cjs` never signs, uploads or contacts anything.
+How a version is packaged and how installed copies then update themselves. Packaging runs offline. The pre-push report check contacts the two publishers, and uploads use the publisher's own accounts; `scripts/package-extension.cjs` never signs, uploads or contacts anything.
 
 [Development](DEVELOPMENT.md) · [Verification](VERIFICATION.md) · [README](../README.md)
 
@@ -16,7 +16,7 @@ How a version is packaged and how installed copies then update themselves. Every
 
 Chrome and Edge on Windows and macOS install extensions only from their stores, apart from enterprise policy, so a self-hosted Chrome package cannot update ordinary installs. Firefox allows self-distribution, but only of packages Mozilla has signed.
 
-Inside every install, the filter lists (EasyList and EasyList China) update themselves from their publishers. The reported-threat list can update itself from the project folder once `src/shared/update-config.js` names one; see [Development](DEVELOPMENT.md#publishing-a-reported-threat-update).
+Starting with 1.9.3, ad lists and the optional Reported Threats layer check their signed project feeds once on browser launch or extension reload. The maintainer’s local pre-push hook refreshes both feeds before a branch push to the project. For the first rollout, include `rules/ad-list-update.json`, its four compiled JSON files and the four files in `updates/threats/` on `main` before distributing the extension with the public key. Existing 1.9.2 installs need one extension upgrade. [Signing and verification](DEVELOPMENT.md#filter-list-updates-in-the-extension)
 
 ## Before the first public release
 
@@ -62,7 +62,7 @@ Commit the release changes before archiving so the source matches the upload. Us
 
 ```powershell
 $version = (git show HEAD:manifest.json | ConvertFrom-Json).version
-git archive --format=zip --output="dist/module-engine-$version-source.zip" HEAD LICENSE PRIVACY.md README.md manifest.json src icons lists rules vendor scripts docs tests mcp development
+git archive --format=zip --output="dist/module-engine-$version-source.zip" HEAD .gitattributes LICENSE PRIVACY.md README.md manifest.json src icons lists rules updates/threats vendor scripts docs tests mcp development
 ```
 
 Extract the source, then run `node scripts/package-extension.cjs build` from its root to reproduce the upload. No npm packages, downloads or bundler are required; Node 22+ is used. JavaScript is shipped readable. Included prebuilt rule files are also reproducible offline with PowerShell 7+: `pwsh -NoProfile -File scripts/build-rules.ps1`, followed by the same packaging command. The list inputs, catalogs, compiler scripts and third-party provenance/licences are included. See [Development](DEVELOPMENT.md#reviewed-catalog-and-rule-builds) and [Mozilla's source-submission guide](https://extensionworkshop.com/documentation/publish/source-code-submission/).

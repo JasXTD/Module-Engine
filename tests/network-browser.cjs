@@ -34,7 +34,7 @@ module.exports=async function verifyNetwork({browser,page,send,state,match,until
   try {
   await wait("settings && !busy && (threatEvidence || threatEvidenceError)");
   check(await evaluate("!!threatEvidence && !threatEvidenceError"),'bundled evidence verifies in the browser without opening reports');
-  check(await evaluate("document.querySelectorAll('#threatEvidence tbody tr').length === 24"),'evidence panel shows the 24 validated exact hosts');
+  check(await evaluate("document.querySelectorAll('#threatEvidence tbody tr').length") === threatHosts.length,'evidence panel shows every reviewed exact host');
   check(await evaluate("[...document.querySelectorAll('#threatEvidence tbody tr')].every(row=>row.cells[0].textContent.includes('[.]') && !row.cells[0].querySelector('a'))"),'reported hosts are defanged inert text');
   check(await evaluate("[...document.querySelectorAll('#threatEvidence a')].every(link=>['www.proofpoint.com','www.volexity.com'].includes(new URL(link.href).hostname) && link.rel === 'noopener noreferrer')"),'only approved publisher reports are links, with no opener or referrer');
   check(await evaluate("document.getElementById('threatEvidenceStatus').textContent.includes('enabled')"),'evidence display uses verified protection status');

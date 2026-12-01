@@ -9,6 +9,7 @@ require('../src/shared/shared.js');
 require('../src/blocking/scriptlets.js');
 require('../src/blocking/cosmetic.js');
 require('../src/blocking/community-lists.js');
+require('../src/background/threat-updates.js');
 require('../src/background/community-updates.js');
 const { ModuleEngineCommunityUpdates: updates, BlockAdsCommunityLists: lists, BlockAdsCosmetic: cosmetic, BlockAdsScriptlets: scriptlets } = globalThis;
 const fixture = require('./community-update-fixture.cjs');
@@ -63,14 +64,6 @@ test('the change stays exact for added, emptied and new domain groups', () => {
   assert.deepEqual(facts(applied(bundled, change)), facts(converted));
 });
 
-test('a downloaded list must be the expected, numbered Adblock Plus list', () => {
-  const text = fixture.upstream('easylist', { version: '202611171200' });
-  assert.deepEqual(updates.checkList(text, { title: 'EasyList' }), { title: 'EasyList', version: '202611171200', expires: '4 days (update frequency)' });
-  assert.throws(() => updates.checkList('<html>login</html>', { title: 'EasyList' }), /did not download as a filter list/);
-  assert.throws(() => updates.checkList(fixture.upstream('easylist', { title: 'Other list' }), { title: 'EasyList' }), /titled "Other list"/);
-  assert.throws(() => updates.checkList(text.replace(/^! Version: .*$/m, '! Version: latest'), { title: 'EasyList' }), /no version/);
-});
-
 test('a set is newer only when no list is older and one list changed', () => {
   const inUse = [{ id: 'easylist', version: '202610191756' }, { id: 'easylist-china', version: '202610191803' }];
   const set = (a, b) => [{ id: 'easylist', title: 'EasyList', version: a }, { id: 'easylist-china', title: 'EasyList China', version: b }];
@@ -83,14 +76,6 @@ test('a set is newer only when no list is older and one list changed', () => {
   assert.equal(updates.compareVersions(inUse, set('20261020', '202610191803')), true, 'a later day is newer even without a time');
 });
 
-test('lists ask for their check interval, kept between one and fourteen days', () => {
-  const day = 86400000;
-  assert.equal(updates.checkInterval('4 days (update frequency)'), 4 * day);
-  assert.equal(updates.checkInterval('1 hours'), day);
-  assert.equal(updates.checkInterval('30 days'), 14 * day);
-  assert.equal(updates.checkInterval(undefined), 4 * day);
-});
-
 test('a conversion that lost most of the bundled rules is refused', () => {
   const bundledInfo = json('rules/community-info.json');
   const shrunk = convert({ easylist: fixture.upstream('easylist', { shrink: true }), 'easylist-china': fixture.upstream('easylist-china', { shrink: true }) });
@@ -98,36 +83,40 @@ test('a conversion that lost most of the bundled rules is refused', () => {
   updates.checkSize(convert({ easylist: fixture.upstream('easylist'), 'easylist-china': fixture.upstream('easylist-china') }).info, bundledInfo);
 });
 
-test('downloads carry no cookies or referrer, stay within limits and follow only HTTPS redirects', async () => {
-  const seen = [];
-  const reply = (body, extra = {}) => ({ ok: true, status: 200, redirected: false, url: 'https://lists.example/easylist.txt',
-    headers: { get: name => name === 'content-length' && extra.length !== undefined ? String(extra.length) : null },
-    body: new Response(body).body, ...extra });
-  const { text } = await updates.download('https://lists.example/easylist.txt', async (url, options) => { seen.push({ url, options }); return reply('[Adblock Plus 2.0]\n'); });
-  assert.equal(text, '[Adblock Plus 2.0]\n');
-  assert.deepEqual([seen[0].options.credentials, seen[0].options.referrerPolicy, seen[0].options.cache, seen[0].options.redirect], ['omit', 'no-referrer', 'no-store', 'follow']);
-  await assert.rejects(updates.download('https://lists.example/a.txt', async () => reply('x', { length: updates.MAX_BYTES + 1 })), /larger than 8 MiB/);
-  await assert.rejects(updates.download('https://lists.example/a.txt', async () => reply('x', { ok: false, status: 503 })), /HTTP 503/);
-  await assert.rejects(updates.download('https://lists.example/a.txt', async () => reply('x', { redirected: true, url: 'http://lists.example/a.txt' })), /without HTTPS/);
-  await assert.rejects(updates.download('https://lists.example/a.txt', async () => reply(Uint8Array.of(0xff, 0xfe))), /not valid UTF-8/);
-  for (const bad of ['http://lists.example/a.txt', 'https://user:pw@lists.example/a.txt', 'https://lists.example/a.txt#x', 'lists.example']) {
-    assert.throws(() => updates.sourceUrl(bad), /https|address|URL/, bad);
+test('the shipped manifest is trusted and matches all four packaged assets', async () => {
+  require('../src/shared/update-config.js');
+  const envelope = json('rules/ad-list-update.json');
+  const payload = await updates.verifyManifest(envelope, ModuleEngineUpdateConfig.keys);
+  for (const [file, hash] of Object.entries(payload.files)) {
+    assert.equal(require('node:crypto').createHash('sha256').update(fixture.asset(file)).digest('hex'), hash, file);
   }
-  assert.equal(updates.sourceUrl('http://127.0.0.1:9000/easylist.txt'), 'http://127.0.0.1:9000/easylist.txt');
+  assert.ok(updates.validRules(fixture.bundledRules));
+  const core = json('rules/ads.json');
+  assert.ok(updates.validRules(core, true));
+  assert.ok(updates.validRules([{ ...core[0], priority: 2 }], true), 'reviewed core rules also permit priority two');
+  for (const action of [{ type: 'redirect' }, { type: 'modifyHeaders' }]) {
+    assert.equal(updates.validRules([{ ...core[0], action }], true), false);
+  }
+  assert.equal(updates.validRules([{ ...fixture.bundledRules[0], condition: { resourceTypes: ['script'] } }]), false,
+    'community rules require a URL or host scope');
 });
 
-test('community downloads stop reading and cancel a stream when its actual bytes exceed the limit', async () => {
-  let reads = 0, cancelled = false;
-  const body = new ReadableStream({
-    pull(controller) {
-      reads++;
-      if (reads > 2) return controller.close();
-      controller.enqueue(new Uint8Array(reads === 1 ? updates.MAX_BYTES : 1));
-    },
-    cancel() { cancelled = true; }
-  }, { highWaterMark: 0 });
-  await assert.rejects(updates.download('https://lists.example/list', async () => new Response(body, { headers: { 'content-length': '1' } })), /larger than 8 MiB/);
-  assert.equal(reads, 2);
+test('signed asset requests stay at fixed names, reject redirects, and enforce streamed byte limits', async () => {
+  const base = 'https://project.example/rules/', name = 'community-info.json';
+  const manifest = fixture.baseline;
+  let calls = 0;
+  const fetcher = async (url, opts) => {
+    calls++;
+    assert.equal(url, base + name);
+    assert.deepEqual([opts.credentials, opts.referrerPolicy, opts.cache, opts.redirect], ['omit', 'no-referrer', 'no-store', 'error']);
+    return new Response(fixture.asset(name));
+  };
+  assert.deepEqual(await updates.fetchAsset(base, name, manifest, fetcher), json('rules/' + name));
+  await assert.rejects(updates.fetchAsset(base, 'https://untrusted.example/include', manifest, fetcher), /Unknown/);
+  assert.equal(calls, 1);
+  let cancelled = false;
+  const stream = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(updates.FILES[name] + 1)); }, cancel() { cancelled = true; } });
+  await assert.rejects(updates.fetchAsset(base, name, manifest, () => new Response(stream, { headers: { 'content-length': '1' } })), /larger than/);
   assert.equal(cancelled, true);
-  assert.equal(body.locked, false);
+  assert.equal(stream.locked, false);
 });

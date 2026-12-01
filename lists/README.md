@@ -74,13 +74,10 @@ snapshot stored under `community/`: `id`, `title`, `file`, HTTPS `source`, `upda
 `downloadedAtUtc` and `sha256`. The builder refuses unknown or missing fields, duplicate ids,
 files outside `community/`, non-HTTPS sources, an `updates` other than `download` or `release`,
 future download times, files over 8 MiB, and any file whose SHA-256 differs from its record. It
-never downloads anything: a new snapshot is placed there by a person, and its record is updated
-deliberately. The records also reach `rules/community-info.json`. For a `download` list, the
-extension downloads newer copies from `source` at runtime and converts them with
-`src/blocking/community-lists.js`, a port of this converter that must give the same rules from
-these snapshots (see [Development](../docs/DEVELOPMENT.md#filter-list-updates-in-the-extension)).
-A `release` list changes only with a new version of Module Engine; its `source` records where the
-snapshot came from and is never requested.
+reads the snapshots locally. The maintainer’s pre-push hook refreshes the two fixed EasyList files
+and assembles uBlock filters from the approved files at one official uAssets commit. The catalog’s
+`download` and `release` labels describe the original single-file and assembled snapshot formats.
+The extension reads the signed project feed. [Development](../docs/DEVELOPMENT.md#filter-list-updates-in-the-extension)
 
 `ublock-filters.txt` is uBlock filters, the main list of uBlock Origin, from the `filters/`
 folder of [uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets) at commit
@@ -210,8 +207,14 @@ may be replaced by their network; recheck the site and add the new host when tha
 
 `reported-threats.json` is a distinct input with `reviewKind: passive-dated-threat-reports`.
 It does not change or extend the v1 catalog and is not consumed by the CyberAssist exporter.
-The first review contains 24 exact hosts from Proofpoint and Volexity HTML reports dated
-2026-09-09. Each record preserves its source, report section, observed date precision,
+The first review covered 24 exact hosts from Proofpoint and Volexity HTML reports dated
+2026-09-09. The 2026-12-01 UTC review added two exact hosts, bringing the total to 26.
+Volexity documented a malware download from one host and command-and-control traffic
+to the other during the September 3–4 campaigns. Both entries use month precision
+because the report gives a campaign interval. Registration dates alone did not qualify
+a hostname. [Volexity investigation](https://www.volexity.com/blog/2026/09/21/mind-the-patch-gap-part-2-fake-websites-used-to-deploy-chrome-windows-0-day-exploits/).
+
+Each record preserves its source, report section, observed date precision,
 and malicious role. No inferred subdomains, speculative shared-IP neighbors, undated
 warnings, or former unverified entries are promoted.
 
@@ -219,15 +222,17 @@ warnings, or former unverified entries are promoted.
 host bounds, unique canonical names, exact-only scope, publisher/report URLs, supported
 roles, real calendar dates, and observations recent at review. URLs are references only;
 the builder never requests them. Only approved publisher HTTPS blog pages are accepted;
-web-hosted text files and binary download URLs are rejected. Human source review remains
-necessary: a well-formed record alone does not prove that its claims are true.
+web-hosted text files and binary download URLs are rejected. The maintainer’s pre-push check reads
+the publishers' reports and adds an exact hostname when the report explicitly supports
+its malicious role and observation date. Ambiguous indicators are saved for human review.
 
 The builder emits `rules/threats.json` and `rules/threat-policy.json` together. The whole
 batch expires 180 days after its earliest observation. Month-only evidence uses the first
 day of that month conservatively, without inventing a precise last-seen date. The review
-date and later rebuilds do not refresh evidence. Current expiry: 2027-02-28 00:00 UTC.
-Old bundles remain reproducible; the runtime disables expired rules rather than silently
-extending them. A manual new evidence review is required to renew coverage.
+date and later rebuilds do not refresh evidence. This batch expires at 00:00 UTC on
+2027-02-28. The extension marks an expired list and follows the user's expiry setting.
+Enabled installs check for a newer signed list once on browser launch or extension reload.
+[Check trusted reports](../docs/DEVELOPMENT.md#checking-trusted-reports) · [Publish a signed list](../docs/DEVELOPMENT.md#publishing-a-reported-threat-update).
 
 The window was 90 days until 18 November 2026. That day's review found no qualifying
 newer report from either publisher, and the user chose to keep these 24 hosts for 180

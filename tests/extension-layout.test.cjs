@@ -23,7 +23,9 @@ test('all manifest entry points and bundled rules resolve inside the package', (
   for(const icon of Object.values(manifest.icons))resource(icon);
   for(const entry of manifest.content_scripts)for(const file of [...entry.js,...(entry.css||[])])resource(file);
   for(const rule of manifest.declarative_net_request.rule_resources)resource(rule.path);
-  // List updates convert release-only lists again from their packaged text.
+  // Keep the uBlock source snapshot and all fixed signed JSON assets in the package.
+  const feed=JSON.parse(fs.readFileSync(path.join(root,'rules/ad-list-update.json'),'utf8'));
+  for(const name of ['ad-list-update.json',...Object.keys(feed.payload.files)])resource('rules/'+name);
   const lists=JSON.parse(fs.readFileSync(path.join(root,'rules/community-info.json'),'utf8')).lists.filter(list=>list.updates==='release');
   assert.ok(lists.length>=1);
   for(const list of lists)resource('lists/'+list.file);

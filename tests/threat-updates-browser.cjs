@@ -1,8 +1,8 @@
 /* Signed reported-threat updates in a real browser, offline. A loopback folder
    stands in for the project's update repository; a copy of the extension
-   trusts only a throwaway key and checks only that folder. Verifies that a new
+   also trusts a throwaway fixture key and checks only that folder. Verifies that a new
    profile starts with Reported Threats off and requests nothing; that turning
-   it on downloads, verifies and installs the newer list as dynamic rules,
+   the next extension reload downloads, verifies and installs the newer list as dynamic rules,
    including dropping the host the update removed; that site pauses still win;
    that the Lists page shows the installed list and its Check button works;
    that a tampered list is refused while the installed one stays; that the
@@ -22,7 +22,7 @@ const { once } = require('node:events');
 const browserName = (process.argv[2] || 'chrome').toLowerCase();
 const { chromium, firefox } = require('./browser-smoke.cjs');
 const { files: extensionFiles } = require('../scripts/extension-files.cjs');
-const { keyPair, updateFolder, tamper } = require('./threat-update-fixture.cjs');
+const { keyPair, bundledFiles, updateFolder, tamper } = require('./threat-update-fixture.cjs');
 const root = path.resolve(__dirname, '..');
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.json', 'threats.json'];
@@ -32,7 +32,18 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
   const extension = path.join(temporary, 'extension');
   for (const file of extensionFiles) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
   const key = keyPair();
-  const folder = { files: updateFolder({ privateKey: key.privateKey, reviewedOn: '2026-11-17', hosts: 23 }) };
+  const prepared = {};
+  for (const name of NAMES) prepared[name] = await fs.readFile(path.join(root, 'updates/threats', name));
+  const policy = JSON.parse(prepared['threat-policy.json']);
+  const today = Date.now();
+  const currentFeed = Date.parse(policy.reviewedAt) <= today && today < Date.parse(policy.expiresAt);
+  const anchor = currentFeed ? Date.parse(policy.reviewedAt) : today;
+  const daysAgo = days => new Date(anchor - days * 86400000).toISOString().slice(0, 10);
+  const observedOn = daysAgo(10), firstReview = daysAgo(2), nextReview = daysAgo(1);
+  const baseline = bundledFiles({ observedOn, reviewedOn: daysAgo(3) });
+  for (const [name, bytes] of Object.entries(baseline)) await fs.writeFile(path.join(extension, 'rules', name), bytes);
+  const signed = (reviewedOn, hosts) => updateFolder({ privateKey: key.privateKey, observedOn, reviewedOn, hosts });
+  const folder = { files: signed(firstReview, 23) };
   const requests = [];
   const server = http.createServer((req, res) => {
     const name = /^\/updates\/threats\/([a-z.-]+)$/.exec(req.url)?.[1] || null;
@@ -45,8 +56,8 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const host = `127.0.0.1:${server.address().port}`, source = `http://${host}/updates/threats/`;
-  await fs.writeFile(path.join(extension, 'src/shared/update-config.js'),
-    `globalThis.ModuleEngineUpdateConfig = Object.freeze({ threatSource: ${JSON.stringify(source)}, keys: Object.freeze([Object.freeze(${JSON.stringify(key.jwk)})]) });\n`);
+  await fs.appendFile(path.join(extension, 'src/shared/update-config.js'),
+    `\nglobalThis.ModuleEngineUpdateConfig = Object.freeze({ threatSource: ${JSON.stringify(source)}, keys: Object.freeze([...globalThis.ModuleEngineUpdateConfig.keys, Object.freeze(${JSON.stringify(key.jwk)})]) });\n`);
   // This proxy never forwards anything: every request that would leave this
   // computer is refused and recorded, as in the blocker suite.
   const denied = [];
@@ -59,24 +70,47 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
   const check = (condition, description) => { assert.ok(condition, description); evidence.checks.push(description); };
   let browser;
   try {
-    browser = await (browserName === 'firefox' ? firefox : chromium)(extension, path.join(temporary, 'profile'), deny.address().port,
+    const launch = () => (browserName === 'firefox' ? firefox : chromium)(extension, path.join(temporary, 'profile'), deny.address().port,
       { headless: !process.argv.includes('--headed') });
+    browser = await launch();
     evidence.version = browser.version;
     const until = async (description, probe, timeout = 20000) => {
       const start = Date.now();
       for (;;) {
-        const value = await probe().catch(() => false);
+        const value = await Promise.resolve().then(probe).catch(() => false);
         if (value) return value;
         if (Date.now() - start > timeout) throw new Error('Timed out waiting for ' + description);
         await pause(100);
       }
     };
-    await until('the popup state', () => browser.evaluate('typeof currentSettings !== "undefined" && currentSettings !== null && !busy'));
-    const send = message => browser.evaluate(`api.runtime.sendMessage(${JSON.stringify(message)})`);
+    let popup = browser.popup;
+    const inPopup = expression => browser.evaluate(expression, popup);
+    const popupReady = () => until('the popup state', () => inPopup('typeof currentSettings !== "undefined" && currentSettings !== null && !busy'));
+    await popupReady();
+    const popupUrl = await inPopup("api.runtime.getURL('src/ui/popup/popup.html')");
+    const reloadExtension = async () => {
+      const replacement = await browser.open('data:text/html,<title>Extension reload fixture</title>');
+      if (browserName === 'firefox') {
+        await inPopup('(api.runtime.reload(), true)').catch(error => {
+          if (!/target closed|execution context|no such frame|context.*destroyed/i.test(String(error))) throw error;
+        });
+      } else {
+        // Reload through the same developer API that installed the unpacked fixture.
+        const { id } = await browser.send('Extensions.loadUnpacked', { path: extension });
+        assert.equal(id, browser.id);
+      }
+      await until('the reloaded extension page to become available', async () => {
+        if (await browser.evaluate('location.href', replacement) !== popupUrl) await browser.navigate(replacement, popupUrl);
+        return browser.evaluate('typeof currentSettings !== "undefined" && currentSettings !== null && !busy', replacement);
+      });
+      popup = replacement;
+      await popupReady();
+    };
+    const send = message => inPopup(`api.runtime.sendMessage(${JSON.stringify(message)})`);
     const state = () => send({ type: 'GET_STATE' });
-    const match = url => browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type: 'script', initiator: 'https://fixture.example' })})`);
-    const enabled = () => browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()');
-    const updatedIds = async () => (await browser.evaluate('api.declarativeNetRequest.getDynamicRules()')).filter(rule => rule.id > 900000).map(rule => rule.id);
+    const match = url => inPopup(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type: 'script', initiator: 'https://fixture.example' })})`);
+    const enabled = () => inPopup('api.declarativeNetRequest.getEnabledRulesets()');
+    const updatedIds = async () => (await inPopup('api.declarativeNetRequest.getDynamicRules()')).filter(rule => rule.id > 900000).map(rule => rule.id);
     const blockedByUpdate = async url => (await match(url)).matchedRules.some(rule => rule.rulesetId === '_dynamic' && rule.ruleId > 900000);
     const ids = count => Array.from({ length: count }, (_, index) => 900001 + index);
 
@@ -85,22 +119,25 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
     check(!(await enabled()).includes('threats_ruleset'), 'the bundled reported-threat rules are not enabled on a new profile');
     check(first.threatStatus.available && first.threatStatus.source === 'bundled', 'the bundled list is current and in use');
     check(first.threatStatus.updates.configured && first.threatStatus.updates.host === host, 'the build names its update folder');
-    check(await browser.evaluate('toggleThreats.checked === false && toggleThreats.disabled === false'), 'the popup offers Reported Threats as a switch that is off');
+    check(await inPopup('toggleThreats.checked === false && toggleThreats.disabled === false'), 'the popup offers Reported Threats as a switch that is off');
     await pause(1500);
     check(requests.length === 0, 'nothing is requested while Reported Threats is off');
 
-    await browser.evaluate('(toggleThreats.click(), true)');
+    await inPopup('(toggleThreats.click(), true)');
+    await until('Reported Threats to be enabled', async () => (await state()).settings.rulesets.threats_ruleset);
+    check(requests.length === 0, 'enabling the layer and opening the popup do not start an automatic check');
+    await reloadExtension();
     const installed = await until('the update to install', async () => { const current = await state(); return current.threatStatus.source === 'update' && current; });
     check(installed.settings.rulesets.threats_ruleset === true, 'the popup switch turns Reported Threats on');
     check(requests[0]?.name === 'threat-evidence.sig', 'the signature is downloaded first');
-    check(JSON.stringify(requests.map(request => request.name).sort()) === JSON.stringify(NAMES), 'turning the layer on downloads exactly the four update files');
+    check(JSON.stringify(requests.map(request => request.name).sort()) === JSON.stringify(NAMES), 'one extension reload downloads exactly the four update files');
     check(requests.every(request => request.method === 'GET' && request.cookie === null && request.referer === null), 'update requests carry no cookies or referrer');
-    check(installed.threatStatus.reviewedAt === '2026-11-17T00:00:00Z' && installed.threatStatus.count === 23 && installed.threatStatus.updates.result === 'installed',
+    check(installed.threatStatus.reviewedAt === firstReview + 'T00:00:00Z' && installed.threatStatus.count === 23 && installed.threatStatus.updates.result === 'installed',
       'the newer signed list is installed');
     check(!(await enabled()).includes('threats_ruleset'), 'the installed list replaces the bundled ruleset');
     check(JSON.stringify(await updatedIds()) === JSON.stringify(ids(23)), 'the browser holds the 23 updated rules in their own ID range');
     const listed = JSON.parse(folder.files['threat-evidence.json']).catalog.domains.map(item => item.host);
-    const bundled = JSON.parse(await fs.readFile(path.join(root, 'lists/reported-threats.json'), 'utf8')).domains.map(item => item.host);
+    const bundled = JSON.parse(baseline['threat-evidence.json']).catalog.domains.map(item => item.host);
     const dropped = bundled.filter(item => !listed.includes(item));
     check(dropped.length === 1, 'the test update leaves out one bundled host');
     for (const item of listed) check(await blockedByUpdate(`https://${item}/fixture.js`), 'the updated rule blocks ' + item);
@@ -111,13 +148,13 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
     await send({ type: 'SET_SITE_PAUSED', domain: 'fixture.example', paused: false });
     check(await blockedByUpdate(`https://${listed[0]}/fixture.js`), 'resuming the site restores them');
 
-    const lists = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/lists/lists.html')"));
+    const lists = await browser.open(await inPopup("api.runtime.getURL('src/ui/lists/lists.html')"));
     const page = expression => browser.evaluate(expression, lists);
     const text = id => page(`document.getElementById(${JSON.stringify(id)}).textContent`);
     await until('the Lists page to show the installed list', () => page("threatEvidence?.source === 'update' && document.querySelectorAll('#threatEvidence tbody tr').length === 23"));
-    check((await text('threatUpdateStatus')).startsWith(`Signed updates from ${host}, checked daily while Reported Threats is on.`) &&
+    check((await text('threatUpdateStatus')).startsWith(`Signed updates from ${host}, checked on browser launch or extension reload while Reported Threats is on.`) &&
       (await text('threatUpdateStatus')).includes('installed a newer list'), 'the Lists page names the update folder and the installed list');
-    check((await text('threatEvidenceDates')).startsWith('Reviewed 2026-11-17') && (await text('threatEvidenceDates')).includes('signed update'),
+    check((await text('threatEvidenceDates')).startsWith('Reviewed ' + firstReview) && (await text('threatEvidenceDates')).includes('signed update'),
       'the evidence shown is the installed list');
     check((await text('threatEvidenceStatus')).includes('enabled'), 'the evidence panel reports the updated rules as enabled');
     const point = await page("(() => { const node = document.getElementById('checkThreatUpdate'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled, hidden: node.closest('[hidden]') !== null }; })()");
@@ -126,14 +163,14 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
     await until('the check to finish', async () => (await text('threatUpdateStatus')).includes(': up to date.'));
     check(requests.length === 8, 'Check for updates downloads the folder again and finds the list current');
 
-    folder.files = tamper(updateFolder({ privateKey: key.privateKey, reviewedOn: '2026-11-18', hosts: 22 }), 'threats.json');
+    folder.files = tamper(signed(nextReview, 22), 'threats.json');
     const refused = await send({ type: 'CHECK_THREAT_UPDATE' });
     check(refused.ok && refused.threatStatus.updates.result === 'error' && /does not match/.test(refused.threatStatus.updates.error), 'a tampered newer list is refused');
-    check(refused.threatStatus.reviewedAt === '2026-11-17T00:00:00Z' && JSON.stringify(await updatedIds()) === JSON.stringify(ids(23)), 'the installed list stays in use');
+    check(refused.threatStatus.reviewedAt === firstReview + 'T00:00:00Z' && JSON.stringify(await updatedIds()) === JSON.stringify(ids(23)), 'the installed list stays in use');
     await until('the Lists page to report the failure', async () => (await text('threatUpdateStatus')).includes('failed: '));
     check(true, 'the Lists page reports the failed check');
 
-    folder.files = updateFolder({ privateKey: key.privateKey, reviewedOn: '2026-11-18', hosts: 22 });
+    folder.files = signed(nextReview, 22);
     const next = await send({ type: 'CHECK_THREAT_UPDATE' });
     check(next.threatStatus.updates.result === 'installed' && next.threatStatus.count === 22 && JSON.stringify(await updatedIds()) === JSON.stringify(ids(22)),
       'a valid newer list replaces it');
@@ -180,7 +217,35 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { threats_ruleset: true } } });
     check(JSON.stringify(await updatedIds()) === JSON.stringify(ids(22)), 'switching it back on restores the installed list without a download');
 
-    const threatHosts = new Set([...bundled, ...listed]);
+    // Serve the project's prepared files on the next real lifecycle event.
+    folder.files = prepared;
+    const beforePrepared = requests.length;
+    await inPopup("api.storage.local.remove('threatUpdateStatus')");
+    await state();
+    check(requests.length === beforePrepared, 'a status read with no previous check timestamp does not fetch');
+    if (browserName === 'firefox') {
+      // This harness installs a temporary add-on whose lifetime ends at browser exit.
+      await reloadExtension();
+    } else {
+      const closed = await browser.close();
+      check(closed.closed, 'the disposable browser closed before the restart');
+      browser = await launch();
+      popup = browser.popup;
+      await popupReady();
+    }
+    const result = await until('the launch check of the prepared feed', async () => {
+      const { threatStatus } = await state();
+      return requests.length === beforePrepared + 4 && threatStatus.updates.checkedAt &&
+        (currentFeed ? threatStatus.reviewedAt === policy.reviewedAt : threatStatus.updates.result === 'error') && threatStatus;
+    });
+    const preparedHosts = JSON.parse(prepared['threat-evidence.json']).catalog.domains.map(item => item.host);
+    if (currentFeed) {
+      check(result.updates.result === 'installed' && result.count === preparedHosts.length, 'the automatic check installs the prepared feed with the project public key');
+      for (const item of preparedHosts) check(await blockedByUpdate('https://' + item + '/fixture.js'), 'the browser enforces the prepared exact-host rule for ' + item);
+    } else {
+      check(/expired|future/.test(result.updates.error) && JSON.stringify(await updatedIds()) === JSON.stringify(ids(22)), 'a prepared feed outside its date window leaves the working list in use');
+    }
+    const threatHosts = new Set([...bundled, ...listed, ...preparedHosts]);
     check(!denied.some(entry => [...threatHosts].some(item => entry.includes(item))), 'no reported host was requested');
     check(!denied.some(entry => entry.includes('raw.githubusercontent.com')), 'nothing was fetched from a real update address');
     check(!browser.events.some(event => event.method === 'Runtime.exceptionThrown' || (event.method === 'log.entryAdded' && event.params.level === 'error')),

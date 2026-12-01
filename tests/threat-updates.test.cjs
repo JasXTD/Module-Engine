@@ -6,6 +6,7 @@
 const { test } = require('node:test'), assert = require('node:assert/strict');
 const crypto = require('node:crypto'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
+const { keyPair, updateFolder } = require('./threat-update-fixture.cjs');
 const root = path.resolve(__dirname, '..');
 const NOW = Date.parse('2026-11-18T00:00:00Z');
 
@@ -20,16 +21,10 @@ function load(configText) {
   return context;
 }
 const updates = load().ModuleEngineThreatUpdates;
-const read = name => new Uint8Array(fs.readFileSync(path.join(root, 'rules', name)));
-function keyPair() {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  return { privateKey, jwk: { kid: 'test', kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y } };
-}
-const sign = (bytes, privateKey) => crypto.sign('sha256', bytes, { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
 function signedFiles(privateKey) {
-  const files = { rules: read('threats.json'), policy: read('threat-policy.json'), evidence: read('threat-evidence.json') };
-  return { ...files, signature: sign(files.evidence, privateKey) };
+  const files = updateFolder({ privateKey });
+  return { rules: new Uint8Array(files['threats.json']), policy: new Uint8Array(files['threat-policy.json']),
+    evidence: new Uint8Array(files['threat-evidence.json']), signature: files['threat-evidence.sig'].toString().trim() };
 }
 const flip = (bytes, at) => { const copy = Uint8Array.from(bytes); copy[at] ^= 0x01; return copy; };
 
@@ -150,13 +145,12 @@ test('without explicit keys, only the keys in the release config are trusted', a
   await assert.rejects(load().ModuleEngineThreatUpdates.check(signedFiles(privateKey), { now: NOW }), /not signed by a key/, 'no config means no trusted keys');
 });
 
-test('the shipped release config is frozen, valid and names keys whenever it names a source', async () => {
+test('the release pins its HTTPS feed and contains only public verification keys', async () => {
   const context = load(fs.readFileSync(path.join(root, 'src/shared/update-config.js'), 'utf8'));
   const { threatSource, keys } = context.ModuleEngineUpdateConfig;
   assert.ok(Object.isFrozen(context.ModuleEngineUpdateConfig) && Object.isFrozen(keys) && keys.every(Object.isFrozen));
-  assert.equal(typeof threatSource, 'string');
-  if (threatSource) assert.equal(context.ModuleEngineThreatUpdates.sourceUrl(threatSource), threatSource, 'the source is already in its checked form');
-  assert.ok(!threatSource || keys.length > 0, 'a build that checks for updates trusts at least one key');
+  assert.equal(threatSource, 'https://raw.githubusercontent.com/JasXTD/Module-Engine/main/updates/threats/');
+  assert.ok(keys.length > 0);
   for (const key of keys) {
     assert.deepEqual(Object.keys(key).sort(), ['crv', 'kid', 'kty', 'x', 'y']);
     await crypto.webcrypto.subtle.importKey('jwk', { kty: key.kty, crv: key.crv, x: key.x, y: key.y }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
@@ -168,7 +162,7 @@ test('the signing script makes a key outside the repository, sets the source and
   // A temporary copy of only the files the script uses; the real config is never written.
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'module-engine-signing-')), keys = fs.mkdtempSync(path.join(os.tmpdir(), 'module-engine-key-'));
   try {
-    for (const file of ['scripts/update-signing.cjs', 'src/shared/update-config.js', 'src/shared/shared.js', 'src/blocking/evidence.js', 'src/background/threat-updates.js',
+    for (const file of ['scripts/update-signing.cjs', 'src/shared/update-config.js', 'src/shared/shared.js', 'src/blocking/evidence.js', 'src/background/threat-updates.js', 'src/background/community-updates.js',
       'rules/threats.json', 'rules/threat-policy.json', 'rules/threat-evidence.json']) {
       fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
       fs.copyFileSync(path.join(root, file), path.join(copy, file));
@@ -183,7 +177,10 @@ test('the signing script makes a key outside the repository, sets the source and
     run('set-source', 'https://raw.githubusercontent.com/owner/Module-Engine/main/updates/threats');
     const config = load(fs.readFileSync(path.join(copy, 'src/shared/update-config.js'), 'utf8')).ModuleEngineUpdateConfig;
     assert.equal(config.threatSource, 'https://raw.githubusercontent.com/owner/Module-Engine/main/updates/threats/');
-    assert.equal(config.keys.length, 1);
+    assert.equal(config.adSource, 'https://raw.githubusercontent.com/JasXTD/Module-Engine/main/rules/', 'setting a threat source preserves the ad feed');
+    const originalKeys = load(fs.readFileSync(path.join(root, 'src/shared/update-config.js'), 'utf8')).ModuleEngineUpdateConfig.keys;
+    assert.deepEqual(Array.from(config.keys.slice(0, -1), key => key.kid), Array.from(originalKeys, key => key.kid));
+    const testKey = config.keys.at(-1);
     assert.match(fs.readFileSync(path.join(copy, 'src/shared/update-config.js'), 'utf8'), /^\/\* Signed-update settings/, 'the explanatory header is kept');
     const expired = Date.now() >= Date.parse(JSON.parse(fs.readFileSync(path.join(root, 'rules/threat-policy.json'), 'utf8')).expiresAt);
     if (expired) { assert.match(fails('publish-threats', '--key', key), /already expired/, 'an expired list is never published'); return; }
@@ -193,12 +190,17 @@ test('the signing script makes a key outside the repository, sets the source and
     assert.deepEqual(fs.readdirSync(folder).sort(), ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.json', 'threats.json']);
     for (const file of ['threats.json', 'threat-policy.json', 'threat-evidence.json']) assert.ok(fs.readFileSync(path.join(folder, file)).equals(fs.readFileSync(path.join(root, 'rules', file))), file + ' is copied byte for byte');
     const signature = fs.readFileSync(path.join(folder, 'threat-evidence.sig'), 'utf8');
-    const publicKey = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: config.keys[0].x, y: config.keys[0].y }, format: 'jwk' });
+    const publicKey = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: testKey.x, y: testKey.y }, format: 'jwk' });
     assert.ok(crypto.verify('sha256', fs.readFileSync(path.join(folder, 'threat-evidence.json')), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature.trim(), 'base64')));
+    const originalRules = fs.readFileSync(path.join(folder, 'threats.json'));
+    fs.appendFileSync(path.join(copy, 'rules/threats.json'), ' ');
+    assert.match(fails('publish-threats', '--key', key), /does not match/);
+    assert.deepEqual(fs.readFileSync(path.join(folder, 'threats.json')), originalRules);
+    assert.equal(fs.readFileSync(path.join(folder, 'threat-evidence.sig'), 'utf8'), signature, 'a rejected update preserves the signed feed');
     run('create-key', '--key', key, '--replace');
     const replaced = load(fs.readFileSync(path.join(copy, 'src/shared/update-config.js'), 'utf8')).ModuleEngineUpdateConfig;
     assert.equal(replaced.keys.length, 1);
-    assert.notEqual(replaced.keys[0].x, config.keys[0].x, '--replace drops the old key');
+    assert.notEqual(replaced.keys[0].x, testKey.x, '--replace drops the old key');
     assert.equal(replaced.threatSource, config.threatSource, 'changing keys keeps the source');
     run('set-source', '');
     assert.equal(load(fs.readFileSync(path.join(copy, 'src/shared/update-config.js'), 'utf8')).ModuleEngineUpdateConfig.threatSource, '');

@@ -1,15 +1,6 @@
-/* Filter-list updates in a real browser, offline. A loopback server stands in
-   for the EasyList publishers: a copy of the extension lists its addresses as
-   the sources, and it serves the bundled snapshots with a later version and a
-   few real edits (tests/community-update-fixture.cjs) plus a hiding rule for the
-   loopback page. Verifies that a new profile updates on its own, that the
-   browser switches off exactly the dropped bundled rules and holds the added
-   rules, that site hiding follows the new lists, that My lists and the popup
-   show it, that Check for updates and the community switch work, and that no
-   request leaves this computer.
-
+/* Signed ad-list checks in an isolated browser. A loopback server serves
+   throwaway-signed JSON compiled from local publisher fixtures.
    node tests/community-updates-browser.cjs [chrome|edge|firefox] [--headed]
-
    Node 22+; no packages. */
 'use strict';
 const fs = require('node:fs/promises');
@@ -30,17 +21,19 @@ const NEWER = '202611171200';
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-list-updates-${browserName}-`));
   const extension = path.join(temporary, 'extension');
   for (const file of extensionFiles) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
-  const served = { easylist: fixture.upstream('easylist', { version: NEWER }) + '\n127.0.0.1##.fresh-ad-slot\n127.0.0.1#@#.ADBAR\n', 'easylist-china': fixture.upstream('easylist-china') };
+  const key = require('./threat-update-fixture.cjs').keyPair();
+  const easylist = fixture.upstream('easylist', { version: NEWER }) + '\n127.0.0.1##.fresh-ad-slot\n127.0.0.1#@#.ADBAR\n';
+  const served = fixture.feed(key, { texts: { easylist } });
   const requests = [];
   let releaseLists;
   const pageReady = new Promise(resolve => { releaseLists = resolve; });
   const server = http.createServer(async (req, res) => {
-    const list = /^\/lists\/([a-z-]+)\.txt$/.exec(req.url)?.[1];
+    const list = /^\/lists\/([a-z-]+\.json)$/.exec(req.url)?.[1];
     if (list) {
       requests.push({ list, cookie: req.headers.cookie ?? null, referer: req.headers.referer ?? null });
       await pageReady;
       if (!served[list]) { res.writeHead(404); res.end(); return; }
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(served[list]);
       return;
     }
@@ -49,11 +42,8 @@ const NEWER = '202611171200';
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  // The copy lists the loopback server as the publishers of both lists.
-  const infoFile = path.join(extension, 'rules/community-info.json');
-  const info = JSON.parse(await fs.readFile(infoFile, 'utf8'));
-  for (const list of info.lists) list.source = `${origin}/lists/${list.id}.txt`;
-  await fs.writeFile(infoFile, JSON.stringify(info, null, 2));
+  await fs.writeFile(path.join(extension, 'src/shared/update-config.js'),
+    'globalThis.ModuleEngineUpdateConfig = ' + JSON.stringify({ adSource: origin + '/lists/', threatSource: '', keys: [key.jwk] }) + ';\n');
   const denied = [];
   const deny = http.createServer((req, res) => { denied.push(req.headers.host || req.url); res.writeHead(403, { Connection: 'close' }); res.end(); });
   deny.on('connect', (req, socket) => { denied.push(req.url); socket.on('error', () => {}); socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); });
@@ -91,7 +81,7 @@ const NEWER = '202611171200';
     releaseLists();
     const installed = await until('the new profile to update its lists', async () => { const current = await state(); return current.communityStatus?.source === 'update' && current; });
     check(installed.settings.communityListUpdates === true, 'automatic filter-list updates are on in a new profile');
-    check(JSON.stringify(requests.map(request => request.list).sort()) === JSON.stringify(['easylist', 'easylist-china']), 'both lists were downloaded from their listed sources');
+    check(JSON.stringify(requests.map(request => request.list).sort()) === JSON.stringify(Object.keys(served).sort()), 'only the signed manifest and changed project assets were downloaded');
     check(requests.every(request => request.cookie === null && request.referer === null), 'list downloads carry no cookies or referrer');
     check(installed.communityStatus.lists[0].version === NEWER && installed.communityStatus.updates.result === 'installed', 'the newer EasyList is installed');
     check(JSON.stringify(installed.communityStatus.changed) === JSON.stringify({ disabled: 2, added: 3 }), 'the change switches off 2 bundled rules and adds 3');
@@ -124,7 +114,7 @@ const NEWER = '202611171200';
     check(!point.disabled, 'Check for updates is available');
     await browser.clickAt(point.x, point.y, lists);
     await until('the check to finish', async () => (await text('filterListsCheck')).includes(': up to date.'));
-    check(requests.length === 4, 'Check for updates downloads both lists again and finds them current');
+    check(requests.length === 5 && requests.at(-1).list === fixture.manifestName, 'Check for updates fetches only the current manifest');
     await until('the popup line', () => browser.evaluate("document.getElementById('communityStatus').textContent.includes('· updated')"));
     check(await browser.evaluate("/^EasyList \\+ EasyList China \\+ uBlock filters · [\\d,]+ rules · .+ · updated$/.test(document.getElementById('communityStatus').textContent)"), 'the popup says the lists were updated');
 
@@ -132,9 +122,30 @@ const NEWER = '202611171200';
     check((await listIds()).length === 0 && !(await matched(`https://${fixture.ADDED_HOST}/ad.js`)).length, 'switching Community lists off removes the added rules');
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: true } } });
     check((await listIds()).length === 3 && (await matched(`https://${fixture.ADDED_HOST}/ad.js`)).includes('_dynamic:1000002'), 'switching it back on restores them without a download');
-    check(requests.length === 4, 'no download while switching');
+    check(requests.length === 5, 'no download while switching or opening pages');
+    const popupUrl = await browser.evaluate("api.runtime.getURL('src/ui/popup/popup.html')");
+    const reloaded = await browser.open('data:text/html,<title>Reload fixture</title>');
+    if (browserName === 'firefox') {
+      await browser.evaluate('(api.runtime.reload(), true)').catch(error => {
+        if (!/target closed|execution context|no such frame|context.*destroyed/i.test(String(error))) throw error;
+      });
+    } else {
+      assert.equal((await browser.send('Extensions.loadUnpacked', { path: extension })).id, browser.id);
+    }
+    await until('a single automatic manifest request after extension reload', async () => {
+      if (await browser.evaluate('location.href', reloaded) !== popupUrl) await browser.navigate(reloaded, popupUrl);
+      const state = await browser.evaluate("api.runtime.sendMessage({ type: 'GET_STATE' })", reloaded);
+      return requests.length >= 6 && state.communityStatus?.updates.result === 'current';
+    });
+    check(requests.length === 6 && requests.at(-1).list === fixture.manifestName, 'one reload fetched exactly one manifest');
+    if (browserName !== 'firefox') {
+      check((await browser.close()).closed, 'the disposable browser closed before restart');
+      browser = await chromium(extension, path.join(temporary, 'profile'), deny.address().port, { headless: !process.argv.includes('--headed') });
+      await until('one automatic manifest request after a full restart', () => browser.evaluate("typeof currentSettings !== 'undefined' && currentSettings !== null && !busy").then(ready => ready && requests.length >= 7));
+      check(requests.length === 7 && requests.at(-1).list === fixture.manifestName, 'one browser restart fetched exactly one manifest');
+    }
 
-    check(!denied.some(entry => /easylist/i.test(entry)), 'no list request reached the network');
+    check(!denied.some(entry => /easylist|adblockplus|github(?:usercontent)?\.com|ublockorigin/i.test(entry)), 'neither a publisher nor the public project feed was contacted');
     check(!browser.events.some(event => event.method === 'Runtime.exceptionThrown' || (event.method === 'log.entryAdded' && event.params.level === 'error')),
       'no uncaught errors in the extension pages');
     evidence.success = true;

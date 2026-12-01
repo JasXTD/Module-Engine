@@ -2,9 +2,7 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..');
-// LICENSE travels with every package, as the MIT licence requires. Filter lists
-// that change only with releases ship as text, because list updates convert them
-// again beside the downloaded lists (src/background/background.js).
+// Include the original uBlock snapshot and licence information alongside the compiled data.
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'lists/community-lists.json'), 'utf8'));
 const releaseLists = catalog.lists.filter(list => list.updates === 'release').map(list => 'lists/' + list.file);
 const entries = ['manifest.json', 'LICENSE', 'src', 'icons', 'rules', 'vendor/acorn/acorn.js', 'vendor/acorn/LICENSE',

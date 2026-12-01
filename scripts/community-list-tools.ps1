@@ -157,8 +157,7 @@ function Read-CommunityListCatalog([string]$Path) {
         }
         $base = Split-Path ([IO.Path]::GetFullPath($Path)) -Parent
         $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        # updates: "download" when the extension downloads newer copies from the source;
-        # "release" when the snapshot changes only with a new version of Module Engine.
+        # The original catalog distinguishes single publisher files from assembled release snapshots.
         $keys = @('id','title','file','source','updates','license','downloadedAtUtc','sha256')
         $lists = foreach ($item in $root.GetProperty('lists').EnumerateArray()) {
             Assert-JsonKeys $item $keys

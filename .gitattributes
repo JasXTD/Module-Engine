@@ -1,0 +1,8 @@
+# Evidence hashes and update signatures cover the exact bytes on every platform.
+/rules/threat*.json text eol=lf
+/updates/threats/*.json text eol=lf
+/updates/threats/*.sig text eol=lf
+/rules/ad*.json text eol=lf
+/rules/community*.json text eol=lf
+/rules/community*.css text eol=lf
+/lists/community/*.txt -text

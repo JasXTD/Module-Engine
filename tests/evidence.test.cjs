@@ -11,9 +11,11 @@ const changed=change=>{const bundle=json(original[0]);change(bundle);return [byt
 
 test('bundled evidence verifies offline and retains exact scope and report date precision',async()=>{
   const result=await verify(...original);
-  assert.equal(result.catalog.domains.length,24);
-  assert.ok(result.catalog.domains.every(item=>item.match==='exact' && /^2026-09(?:-\d{2})?$/.test(item.observedOn)));
-  assert.equal(result.policy.expiresAt,'2027-02-28T00:00:00Z');
+  const reviewed = JSON.parse(fs.readFileSync(path.join(__dirname,'../lists/reported-threats.json'),'utf8'));
+  assert.deepEqual(JSON.parse(JSON.stringify(result.catalog)),reviewed);
+  assert.ok(result.catalog.domains.every(item=>item.match==='exact'));
+  const oldest = Math.min(...reviewed.domains.map(item=>Date.parse(item.observedOn)));
+  assert.equal(Date.parse(result.policy.expiresAt),oldest + 180 * 86400000);
   assert.equal(requests,0);
 });
 test('evidence refuses mismatched rule and policy bytes',async()=>{
@@ -34,13 +36,18 @@ test('evidence never accepts credentialed, remote-text or unapproved source link
   }
 });
 test('evidence refuses malformed dates, future observations and expiry drift',async()=>{
-  for (const observedOn of ['2026-09-31','2026-10-01','2026-09-02']) {
+  const catalog=json(original[0]).catalog, earliest=Date.parse(json(original[2]).evidenceFrom);
+  const afterPublication = new Date(Math.max(...catalog.sources.map(source=>Date.parse(source.publishedOn))) + 86400000).toISOString().slice(0,10);
+  const beforeOldest = new Date(earliest - 86400000).toISOString().slice(0,10);
+  for (const observedOn of ['2026-09-31',afterPublication,beforeOldest]) {
     await assert.rejects(verify(...changed(b=>{for(const item of b.catalog.domains) item.observedOn=observedOn;})),/Invalid evidence entry|newer than|expiry policy/);
   }
 });
 test('evidence refuses a policy whose expiry does not use the 180-day window',async()=>{
-  for (const expiresAt of ['2026-11-30T00:00:00Z','2027-03-01T00:00:00Z']) {
-    const policy=json(original[2]);policy.expiresAt=expiresAt;const policyBytes=bytes(policy),bundle=json(original[0]);
+  for (const age of [90,181]) {
+    const policy=json(original[2]);
+    policy.expiresAt=new Date(Date.parse(policy.evidenceFrom)+age*86400000).toISOString();
+    const policyBytes=bytes(policy),bundle=json(original[0]);
     bundle.policySha256=createHash('sha256').update(policyBytes).digest('hex');
     await assert.rejects(verify(bytes(bundle),original[1],policyBytes),/expiry policy/);
   }

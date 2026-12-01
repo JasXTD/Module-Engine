@@ -574,5 +574,53 @@
         "other"
       ]
     }
+  },
+  {
+    "id": 25,
+    "priority": 5,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "regexFilter": "^(http|https|ws|wss)://([^/@]*@)?americanprgoress\\.top\\.?(:[0-9]+)?/",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "media",
+        "websocket",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 26,
+    "priority": 5,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "regexFilter": "^(http|https|ws|wss)://([^/@]*@)?thecovnresation\\.com\\.?(:[0-9]+)?/",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "media",
+        "websocket",
+        "other"
+      ]
+    }
   }
 ]
