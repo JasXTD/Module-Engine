@@ -6,6 +6,34 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Signed ad lists on push and browser launch, 2 December 2026 Malaysia time
+
+The local baseline signs 109 native ad rules and 11,910 community network rules from the existing snapshots. Five offline ad refresh tests exercised the official publisher routes, the real compiler and signer, an unchanged second refresh, rejected downloads, and unknown includes. An instruction-like EasyList comment and an external include produced no additional requests. The uBlock assembler also refused an unapproved sibling file that existed on disk. The 17 threat and Git hook tests passed, including the check that an outgoing `main` contains both prepared feeds. The publisher-to-signer tests passed when run separately after one concurrent build timed out writing input to the compiler.
+
+Browser fixtures served the signed manifest and compiled JSON on loopback. All three browsers applied a list change and checked the manifest once after an extension reload. Chrome and Edge also checked once after closing and restarting with the same profile. Firefox used a temporary add-on. Opening the popup or changing layer settings produced no additional requests. The Edge harness clears its previous disposable debugging endpoint before a restart after an earlier run encountered a Windows file-sharing error.
+
+All 778 Node tests and 241 offline rule and import assertions passed. The combined launch test installed both signed feeds and kept both sets of blocking rules active. The Chromium and Firefox 1.9.3 ZIPs passed their checksum checks. Both contained the tested updater and the four JSON files matching the signed baseline. The official publishers were not queried during these checks. [Maintainer workflow](DEVELOPMENT.md#filter-list-updates-in-the-extension)
+
+## Push-time threat discovery and browser launch checks, 2 December 2026 Malaysia time
+
+The daily Codex task is paused. Git 2.56 on the maintainer's PC lists the repository's pre-push hook as enabled. All 17 offline discovery and signing tests passed. They exercised a real push into a temporary on-disk repository, the project's GitHub remote and branch filters, and the requirement that an outgoing `main` commit includes the prepared catalog, rules and signature. The existing 26-host list and discovery checkpoint retained their original bytes during testing.
+
+The full Node suite passed all 777 tests. Advancing the test clock by several days, opening the popup, changing settings and waking an idle worker produced no automatic signed-feed requests. The real-browser suite passed 91 assertions each in Chrome and Edge and 90 in Firefox using a loopback feed. All three checked once on extension reload. Chrome and Edge also checked once following a full browser restart with the same profile. Firefox used a temporary add-on and was tested across extension reloads. None of the three attempted a connection to the report publishers. Both rebuilt 1.9.3 ZIPs matched their checksums and contained the tested background and Lists code. [Maintainer workflow](DEVELOPMENT.md#checking-trusted-reports)
+
+## Initial publisher check, 2 December 2026 Malaysia time
+
+The first local check indexed 217 Proofpoint reports and 66 Volexity reports. Neither sitemap listed a new or revised report since the 1 December UTC catalog review. Repeat runs preserved the 26 exact hosts and their signature byte for byte. In separate read-only checks on two September reports, the parser accepted a dated Proofpoint indicator row and identified a Volexity indicator that needed more context to establish its observation date. [Proofpoint report](https://www.proofpoint.com/us/blog/threat-insight/once-bluemoon-multiple-state-aligned-threat-actors-rapidly-adopt-novel-exploit) · [Volexity report](https://www.volexity.com/blog/2026/09/09/mind-the-patch-gap-multiple-chinese-threat-actors-chain-0-day-exploits-in-chrome-windows/)
+
+All 15 offline discovery and publication tests passed. A synthetic new report produced a signed two-host list through the real compiler and signer using a temporary key. Other cases covered a missing key, interrupted writes, partial reports, ambiguous evidence, full lists and duplicate runs. The Node suite passed all 777 tests. PowerShell passed 360 threat-evidence assertions and 241 rule/import assertions. An isolated threat-only build reproduced all three bundled JSON files byte for byte.
+
+## Reported Threats signed feed for 1.9.3, 1 December 2026 UTC
+
+The local build contains 26 exact hosts across three publisher reports. All 24 previous entries retained their original observations. The two additions cover the payload host and the command-and-control host in Volexity's September 3–4 investigation. The oldest evidence still dates to 1 September, and the batch expires at 00:00 UTC on 28 February 2027. [Publisher report](https://www.volexity.com/blog/2026/09/21/mind-the-patch-gap-part-2-fake-websites-used-to-deploy-chrome-windows-0-day-exploits/).
+
+- The full Node 24 suite passed 777 tests. The PowerShell threat-rule suite passed 360 assertions. Coverage includes recovery after an unavailable feed, the 24-hour interval, signature and hash failures, rollback protection, and exact-host matching.
+- Chrome, Edge and Firefox each passed 88 checks in a disposable profile. A loopback server delivered the four prepared files with their original signature. Each browser automatically installed the list using the project public key and matched all 26 rules using its network-rule simulator. The tests also verified that disabling the layer stops automatic checks and that a damaged update preserves the working rules.
+- Both ZIPs matched their SHA-256 checksums and contained the verified feed configuration and bundled rule bytes. The Chromium package passed 12 checks each in Chrome and Edge. The Firefox package passed 13. These were local package and feed tests. Public deployment is a separate release step.
+
 ## Firefox manifest validation follow-up — 20 November 2026
 
 The publisher's AMO report showed no errors, three warnings and one notice: Chromium-only `offscreen` appeared in the Firefox optional permissions, and Firefox 128 was below the introduction versions of built-in data consent and optional `userScripts`. At the publisher's request, the Firefox minimum is now **142.0**. The Firefox packager removes only `offscreen`; Chromium keeps it and its existing 121 minimum. Android remains outside the intended release platforms. Current requirements and copy-ready version/reviewer notes are in [Releasing](RELEASING.md#amo-version-notes-for-190).

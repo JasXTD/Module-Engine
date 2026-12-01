@@ -1,87 +1,68 @@
-/* Filter-list updates for the community layer. EasyList and EasyList China are
-   downloaded from their publishers and converted here by the converter that
-   built the bundled rules (src/blocking/community-lists.js), so the same list
-   text always gives the same rules.
-
-   An update is installed as a difference from the bundled ruleset: bundled rules
-   the new lists dropped are disabled, and new or changed rules become dynamic
-   rules. That fits Firefox, which allows only 5,000 dynamic rules, and keeps the
-   bundled rules as the fallback. Downloads carry no cookies or referrer; list
-   lines are data and are never run. */
+/* Signed ad-list manifests and network rule differences for the bundled layers. */
 (() => {
   'use strict';
   // Dynamic rule IDs for list changes: 1,000,001 and up. The person's own rules
   // count up from 1, and reported-threat updates use 900,001 to 900,999.
   const RULE_ID_BASE = 1000000;
   const RULE_ID_LIMIT = 1999999;
-  const MAX_BYTES = 8 * 1024 * 1024;
-  const TIMEOUT_MS = 60000;
-  const DAY = 86400000;
-  const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
-  // A converted list must keep at least this share of the bundled rules and site
-  // hiding, so a truncated or substituted download is refused.
+  const CORE_BASE = 2000000;
+  const MANIFEST = 'ad-list-update.json';
+  // These names are part of the extension protocol. A manifest cannot supply a URL.
+  const FILES = Object.freeze({ 'ads.json': 512 * 1024, 'community.json': 8 * 1024 * 1024,
+    'community-cosmetic.json': 8 * 1024 * 1024, 'community-info.json': 128 * 1024 });
   const MIN_SHARE = 0.5;
+  const decode = bytes => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  // List addresses: HTTPS, or plain HTTP on this computer for offline tests.
-  function sourceUrl(value) {
-    let url;
-    try { url = new URL(String(value || '').trim()); } catch { throw new Error('A filter-list address is not a valid URL.'); }
-    if (!(url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname)))) throw new Error('Filter-list addresses must use https://.');
-    if (url.username || url.password || url.hash) throw new Error('Filter-list addresses cannot contain a user name, password or fragment.');
-    return url.href;
-  }
-
-  // The header the converter also reads: the first `! Title:`, `! Version:` and
-  // `! Expires:` comments, matched without regard to case.
-  function readHeader(text) {
-    const header = {};
-    for (const raw of text.split(/\r?\n/, 400)) {
-      const line = raw.trim();
-      if (!line || (line[0] !== '!' && line[0] !== '[')) continue;
-      const match = /^!\s*(Title|Version|Expires):\s*(.+)$/i.exec(line);
-      const name = match && match[1].toLowerCase();
-      if (name && !Object.hasOwn(header, name)) header[name] = match[2].trim();
+  async function verifyManifest(envelope, keys) {
+    const payload = envelope?.payload;
+    if (payload?.format !== 'module-engine-ad-lists-v1' || !Number.isSafeInteger(payload.revision) || payload.revision < 1 ||
+        Object.keys(payload).length !== 3 || !payload.files || Object.keys(payload.files).length !== Object.keys(FILES).length ||
+        !Object.keys(FILES).every(name => /^[0-9a-f]{64}$/.test(payload.files[name] || ''))) throw new Error('Invalid ad-list manifest.');
+    if (!await ModuleEngineThreatUpdates.verifySignature(new TextEncoder().encode(JSON.stringify(payload)), envelope.signature, keys)) {
+      throw new Error('The ad-list manifest is not signed by a trusted project key.');
     }
-    return header;
+    return payload;
   }
 
-  // EasyList asks clients to check every few days: `! Expires: 4 days`. Between
-  // one and fourteen days; four when a list does not say.
-  function checkInterval(expires) {
-    const match = /^(\d+)\s*(day|hour)s?\b/i.exec(expires || '');
-    const span = match ? Number(match[1]) * (match[2].toLowerCase() === 'day' ? DAY : DAY / 24) : 4 * DAY;
-    return Math.min(14 * DAY, Math.max(DAY, span));
+  function newer(incoming, current) {
+    if (incoming.revision < current.revision) throw new Error('The signed ad-list revision is older than the one in use.');
+    if (incoming.revision > current.revision) return true;
+    if (!Object.keys(FILES).every(name => current.files[name] === incoming.files[name])) throw new Error('Conflicting files for the same signed ad-list revision.');
+    return false;
   }
 
-  // One list, bounded in time and size, without cookies or referrer. Redirects
-  // are followed only to another HTTPS address.
-  async function download(source, fetcher = globalThis.fetch) {
-    const url = sourceUrl(source);
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    try {
-      const response = await fetcher(url, { cache: 'no-store', credentials: 'omit', redirect: 'follow', referrerPolicy: 'no-referrer', signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status} from ${new URL(url).host}.`);
-      if (response.redirected && !/^https:/i.test(response.url || '')) throw new Error(`${new URL(url).host} redirected to an address without HTTPS.`);
-      const bytes = await BlockAds.readListBytes(response, MAX_BYTES, `The list from ${new URL(url).host} is larger than 8 MiB.`);
-      let text;
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new Error(`The list from ${new URL(url).host} is not valid UTF-8.`); }
-      return { text, bytes };
-    } catch (error) {
-      controller.abort();
-      if (error?.name === 'AbortError') throw new Error(`The list from ${new URL(url).host} took too long to download.`);
-      throw error;
-    } finally { clearTimeout(timer); }
+  async function fetchManifest(base, keys) {
+    const envelope = decode(await ModuleEngineThreatUpdates.download(base, MANIFEST, 4096));
+    await verifyManifest(envelope, keys);
+    return envelope;
   }
 
-  // A downloaded text must be the list it claims to be: an Adblock Plus-format
-  // list with the expected title and a numeric version.
-  function checkList(text, expected) {
-    const first = text.split(/\r?\n/, 1)[0].replace(/^﻿/, '').trim();
-    if (!/^\[Adblock Plus \d+(\.\d+)*\]$/i.test(first)) throw new Error(`${expected.title} did not download as a filter list.`);
-    const header = readHeader(text);
-    if (header.title !== expected.title) throw new Error(`The ${expected.title} download is titled "${String(header.title || 'nothing').slice(0, 80)}".`);
-    if (!/^\d{8,14}$/.test(header.version || '')) throw new Error(`${expected.title} has no version number.`);
-    return header;
+  async function fetchAsset(base, name, manifest, fetcher) {
+    if (!Object.hasOwn(FILES, name)) throw new Error('Unknown ad-list file.');
+    const bytes = await ModuleEngineThreatUpdates.download(base, name, FILES[name], fetcher);
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    if (hash !== manifest.files[name]) throw new Error('The signed hash does not match ' + name + '.');
+    return decode(bytes);
+  }
+
+  // Only the actions, priorities and conditions emitted by the packaged builders.
+  function validRules(rules, core = false) {
+    const keys = core ? ['urlFilter', 'regexFilter', 'resourceTypes', 'domainType'] :
+      ['urlFilter', 'requestDomains', 'resourceTypes', 'excludedResourceTypes', 'domainType', 'initiatorDomains', 'excludedInitiatorDomains', 'excludedRequestDomains', 'isUrlFilterCaseSensitive'];
+    const ids = new Set();
+    return Array.isArray(rules) && rules.length > 0 && rules.length <= (core ? 5000 : 50000) && rules.every(rule => {
+      if (!Number.isSafeInteger(rule?.id) || rule.id < 1 || ids.has(rule.id) || Object.keys(rule).length !== 4 ||
+          !rule.action || Object.keys(rule.action).length !== 1 || !rule.condition || !Object.keys(rule.condition).length ||
+          !Object.keys(rule.condition).every(k => keys.includes(k))) return false;
+      const { urlFilter, regexFilter, requestDomains } = rule.condition;
+      const patterned = typeof urlFilter === 'string' && urlFilter.length > 0;
+      const scoped = core ? typeof regexFilter === 'string' && regexFilter.length > 0 :
+        Array.isArray(requestDomains) && requestDomains.length > 0 && requestDomains.every(host => typeof host === 'string' && host.length > 0);
+      if (patterned === scoped) return false;
+      ids.add(rule.id);
+      return core ? rule.action.type === 'block' && [1, 2, 4].includes(rule.priority) :
+        (rule.action.type === 'block' && [1, 3].includes(rule.priority)) || (rule.action.type === 'allow' && rule.priority === 2);
+    });
   }
 
   // Versions are timestamps (yyyymmddhhmm). Accept a set only when no list is
@@ -160,6 +141,6 @@
 
   const isListRule = rule => rule.id > RULE_ID_BASE && rule.id <= RULE_ID_LIMIT;
 
-  globalThis.ModuleEngineCommunityUpdates = Object.freeze({ RULE_ID_BASE, RULE_ID_LIMIT, MAX_BYTES, sourceUrl, readHeader, checkInterval,
-    download, checkList, compareVersions, difference, checkSize, isListRule });
+  globalThis.ModuleEngineCommunityUpdates = Object.freeze({ RULE_ID_BASE, RULE_ID_LIMIT, CORE_BASE, MANIFEST, FILES,
+    verifyManifest, newer, fetchManifest, fetchAsset, validRules, compareVersions, difference, checkSize, isListRule });
 })();

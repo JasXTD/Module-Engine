@@ -38,4 +38,33 @@ function upstream(id, { version, title, shrink = false, changes = true } = {}) {
   return text;
 }
 
-module.exports = { catalog, bundledRules, snapshot, upstream, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };
+// Fixture signing uses a throwaway key. Publisher text goes through the project's
+// converter before it is ever offered to a browser as signed declarative JSON.
+const crypto = require('node:crypto');
+const asset = name => fs.readFileSync(path.join(root, 'rules', name));
+const manifestName = 'ad-list-update.json';
+const baseline = JSON.parse(asset(manifestName)).payload;
+function signFiles(key, files, revision = baseline.revision + 1) {
+  const hashes = { ...baseline.files };
+  for (const [name, bytes] of Object.entries(files)) hashes[name] = crypto.createHash('sha256').update(bytes).digest('hex');
+  const payload = { ...baseline, revision, files: hashes };
+  const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(payload)), { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  return { ...files, [manifestName]: Buffer.from(JSON.stringify({ payload, signature })) };
+}
+function feed(key, options = {}) {
+  require('../src/shared/shared.js');
+  require('../src/blocking/cosmetic.js');
+  require('../src/blocking/scriptlets.js');
+  require('../src/blocking/community-lists.js');
+  const texts = { easylist: upstream('easylist', { version: '202611171200' }), ...options.texts };
+  const inputs = catalog.lists.map(({ id, title }) => ({ id, title, text: texts[id] ?? snapshot(id) }));
+  const protectedDomains = [...JSON.parse(asset('reviewed-domains.json')).domains.filter(item => item.category !== 'unverified'),
+    ...JSON.parse(asset('site-ad-hosts-info.json'))].map(item => item.domain);
+  const converted = BlockAdsCommunityLists.convert(inputs, { protectedDomains, compileSelector: BlockAdsCosmetic.compileSelector,
+    parseScriptlet: BlockAdsScriptlets.parseBody });
+  const files = Object.fromEntries([['community.json', converted.rules], ['community-cosmetic.json', converted.cosmetic],
+    ['community-info.json', converted.info]].map(([name, value]) => [name, Buffer.from(JSON.stringify(value))]));
+  return signFiles(key, { ...files, ...options.assets }, options.revision);
+}
+
+module.exports = { asset, baseline, manifestName, signFiles, feed, catalog, bundledRules, snapshot, upstream, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };

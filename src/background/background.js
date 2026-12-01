@@ -18,7 +18,7 @@ if (!globalThis.BlockAdsUserScripts && typeof importScripts === "function") impo
 if (!globalThis.BlockAdsDebug && typeof importScripts === "function") importScripts("../shared/debug-protocol.js", "debug-runtime.js");
 if (!globalThis.ModuleEngineNetworkLog && typeof importScripts === "function") importScripts("network-log.js");
 if (!globalThis.ModuleEngineThreatUpdates && typeof importScripts === "function") importScripts("../shared/update-config.js", "../blocking/evidence.js", "threat-updates.js");
-if (!globalThis.ModuleEngineCommunityUpdates && typeof importScripts === "function") importScripts("../blocking/community-lists.js", "community-updates.js");
+if (!globalThis.ModuleEngineCommunityUpdates && typeof importScripts === "function") importScripts("community-updates.js");
 if (!globalThis.ModuleEngineBackupRuntime && typeof importScripts === "function") importScripts("../shared/appearance-settings.js", "../shared/backup.js", "backup-runtime.js");
 const api = typeof browser !== "undefined" ? browser : chrome;
 const networkLog = ModuleEngineNetworkLog.create(api, { regularTransfer: BlockAdsUserScriptNetwork.regularTransfer });
@@ -56,15 +56,13 @@ const THREAT_MAX_AGE_DAYS = 180;
 // as the exact text that was verified, and the last check's result beside it.
 const THREAT_UPDATE_KEY = "threatUpdate";
 const THREAT_UPDATE_STATUS_KEY = "threatUpdateStatus";
-const THREAT_UPDATE_INTERVAL = 24 * 3600000;
+const LIST_LAUNCH_KEY = "reportedThreatsLaunchHandled";
 // Filter-list updates (community-updates.js). The installed change (versions,
 // disabled bundled rule IDs and added rules) is kept apart from its site hiding
 // data, which only the cosmetic loader reads.
 const COMMUNITY_UPDATE_KEY = "communityUpdate";
 const COMMUNITY_COSMETIC_KEY = "communityUpdateCosmetic";
 const COMMUNITY_STATUS_KEY = "communityUpdateStatus";
-// After a failed check; a successful one waits for the lists' own interval.
-const COMMUNITY_RETRY = 12 * 3600000;
 const DEFAULT_SETTINGS = {
   enabled: true,
   // Reported Threats is opt-in. Every profile saves its full settings on its
@@ -84,7 +82,7 @@ const DEFAULT_SETTINGS = {
   customNetworkFilters: "",
   cosmeticPausedDomains: [],
   flagSuspects: true,
-  // Download newer EasyList snapshots while the community layer is on.
+  // Check the signed ad lists once per browser launch or extension reload.
   communityListUpdates: true,
   // An expired reported-threat list keeps blocking until a newer list replaces
   // it. On, the layer stops at the expiry date instead. Installs that saved
@@ -311,9 +309,8 @@ function loadCommunityCosmetic() {
     if (!data || !data.hide || !data.allow || (data.schemaVersion !== undefined && ![2, 3].includes(data.schemaVersion))) {
       throw new Error("The bundled cosmetic format is unsupported; rebuild the rules.");
     }
-    // An installed filter-list update replaces site hiding. Generic hiding stays
-    // with the release, because its stylesheets are packaged files. If the update
-    // cannot be read, the bundled hiding is used rather than none.
+    // Retain the fast packaged stylesheets while they represent the active generic
+    // selectors. A changed set uses the existing per-frame selector renderer.
     const update = await loadCommunityUpdate().catch(error => {
       console.warn("[Module Engine] The installed filter-list update could not be read:", error);
       return null;
@@ -323,7 +320,7 @@ function loadCommunityCosmetic() {
     if (saved?.id !== update.id || !siteHidingShape(saved)) return data;
     const { hide, allow, scoped, procedural, disableGeneric, disableAll } = saved;
     // An update installed by an earlier version has no scriptlets; the bundled ones stay.
-    return { ...data, bundledGlobalExceptions: data.allow["*"] || [], hide, allow, scoped, procedural, disableGeneric, disableAll,
+    return { ...data, ...(saved.generic ? { generic: saved.generic, genericStatic: null } : {}), bundledGlobalExceptions: data.allow["*"] || [], hide, allow, scoped, procedural, disableGeneric, disableAll,
       scriptlets: Array.isArray(saved.scriptlets) ? saved.scriptlets : data.scriptlets };
   })().catch(error => {
     communityCosmetic = null;
@@ -343,18 +340,13 @@ function siteHidingShape(saved) {
 }
 
 // The bundled lists' description (versions, sources, counts), read once per worker.
-// Packaged snapshots live under lists/community/, which the package includes.
-const PACKAGED_LIST = /^community\/[A-Za-z0-9._-]+\.txt$/;
 let communityInfoLoad = null;
 function loadBundledCommunityInfo() {
   communityInfoLoad ??= fetch(api.runtime.getURL("rules/community-info.json")).then(response => {
     if (!response.ok) throw new Error("The bundled filter-list description could not be read.");
     return response.json();
   }).then(info => {
-    // updates: "download" lists are downloaded from their source; "release" lists
-    // change only with a new version and are converted from their packaged file.
-    if (!Array.isArray(info?.lists) || !info.lists.length || !info.lists.every(list => typeof list?.id === "string" && typeof list.sha256 === "string" &&
-        (list.updates === "download" || (list.updates === "release" && PACKAGED_LIST.test(list.file || ""))))) {
+    if (!Array.isArray(info?.lists) || !info.lists.length || !info.lists.every(list => typeof list?.id === "string" && typeof list.sha256 === "string")) {
       throw new Error("The bundled filter-list description is invalid.");
     }
     return info;
@@ -362,46 +354,47 @@ function loadBundledCommunityInfo() {
   return communityInfoLoad;
 }
 
-// The packaged snapshot of a list that changes only with releases, checked
-// against the hash the build recorded, so an update converts the same text.
-async function readPackagedList(list) {
-  const response = await fetch(api.runtime.getURL(`lists/${list.file}`));
-  if (!response.ok) throw new Error(`The bundled ${list.title} snapshot could not be read.`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
-  if (digest !== list.sha256) throw new Error(`The bundled ${list.title} snapshot does not match this version's record.`);
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+async function readBundledAdFile(name) {
+  const response = await fetch(api.runtime.getURL("rules/" + name));
+  if (!response.ok) throw new Error("Could not read packaged " + name + ".");
+  return response.json();
+}
+let adBaseline;
+function bundledAdManifest() {
+  // The extension package already authenticates its baseline.
+  adBaseline ??= readBundledAdFile(ModuleEngineCommunityUpdates.MANIFEST).then(record => record.payload)
+    .catch(error => { adBaseline = null; throw error; });
+  return adBaseline;
 }
 // The bundled snapshots an installed update was made against.
 const communityBaseline = info => info.lists.map(list => `${list.id}:${list.sha256}`).join(",");
 
 // The installed filter-list change, while it fits this release: a new release
 // brings newer bundled lists, and browsers re-enable bundled rules on update.
+let verifiedAdManifest;
 async function loadCommunityUpdate() {
   const saved = (await api.storage.local.get([COMMUNITY_UPDATE_KEY]))[COMMUNITY_UPDATE_KEY];
   if (!saved) return null;
   const info = await loadBundledCommunityInfo();
-  const { isListRule } = ModuleEngineCommunityUpdates;
-  if (saved.schemaVersion !== 1 || typeof saved.id !== "string" || saved.baseline !== communityBaseline(info) || !Array.isArray(saved.lists) ||
+  const { isListRule, validRules, verifyManifest, CORE_BASE } = ModuleEngineCommunityUpdates;
+  if (![1, 2].includes(saved.schemaVersion) || typeof saved.id !== "string" || saved.baseline !== communityBaseline(info) || !Array.isArray(saved.lists) ||
       !Array.isArray(saved.disable) || !saved.disable.every(id => Number.isInteger(id) && id > 0) ||
-      !Array.isArray(saved.add) || !saved.add.every(rule => rule && isListRule(rule) && rule.condition && rule.action)) return null;
-  return saved;
-}
-
-// The bundled rules and the domains list exceptions must leave alone, for a
-// check: the rule file is 2.6 MiB, so it is read only then.
-async function loadBundledCommunity() {
-  const read = async file => {
-    const response = await fetch(api.runtime.getURL(file));
-    if (!response.ok) throw new Error(`The bundled ${file} could not be read.`);
-    return response.json();
-  };
-  const [info, rules, catalog, siteHosts] = await Promise.all([loadBundledCommunityInfo(), read("rules/community.json"),
-    read("rules/reviewed-domains.json"), read("rules/site-ad-hosts-info.json")]);
-  // As in the build: Module Engine's own ad, tracker and site-check domains.
-  const protectedDomains = [...catalog.domains.filter(item => item.category !== "unverified").map(item => item.domain),
-    ...siteHosts.map(item => item.domain)];
-  return { info, rules, protectedDomains };
+      !Array.isArray(saved.add) || !saved.add.every(rule => rule && isListRule(rule)) ||
+      (saved.add.length && !validRules(saved.add))) return null;
+  // Previously installed publisher updates remain usable for their own package.
+  if (saved.schemaVersion === 1) return saved.core || saved.signedManifest ? null : saved;
+  if (saved.baselineRevision !== (await bundledAdManifest()).revision ||
+      typeof saved.signedManifest !== "string" || saved.signedManifest.length > 4096 ||
+      (saved.core && (!validRules(saved.core, true) || !saved.core.every((r, i) => r.id === CORE_BASE + i + 1)))) return null;
+  let checked = verifiedAdManifest;
+  if (checked?.text !== saved.signedManifest) {
+    try {
+      const payload = await verifyManifest(JSON.parse(saved.signedManifest), ModuleEngineUpdateConfig.keys);
+      checked = verifiedAdManifest = { text: saved.signedManifest, payload };
+    } catch { return null; }
+  }
+  const manifest = checked.payload;
+  return manifest.revision > saved.baselineRevision && saved.id === "ads-" + manifest.revision ? { ...saved, manifest } : null;
 }
 
 function urlParts(value) {
@@ -645,6 +638,7 @@ async function injectScriptlets(sender, calls) {
 // request-filter compiler emits the custom network priority.
 function dynamicBlockLayer(rule) {
   if (isThreatRule(rule)) return LAYER_NAMES.threats_ruleset;
+  if (rule.id > ModuleEngineCommunityUpdates.CORE_BASE) return LAYER_NAMES.ads_ruleset;
   if (ModuleEngineCommunityUpdates.isListRule(rule)) return LAYER_NAMES.community_ruleset;
   return rule.priority === BlockAdsNetwork.PRIORITY ? "Custom request filter" : "Custom block";
 }
@@ -1138,15 +1132,6 @@ function checkThreatUpdate() {
   return threatCheck;
 }
 
-// Due a day after the last check, while Reported Threats is on and this build
-// names an update folder. Nothing is requested otherwise.
-function threatCheckDue(settings, status) {
-  if (threatCheck || !settings.enabled || !settings.rulesets.threats_ruleset || !status.updates?.configured) return false;
-  const last = Date.parse(status.updates.checkedAt);
-  // A clock that moved backwards makes the last check look future-dated.
-  return !Number.isFinite(last) || last > Date.now() || Date.now() - last >= THREAT_UPDATE_INTERVAL;
-}
-
 async function runThreatCheck() {
   const checkedAt = new Date(Date.now()).toISOString();
   let outcome;
@@ -1190,7 +1175,7 @@ async function loadCommunity(settings) {
   const saved = (await api.storage.local.get([COMMUNITY_STATUS_KEY]))[COMMUNITY_STATUS_KEY] || {};
   const updates = { enabled: settings.communityListUpdates, checkedAt: typeof saved.checkedAt === "string" ? saved.checkedAt : null,
     result: ["installed", "current", "error"].includes(saved.result) ? saved.result : null,
-    error: typeof saved.error === "string" ? saved.error : "", interval: Number.isFinite(saved.interval) ? saved.interval : null, notice: "" };
+    error: typeof saved.error === "string" ? saved.error : "", configured: Boolean(ModuleEngineUpdateConfig.adSource && ModuleEngineUpdateConfig.keys.length), notice: "" };
   try {
     const info = await loadBundledCommunityInfo();
     const update = await loadCommunityUpdate();
@@ -1198,14 +1183,15 @@ async function loadCommunity(settings) {
       updates: info.lists.find(list => list.id === id)?.updates ?? "download" }));
     return { update, status: { source: update ? "update" : "bundled", id: update?.id ?? null, lists,
       networkRules: update?.info?.networkRules ?? info.networkRules ?? null, cosmeticSelectors: update?.info?.cosmeticSelectors ?? info.cosmeticSelectors ?? null,
-      changed: update ? { disabled: update.disable.length, added: update.add.length } : null, networkApplied: Boolean(update), updates } };
+      changed: update ? { disabled: update.disable.length, added: update.add.length,
+        ...(update.core ? { ads: update.core.length } : {}) } : null, networkApplied: Boolean(update), updates } };
   } catch (error) {
     return { update: null, status: { source: null, id: null, lists: [], networkRules: null, cosmeticSelectors: null, changed: null, networkApplied: false,
       updates: { ...updates, notice: error.message || String(error) } } };
   }
 }
 
-// One filter-list check at a time. Downloads and conversion run outside the
+// One filter-list check at a time. Downloads and verification run outside the
 // settings queue; installation runs inside it, against the lists in use then.
 let communityCheck = null;
 function checkCommunityLists() {
@@ -1213,46 +1199,33 @@ function checkCommunityLists() {
   return communityCheck;
 }
 
-// Due once the lists' own interval has passed since the last successful check,
-// or 12 hours after a failed one, while the community layer and automatic
-// updates are on. Nothing is requested otherwise.
-function communityCheckDue(settings, status) {
-  if (communityCheck || !settings.enabled || !settings.rulesets.community_ruleset || !settings.communityListUpdates ||
-      !status.lists.some(list => list.updates === "download")) return false;
-  const { checkedAt, result, interval } = status.updates;
-  const last = Date.parse(checkedAt);
-  // A clock that moved backwards makes the last check look future-dated.
-  if (!Number.isFinite(last) || last > Date.now()) return true;
-  return Date.now() - last >= (result === "error" ? COMMUNITY_RETRY : interval || ModuleEngineCommunityUpdates.checkInterval(""));
-}
-
 async function runCommunityCheck() {
   const checkedAt = new Date(Date.now()).toISOString();
   let outcome;
   try {
-    const { download, checkList, checkInterval, compareVersions } = ModuleEngineCommunityUpdates;
-    const info = await loadBundledCommunityInfo();
-    const downloaded = [];
-    for (const list of info.lists.filter(item => item.updates === "download")) {
-      const { text } = await download(list.source);
-      downloaded.push({ id: list.id, title: list.title, text, header: checkList(text, list) });
-    }
-    if (!downloaded.length) throw new Error("This version has no filter list to download.");
-    const interval = Math.min(...downloaded.map(list => checkInterval(list.header.expires)));
-    const inUse = (await loadCommunityUpdate())?.lists || info.lists;
-    if (!compareVersions(inUse, downloaded.map(list => ({ id: list.id, title: list.title, version: list.header.version })))) {
-      outcome = { result: "current", error: "", interval };
+    const { adSource, keys } = ModuleEngineUpdateConfig;
+    if (!adSource || !keys.length) throw new Error("This build has no signed ad-list feed configured.");
+    const base = ModuleEngineThreatUpdates.sourceUrl(adSource);
+    const { fetchManifest, newer, fetchAsset } = ModuleEngineCommunityUpdates;
+    const baseline = await bundledAdManifest();
+    const envelope = await fetchManifest(base, keys);
+    const incoming = envelope.payload;
+    const current = await loadCommunityUpdate();
+    if (!newer(incoming, current?.manifest || baseline)) {
+      outcome = { result: "current", error: "" };
     } else {
-      // The bundled rules and release-only snapshots are read only once newer lists
-      // have arrived. All lists are converted together, in the build's order.
-      const bundled = await loadBundledCommunity();
-      const lists = [];
-      for (const list of info.lists) {
-        lists.push(downloaded.find(item => item.id === list.id) || { id: list.id, title: list.title, text: await readPackagedList(list) });
-      }
-      const converted = BlockAdsCommunityLists.convert(lists, { protectedDomains: bundled.protectedDomains, compileSelector: BlockAdsCosmetic.compileSelector,
-        parseScriptlet: BlockAdsScriptlets.parseBody });
-      outcome = { ...(await enqueue(() => installCommunityUpdate(bundled, converted, checkedAt))), interval };
+      // Unchanged files are supplied by the installed package. Only the fixed
+      // JSON files whose signed hashes differ from the package need downloading.
+      const local = {
+        info: loadBundledCommunityInfo(), rules: readBundledAdFile("community.json"), cosmetic: readBundledAdFile("community-cosmetic.json")
+      };
+      const asset = (name, packaged) => incoming.files[name] === baseline.files[name] ? packaged : fetchAsset(base, name, incoming);
+      const [info, rules, cosmetic, core, bundledInfo, bundledRules, bundledCosmetic] = await Promise.all([
+        asset("community-info.json", local.info), asset("community.json", local.rules), asset("community-cosmetic.json", local.cosmetic),
+        asset("ads.json", null), local.info, local.rules, local.cosmetic
+      ]);
+      outcome = await enqueue(() => installCommunityUpdate({ info: bundledInfo, rules: bundledRules, cosmetic: bundledCosmetic },
+        { info, rules, cosmetic, core }, envelope, baseline));
     }
   } catch (error) {
     outcome = { result: "error", error: error.message || String(error) };
@@ -1265,13 +1238,21 @@ async function runCommunityCheck() {
 // Installs converted lists that are newer than the lists in use and keep most
 // of the bundled rules, as a change from the bundled ruleset, then applies it.
 // If the browser does not take it, the previous lists are put back.
-async function installCommunityUpdate(bundled, converted, checkedAt) {
-  const { compareVersions, checkSize, difference } = ModuleEngineCommunityUpdates;
+async function installCommunityUpdate(bundled, converted, envelope, baseline) {
+  const incoming = envelope.payload;
+  const { newer, validRules, compareVersions, checkSize, difference, CORE_BASE } = ModuleEngineCommunityUpdates;
   const current = await loadCommunityUpdate();
-  const versions = converted.info.lists.map(list => ({ ...list, version: list.version ?? null, lastModified: list.lastModified ?? null }));
-  // Release-only lists are the packaged ones, so only downloaded lists have versions to compare.
-  const downloaded = versions.filter(list => bundled.info.lists.find(item => item.id === list.id)?.updates === "download");
-  if (!compareVersions(current?.lists || bundled.info.lists, downloaded)) return { result: "current", error: "" };
+  if (!newer(incoming, current?.manifest || baseline)) return { result: "current", error: "" };
+  const { lists: versions, networkRules, cosmeticSelectors } = converted.info;
+  if (!Array.isArray(versions) || versions.length !== bundled.info.lists.length ||
+      !versions.every((item, i) => item?.id === bundled.info.lists[i].id && item.title === bundled.info.lists[i].title &&
+        (item.id === "ublock-filters" ? typeof item.lastModified === "string" : /^\d{8,14}$/.test(item.version))) ||
+      !Number.isSafeInteger(cosmeticSelectors) || cosmeticSelectors < 0 || networkRules !== converted.rules?.length ||
+      !validRules(converted.rules) || (converted.core && !validRules(converted.core, true)) ||
+      !siteHidingShape(converted.cosmetic) || !stringList(converted.cosmetic.generic) || !Array.isArray(converted.cosmetic.scriptlets)) {
+    throw new Error("The signed ad-list data has an unsupported format.");
+  }
+  compareVersions(current?.lists || bundled.info.lists, versions.filter(item => item.version));
   checkSize(converted.info, bundled.info);
   const change = difference(bundled.rules, converted.rules);
   if (change.disable.length && typeof api.declarativeNetRequest.updateStaticRules !== "function") {
@@ -1283,19 +1264,22 @@ async function installCommunityUpdate(bundled, converted, checkedAt) {
       `and this browser allows ${maxDisabled.toLocaleString("en")}. The bundled lists stay in use until a new release.`);
   }
   const previous = await api.storage.local.get([COMMUNITY_UPDATE_KEY, COMMUNITY_COSMETIC_KEY]);
-  const id = checkedAt;
+  const id = "ads-" + incoming.revision;
+  const genericChanged = !same(bundled.cosmetic.generic, converted.cosmetic.generic);
+  const core = converted.core?.map((rule, i) => ({ ...rule, id: CORE_BASE + i + 1 })) || null;
   const { hide, allow, scoped, procedural, scriptlets, disableGeneric, disableAll } = converted.cosmetic;
-  const lists = versions.map(list => ({ ...list, source: bundled.info.lists.find(item => item.id === list.id)?.source ?? null }));
+  const lists = versions.map(({ id, title, version, lastModified }) => ({ id, title, version, lastModified }));
   await api.storage.local.set({
-    [COMMUNITY_UPDATE_KEY]: { schemaVersion: 1, id, baseline: communityBaseline(bundled.info), lists, disable: change.disable, add: change.add,
+    [COMMUNITY_UPDATE_KEY]: { schemaVersion: 2, id, baseline: communityBaseline(bundled.info), baselineRevision: baseline.revision,
+      signedManifest: JSON.stringify(envelope), core, lists, disable: change.disable, add: change.add,
       info: { networkRules: converted.info.networkRules, cosmeticSelectors: converted.info.cosmeticSelectors } },
-    [COMMUNITY_COSMETIC_KEY]: { id, hide, allow, scoped, procedural, scriptlets, disableGeneric, disableAll }
+    [COMMUNITY_COSMETIC_KEY]: { id, ...(genericChanged ? { generic: converted.cosmetic.generic } : {}), hide, allow, scoped, procedural, scriptlets, disableGeneric, disableAll }
   });
   communityCosmetic = null;
   const applied = await processRequest({ type: "GET_STATE" });
   if (applied.ok && applied.communityStatus?.id === id && applied.communityStatus.networkApplied) {
-    await addLog({ kind: "event", message: `Installed ${downloaded.map(list => `${list.title} ${list.version}`).join(" and ")}: ` +
-      `${change.disable.length} bundled rules switched off, ${change.add.length} rules added` });
+    await addLog({ kind: "event", message: `Installed signed ad lists, revision ${incoming.revision}. ` +
+      `${change.disable.length} bundled community rules switched off, ${change.add.length} added.` });
     return { result: "installed", error: "" };
   }
   if (previous[COMMUNITY_UPDATE_KEY]) await api.storage.local.set(previous);
@@ -1729,7 +1713,10 @@ async function processRequest(message, transaction) {
     // beside the person's own, the bundled network rules are used instead.
     const community = await loadCommunity(desired);
     let listChange = community.update;
-    const listRules = listChange && desired.enabled && desired.rulesets.community_ruleset ? listChange.add : [];
+    const listRules = [
+      ...(listChange && desired.enabled && desired.rulesets.community_ruleset ? listChange.add : []),
+      ...(listChange?.core && desired.enabled && desired.rulesets.ads_ruleset ? listChange.core : [])
+    ];
     if (listChange && own.length + updatedThreats.length + listRules.length > dynamicRuleLimit()) {
       community.status.networkApplied = false;
       community.status.updates.notice = `The installed filter-list update needs ${listRules.length.toLocaleString("en")} dynamic rules, more than this browser ` +
@@ -1737,7 +1724,7 @@ async function processRequest(message, transaction) {
       listChange = null;
     }
     const target = {
-      enabled: RULESET_IDS.filter(id => desired.enabled && desired.rulesets[id] && !(id === "threats_ruleset" && threats.rules)),
+      enabled: RULESET_IDS.filter(id => desired.enabled && desired.rulesets[id] && !(id === "threats_ruleset" && threats.rules) && !(id === "ads_ruleset" && listChange?.core)),
       dynamic: [...own, ...updatedThreats, ...(listChange ? listRules : [])],
       scripts: makePageScripts(desired, cosmetic),
       disabled: listChange ? [...listChange.disable].sort((a, b) => a - b) : []
@@ -1758,13 +1745,6 @@ async function processRequest(message, transaction) {
     try { await syncScriptlets(desired, cosmeticLoaded ? cosmetic : null); }
     catch (error) { scriptletStatus = { ...scriptletStatus, error: error?.message || String(error) }; console.warn("[Module Engine] Scriptlet filters were not synchronized:", error); }
     for (const change of describeChanges(loaded.settings, desired)) await addLog({ kind: "event", message: change });
-    // Not awaited: the check queues its own installation after this request.
-    if (threatCheckDue(desired, threatStatus)) {
-      void checkThreatUpdate().catch(error => console.warn("[Module Engine] Reported-threat update check failed:", error));
-    }
-    if (communityCheckDue(desired, communityStatus)) {
-      void checkCommunityLists().catch(error => console.warn("[Module Engine] Filter-list update check failed:", error));
-    }
     return { ok: true, settings: desired, quarantinedDomains: loaded.quarantined, threatStatus, communityStatus, scriptletStatus };
   } catch (error) {
     let rollbackFailed = false;
@@ -1795,12 +1775,31 @@ async function processRequest(message, transaction) {
 }
 
 const reconcile = () => enqueue(() => processRequest({ type: "GET_STATE" }));
+// Session storage survives a worker going idle, and resets on a browser restart
+// or extension reload. Claim the launch even when protection is off or a fetch fails.
+const reconcileOnLaunch = () => enqueue(async () => {
+  const result = await processRequest({ type: "GET_STATE" });
+  try {
+    if (!(await api.storage.session.get(LIST_LAUNCH_KEY))[LIST_LAUNCH_KEY]) {
+      await api.storage.session.set({ [LIST_LAUNCH_KEY]: true });
+      if (result.ok && result.settings.enabled && result.settings.communityListUpdates && result.communityStatus.updates.configured &&
+          (result.settings.rulesets.community_ruleset || result.settings.rulesets.ads_ruleset)) {
+        void checkCommunityLists().catch(error => console.warn("[Module Engine] Ad-list update check failed:", error));
+      }
+      if (result.ok && result.settings.enabled && result.settings.rulesets.threats_ruleset && result.threatStatus.updates?.configured) {
+        // Installation queues its own reconciliation after this request.
+        void checkThreatUpdate().catch(error => console.warn("[Module Engine] Reported-threat update check failed:", error));
+      }
+    }
+  } catch (error) { console.warn("[Module Engine] Could not record the list launch check:", error); }
+  return result;
+});
 api.runtime.onInstalled.addListener(details => {
   void userscriptHost.start();
   void addLog({ kind: "event", message: `Module Engine ${api.runtime.getManifest?.().version ?? ""} ${details?.reason === "update" ? "updated or reloaded" : "installed"}` });
-  return reconcile();
+  return reconcileOnLaunch();
 });
-api.runtime.onStartup.addListener(() => { void userscriptHost.start(); return reconcile(); });
+api.runtime.onStartup.addListener(() => { void userscriptHost.start(); return reconcileOnLaunch(); });
 // Userscript access lets scriptlet filters start before the page's own scripts.
 for (const event of [api.permissions?.onAdded, api.permissions?.onRemoved]) {
   event?.addListener(change => { if (change?.permissions?.includes("userScripts")) void reconcile(); });
@@ -2107,5 +2106,5 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 // Restore expiry alarms and enforce saved pause intent on service-worker wake.
-void reconcile();
+void reconcileOnLaunch();
 void userscriptHost.start();

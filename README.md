@@ -41,7 +41,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **Ad and tracker blocking:** bundled EasyList, EasyList China and uBlock filters, plus custom network rules, page hiding and a visual element picker.
-- **Page protection:** controls for pop-ups, unwanted prompts and deceptive play/download buttons, plus an optional list of reported threat hosts. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope).
+- **Page protection** includes controls for pop-ups, unwanted prompts and deceptive play/download buttons. With Reported Threats on, the extension checks for a signed list once on browser launch or extension reload. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope).
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
@@ -110,7 +110,7 @@ The others go further in their own areas:
 - uBlock Origin Lite refreshes its rules with every store release.
 - Tampermonkey and Violentmonkey cover more of the userscript API and sync scripts through cloud storage.
 
-Module Engine updates EasyList and EasyList China from their publishers and converts them on your computer; its generic hiding and uBlock filters change only with a new release. It holds up to 32 scripts and installs from source.
+The maintainer’s Git push refreshes EasyList, EasyList China and uBlock filters. The extension checks the signed project feed once on browser launch or extension reload. It holds up to 32 scripts and installs from source.
 
 ## Browser support and verification
 
@@ -136,7 +136,7 @@ That run covered the bundled uBlock filters and its scriptlet rules, which start
 ## Privacy and limits
 
 - **Local storage:** no telemetry. Settings, scripts, values and logs are stored in the browser. Exported backups are unencrypted local JSON files.
-- **Downloads:** enabled list and script updates, and dependency preparation, contact their publishers.
+- **Downloads:** enabled ad and threat updates contact the project feed. Script updates and dependency preparation contact the script’s configured hosts.
 - **Userscripts:** enabled scripts can access matching pages and transmit data according to their code and granted access. Review scripts and dependencies first.
 - **Optional MCP:** approved information goes to your local client, which may forward it to its configured AI provider.
 - **Limits:** filtering can miss ads or affect legitimate pages. The optional reported-threat list uses dated evidence and is not comprehensive malware protection.
@@ -173,7 +173,7 @@ Browser test commands and offline isolation details are in [Verification](docs/V
 
 Module Engine's own source is released under the [MIT License](LICENSE). The bundled third-party parts keep their own licences:
 
-- **EasyList and EasyList China**, by the EasyList authors: their snapshots in `lists/community/`, the copies downloaded at runtime, and their part of the community rules, site hiding data and generic stylesheets generated from the snapshots. These are under the [EasyList licence](https://easylist.to/pages/licence.html), GPL-3.0-or-later or CC BY-SA 3.0. Their source headers and [snapshot catalog](lists/community-lists.json) identify the upstream sources and hashes.
+- **EasyList and EasyList China**, by the EasyList authors: their snapshots in `lists/community/`, and their part of the community rules, site hiding data and generic stylesheets generated from the snapshots. These are under the [EasyList licence](https://easylist.to/pages/licence.html), GPL-3.0-or-later or CC BY-SA 3.0. Their source headers and [snapshot catalog](lists/community-lists.json) identify the upstream sources and hashes.
 - **uBlock filters**, by the uBlock Origin authors ([uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets)): the snapshot `lists/community/ublock-filters.txt`, which the package includes, and its part of the generated rules, site hiding data, scriptlet rules and generic stylesheets. It is under the [GNU GPL version 3](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE). The snapshot catalog records the commit it came from and its hash.
 - **Public Suffix List data**, in `vendor/publicsuffix/`: MPL-2.0, with its [licence](vendor/publicsuffix/LICENSE) and provenance beside it.
 - **Acorn**, in `vendor/acorn/`: MIT, with its [licence](vendor/acorn/LICENSE).

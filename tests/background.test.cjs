@@ -7,7 +7,9 @@ const root = path.resolve(__dirname, '..');
 const clone = value => JSON.parse(JSON.stringify(value));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 const ids = manifest.declarative_net_request.rule_resources.map(rule => rule.id);
-const policyText = fs.readFileSync(path.join(root, 'rules/threat-policy.json'), 'utf8');
+const { keyPair, bundledFiles, updateFolder, tamper } = require('./threat-update-fixture.cjs');
+const fixtureBundle = bundledFiles();
+const policyText = fixtureBundle['threat-policy.json'].toString();
 // Reported Threats is off on a new install; threat tests start as a person who turned it on.
 const threatsOn = { rulesets: { threats_ruleset: true } };
 
@@ -172,25 +174,18 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
     const ruleset = manifest.declarative_net_request.rule_resources.find(item => url === 'chrome-extension://test/' + item.path);
     if (ruleset) {
       await fault('ruleFile');
-      return { ok: true, json: async () => clone(options.rulesets?.[ruleset.id] || JSON.parse(fs.readFileSync(path.join(root, ruleset.path), 'utf8'))) };
+      const fixtureRules = ruleset.id === 'threats_ruleset' ? fixtureBundle['threats.json'] : undefined;
+      return { ok: true, json: async () => clone(options.rulesets?.[ruleset.id] || JSON.parse(fixtureRules ?? fs.readFileSync(path.join(root, ruleset.path), 'utf8'))) };
     }
     // Packaged list descriptions, which filter-list updates read.
-    const packaged = ['rules/community-info.json', 'rules/reviewed-domains.json', 'rules/site-ad-hosts-info.json'].find(file => url === 'chrome-extension://test/' + file);
+    const packaged = ['rules/ad-list-update.json', 'rules/community-info.json', 'rules/reviewed-domains.json', 'rules/site-ad-hosts-info.json'].find(file => url === 'chrome-extension://test/' + file);
     if (packaged) {
       state.fetches.push(url);
       return { ok: true, json: async () => JSON.parse(fs.readFileSync(path.join(root, packaged), 'utf8')) };
     }
-    // Packaged snapshots of lists that change only with releases; options.packagedLists replaces their bytes.
-    const snapshot = /^chrome-extension:\/\/test\/(lists\/community\/[\w.-]+\.txt)$/.exec(url);
-    if (snapshot) {
-      state.fetches.push(url);
-      const bytes = options.packagedLists?.[snapshot[1]] ?? fs.readFileSync(path.join(root, snapshot[1]));
-      return { ok: true, arrayBuffer: async () => Uint8Array.from(bytes).buffer };
-    }
-    // The list publishers, faked by options.listServer.
-    if (options.listServer && /^https:\/\/(easylist\.to|easylist-downloads\.adblockplus\.org)\//.test(url)) {
+    if (options.listServer && url.startsWith(options.updateConfig.adSource)) {
       state.listRequests.push({ url, init: { ...init, signal: undefined } });
-      return options.listServer(url);
+      return options.listServer(url.slice(options.updateConfig.adSource.length));
     }
     assert.equal(url, 'chrome-extension://test/rules/threat-policy.json', 'only a packaged local file may be read');
     state.fetches.push(url);
@@ -199,8 +194,8 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
   } });
   for (const file of manifest.background.scripts) {
     // options.updateConfig stands in for this release's update settings.
-    const code = file === 'src/shared/update-config.js' && options.updateConfig
-      ? `globalThis.ModuleEngineUpdateConfig = Object.freeze(${JSON.stringify(options.updateConfig)});`
+    const code = file === 'src/shared/update-config.js'
+      ? `globalThis.ModuleEngineUpdateConfig = Object.freeze(${JSON.stringify(options.updateConfig ?? { threatSource: '', keys: [] })});`
       : fs.readFileSync(path.join(root, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   }
@@ -533,7 +528,7 @@ test('bundled generic stylesheets register with list and user exclusions and fol
   assert.deepEqual(writes, ['updateContentScripts'], 'a pause updates the registrations in place');
   assert.ok(generic().every(script => script.excludeMatches.includes('*://*.new.example/*')));
   const on = { enabled: true, cosmeticFiltering: true, genericCosmeticFiltering: true, rulesets: { community_ruleset: true } };
-  for (const patch of [{ genericCosmeticFiltering: false }, { cosmeticFiltering: false }, { rulesets: { community_ruleset: false } }, { enabled: false }]) {
+  for (const patch of [{ genericCosmeticFiltering: false }, { cosmeticFiltering: false }, { rulesets: { community_ruleset: false, ads_ruleset: false } }, { enabled: false }]) {
     assert.equal((await h.send({ type: 'UPDATE_SETTINGS', patch })).ok, true);
     assert.deepEqual(generic(), [], JSON.stringify(patch));
     assert.equal((await h.send({ type: 'UPDATE_SETTINGS', patch: on })).ok, true);
@@ -1947,19 +1942,18 @@ test('a failed read of saved flags is reported and retried, never saved over as 
 
 // Signed reported-threat updates. A throwaway key stands in for the release
 // key; the fake folder serves the files the publish script would.
-const { keyPair, updateFolder, tamper } = require('./threat-update-fixture.cjs');
 const UPDATE_SOURCE = 'https://updates.example/threats/';
 const AFTER_REVIEW = '2026-11-18T04:00:00Z';
 const UPDATED_IDS = Array.from({ length: 23 }, (_, index) => 900001 + index);
 const updatedRules = h => h.state.dynamic.filter(rule => rule.id > 900000);
-function updateHarness({ initial = threatsOn, key = keyPair(), now = AFTER_REVIEW, limit = 5000 } = {}) {
+function updateHarness({ initial = threatsOn, key = keyPair(), now = AFTER_REVIEW, limit = 5000, session = {} } = {}) {
   const server = { files: updateFolder({ privateKey: key.privateKey, reviewedOn: '2026-11-17', hosts: 23 }), status: 200 };
   const reply = name => {
     const body = server.status === 200 ? server.files[name] : undefined;
     if (!body) return new Response(null, { status: server.status === 200 ? 404 : server.status });
     return new Response(body, { headers: { 'content-length': String(body.length) } });
   };
-  return { ...harness(initial, limit, now, {}, { updateConfig: { threatSource: UPDATE_SOURCE, keys: [key.jwk] }, updateServer: reply }), server, key };
+  return { ...harness(initial, limit, now, session, { updateConfig: { threatSource: UPDATE_SOURCE, keys: [key.jwk] }, updateServer: reply }), server, key };
 }
 // Waits for a running update check and the reconciliation it ends with.
 async function settled(h) {
@@ -1968,6 +1962,46 @@ async function settled(h) {
   await vm.runInContext('operationQueue', h.context);
 }
 const requested = h => h.state.updateRequests.map(request => request.url.slice(UPDATE_SOURCE.length));
+
+test('a later launch installs the prepared feed with the release key and a failed reload keeps the last good rules', async () => {
+  const config = vm.runInNewContext(fs.readFileSync(path.join(root, 'src/shared/update-config.js'), 'utf8'));
+  const names = ['threat-evidence.sig', 'threat-evidence.json', 'threat-policy.json', 'threats.json'];
+  const files = Object.fromEntries(names.map(name => [name, fs.readFileSync(path.join(root, 'updates/threats', name))]));
+  const policy = JSON.parse(files['threat-policy.json']);
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'lists/reported-threats.json'), 'utf8'));
+  for (const name of names.filter(name => name.endsWith('.json'))) {
+    assert.deepEqual(files[name], fs.readFileSync(path.join(root, 'rules', name)), 'feed matches the bundled ' + name);
+  }
+  let available = false;
+  const updateServer = name => {
+    assert.ok(names.includes(name));
+    return available ? new Response(files[name]) : new Response(null, { status: 404 });
+  };
+  const launch = initial => harness(initial, 5000, policy.reviewedAt, {}, { updateConfig: config, updateServer });
+  let h = launch(threatsOn);
+  await settled(h);
+  assert.equal(h.state.storage.threatStatus.source, 'bundled');
+  assert.equal(h.state.storage.threatUpdateStatus.result, 'error');
+  const failedRequests = h.state.updateRequests.length;
+  available = true;
+  h.state.now += 7 * 86400000;
+  await h.listeners.alarm({ name: 'reported-threats-check' });
+  await settled(h);
+  assert.equal(h.state.updateRequests.length, failedRequests, 'a failed launch does not lead to a timed retry');
+  h = launch(h.state.storage);
+  await settled(h);
+  assert.equal(h.state.storage.threatUpdateStatus.result, 'installed');
+  assert.equal(h.state.storage.threatStatus.reviewedAt, policy.reviewedAt);
+  assert.equal(updatedRules(h).length, catalog.domains.length);
+  assert.equal(h.state.enabled.includes('threats_ruleset'), false);
+  assert.deepEqual(h.state.updateRequests.map(item => item.url).sort(), names.map(name => config.threatSource + name).sort());
+  const installed = clone(h.state.dynamic);
+  files['threats.json'] = Buffer.concat([files['threats.json'], Buffer.from(' ')]);
+  h = launch(h.state.storage);
+  await settled(h);
+  assert.match(h.state.storage.threatUpdateStatus.error, /does not match/);
+  assert.deepEqual(h.state.dynamic, installed);
+});
 
 test('a build without an update address never requests updates', async () => {
   const h = harness(threatsOn, 5000, AFTER_REVIEW);
@@ -1983,13 +2017,20 @@ test('a build without an update address never requests updates', async () => {
   assert.ok(h.state.enabled.includes('threats_ruleset'), 'the bundled list stays in use');
 });
 
-test('a configured build checks while Reported Threats is on, at most daily, and never while it is off', async () => {
-  const h = updateHarness({ initial: {} });
+test('only a browser launch or extension reload starts an automatic threat check, once per load', async () => {
+  let h = updateHarness({ initial: {} });
   await settled(h);
   assert.equal(h.state.storage.rulesets.threats_ruleset, false);
   assert.deepEqual(h.state.updateRequests, [], 'nothing is requested while the layer is off');
   assert.equal((await h.send({ type: 'GET_STATE' })).threatStatus.updates.host, 'updates.example');
   await h.send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { threats_ruleset: true } } });
+  await settled(h);
+  assert.equal(h.state.updateRequests.length, 0, 'turning protection on midway through the session does not fetch');
+  const wake = updateHarness({ initial: h.state.storage, session: h.state.session, key: h.key });
+  await settled(wake);
+  assert.equal(wake.state.updateRequests.length, 0, 'a worker wake after enabling the layer still does not fetch');
+  h = updateHarness({ initial: h.state.storage, key: h.key });
+  await Promise.all([h.listeners.startup(), h.listeners.installed({ reason: 'update' })]);
   await settled(h);
   assert.equal(requested(h)[0], 'threat-evidence.sig', 'the signature is read first');
   assert.deepEqual(requested(h).sort(), ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.json', 'threats.json']);
@@ -2006,18 +2047,26 @@ test('a configured build checks while Reported Threats is on, at most daily, and
   assert.ok(log.entries.some(entry => entry.message === 'Installed the reported-threat list reviewed 2026-11-17: 23 exact hosts'));
   await h.send({ type: 'GET_STATE' });
   await settled(h);
-  assert.equal(h.state.updateRequests.length, 4, 'not checked again on the same day');
-  h.state.now += 24 * 3600000;
+  assert.equal(h.state.updateRequests.length, 4, 'duplicate lifecycle and popup events do not fetch twice');
+  h.state.now += 5 * 86400000;
   await h.listeners.alarm({ name: 'reported-threats-check' });
   await settled(h);
-  assert.equal(h.state.updateRequests.length, 8, 'the hourly guard checks again a day later');
+  assert.equal(h.state.updateRequests.length, 4, 'days of alarms do not make the signed feed due');
+  h = updateHarness({ initial: h.state.storage, key: h.key });
+  await settled(h);
+  assert.equal(h.state.updateRequests.length, 4, 'a fresh extension load can check again on the same day');
   assert.equal(h.state.storage.threatUpdateStatus.result, 'current', 'the same list is not installed again');
   await h.send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { threats_ruleset: false } } });
   assert.deepEqual(updatedRules(h), [], 'switching the layer off removes the updated rules');
   h.state.now += 48 * 3600000;
   await h.listeners.alarm({ name: 'reported-threats-check' });
   await settled(h);
-  assert.equal(h.state.updateRequests.length, 8, 'no checks while the layer is off');
+  assert.equal(h.state.updateRequests.length, 4, 'no checks while the layer is off');
+  for (const initial of [h.state.storage, { ...threatsOn, enabled: false }]) {
+    const paused = updateHarness({ initial, key: h.key });
+    await settled(paused);
+    assert.deepEqual(paused.state.updateRequests, [], 'a paused layer or master switch suppresses launch requests');
+  }
 });
 
 test('tampered, wrongly signed, replayed or unreachable lists are refused and the list in use is kept', async () => {
@@ -2062,19 +2111,19 @@ test('an installed list is re-verified by a new worker, and set aside when its k
   const h = updateHarness();
   await settled(h);
   const saved = clone(h.state.storage);
-  const next = updateHarness({ initial: saved, key: h.key });
+  const next = updateHarness({ initial: saved, key: h.key, session: h.state.session });
   await settled(next);
   assert.equal(next.state.storage.threatStatus.source, 'update');
   assert.deepEqual(updatedRules(next).map(rule => rule.id), UPDATED_IDS, 'a new worker restores the updated rules');
-  assert.deepEqual(next.state.updateRequests, [], 'a check from the same day is not repeated');
-  const rotated = updateHarness({ initial: saved });
+  assert.deepEqual(next.state.updateRequests, [], 'the same browser session does not check on worker wake');
+  const rotated = updateHarness({ initial: saved, session: h.state.session });
   await settled(rotated);
   const state = await rotated.send({ type: 'GET_STATE' });
   assert.equal(state.threatStatus.source, 'bundled');
   assert.match(state.threatStatus.updates.notice, /installed update was set aside\. The update is not signed by a key/);
   assert.ok(rotated.state.enabled.includes('threats_ruleset'), 'the bundled list is used instead');
   assert.deepEqual(updatedRules(rotated), []);
-  const bundled = updateHarness({ initial: saved, key: h.key });
+  const bundled = updateHarness({ initial: saved, key: h.key, session: h.state.session });
   await settled(bundled);
   bundled.state.policyText = JSON.stringify({ ...JSON.parse(policyText), reviewedAt: '2026-11-18T00:00:00Z' });
   const newerBundle = await bundled.send({ type: 'GET_STATE' });
@@ -2158,20 +2207,19 @@ test('update checks start only from the extension interface, share one run, and 
   assert.equal(h.state.enabled.includes('threats_ruleset'), false);
 });
 
-// Filter-list updates. The fake publishers serve the bundled snapshots with a
-// later version and a few real edits (tests/community-update-fixture.cjs).
+// One signed project feed with edited publisher fixtures.
 const listFixture = require('./community-update-fixture.cjs');
-// Only lists marked for download are fetched; uBlock filters changes with releases.
-const LIST_SOURCES = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(root, 'rules/community-info.json'), 'utf8')).lists
-  .filter(list => list.updates === 'download').map(list => [list.source, list.id]));
+const LIST_SOURCE = 'https://project.example/rules/';
 const NEWER = '202611171200';
-function listHarness({ initial = {}, limit = 5000, now = AFTER_REVIEW, texts = {}, packagedLists } = {}) {
-  const server = { texts: { easylist: listFixture.upstream('easylist', { version: NEWER }), 'easylist-china': listFixture.upstream('easylist-china'), ...texts }, status: 200 };
-  const listServer = url => {
-    const body = server.status === 200 ? server.texts[LIST_SOURCES[url]] : undefined;
-    return new Response(body, { status: body !== undefined ? 200 : server.status === 200 ? 404 : server.status });
-  };
-  return { ...harness({ communityListUpdates: true, ...initial }, limit, now, {}, { listServer, packagedLists }), server };
+const listKey = keyPair();
+let defaultListFeed;
+function listHarness({ initial = {}, limit = 5000, now = AFTER_REVIEW, files, session = {}, key = listKey } = {}) {
+  const server = { files: files || (defaultListFeed ??= listFixture.feed(listKey)), status: 200 };
+  const listServer = name => new Response(server.files[name] || null, { status: server.files[name] ? server.status : 404 });
+  const h = harness({ communityListUpdates: true, ...initial }, limit, now, session, {
+    updateConfig: { adSource: LIST_SOURCE, threatSource: '', keys: [key.jwk] }, listServer });
+  h.state.cosmeticText = listFixture.asset('community-cosmetic.json').toString();
+  return { ...h, server };
 }
 // Waits for a running list check and the reconciliation it ends with.
 async function listsSettled(h) {
@@ -2183,22 +2231,35 @@ const listRules = h => h.state.dynamic.filter(rule => rule.id > 1000000);
 const disabledRules = h => [...(h.state.disabledRules?.community_ruleset || [])].sort((a, b) => a - b);
 const listCheck = async h => { const result = await h.send({ type: 'CHECK_LIST_UPDATES' }); await listsSettled(h); return result; };
 
+test('both signed feeds install once on the same launch and keep each other’s rules', async () => {
+  const adFiles = defaultListFeed ??= listFixture.feed(listKey);
+  const threats = updateFolder({ privateKey: listKey.privateKey, reviewedOn: '2026-11-17', hosts: 23 });
+  const h = harness({ ...threatsOn, communityListUpdates: true }, 5000, AFTER_REVIEW, {}, {
+    updateConfig: { adSource: LIST_SOURCE, threatSource: UPDATE_SOURCE, keys: [listKey.jwk] },
+    listServer: name => new Response(adFiles[name]), updateServer: name => new Response(threats[name])
+  });
+  h.state.cosmeticText = listFixture.asset('community-cosmetic.json').toString();
+  await Promise.all([h.listeners.startup(), h.listeners.installed({ reason: 'update' }), listsSettled(h), settled(h)]);
+  const state = await h.send({ type: 'GET_STATE' });
+  assert.deepEqual([state.threatStatus.source, state.communityStatus.source], ['update', 'update']);
+  assert.deepEqual([h.state.updateRequests.length, h.state.listRequests.length], [4, 4]);
+  assert.deepEqual(h.state.dynamic.filter(rule => UPDATED_IDS.includes(rule.id)).map(rule => rule.id), UPDATED_IDS);
+  assert.equal(listRules(h).length, 3);
+});
+
 test('a new install updates its filter lists as a change from the bundled rules, with the new site hiding', async () => {
-  const h = listHarness({ initial: { communityListUpdates: undefined } });
-  h.state.cosmeticText = JSON.stringify({ ...STATIC_BUNDLE, generic: [...STATIC_BUNDLE.generic, '.formerly-allowed'],
-    allow: { ...STATIC_BUNDLE.allow, '*': ['.formerly-allowed'] } });
-  h.server.texts.easylist += '\nexample.com#@#.generic\n';
+  const easylist = listFixture.upstream('easylist', { version: NEWER }) + '\nexample.com#@#.ADBAR\n';
+  const h = listHarness({ initial: { communityListUpdates: undefined }, files: listFixture.feed(listKey, { texts: { easylist } }) });
   await listsSettled(h);
-  assert.deepEqual(h.state.listRequests.map(request => request.url).sort(), Object.keys(LIST_SOURCES).sort());
+  assert.deepEqual(h.state.listRequests.map(request => request.url.slice(LIST_SOURCE.length)).sort(), Object.keys(h.server.files).sort());
   for (const { init } of h.state.listRequests) assert.deepEqual([init.credentials, init.referrerPolicy, init.cache], ['omit', 'no-referrer', 'no-store']);
   const state = await h.send({ type: 'GET_STATE' });
   assert.equal(state.settings.communityListUpdates, true, 'automatic list updates are on by default');
   assert.deepEqual([state.communityStatus.source, state.communityStatus.lists[0].version, state.communityStatus.updates.result], ['update', NEWER, 'installed']);
   assert.deepEqual(state.communityStatus.changed, { disabled: 2, added: 3 });
   assert.deepEqual(disabledRules(h), [1, listFixture.removedSingle.id], 'the bundled rules the new list dropped are switched off');
-  // uBlock filters is not downloaded: its packaged snapshot is converted again beside the new lists, so its rules stay on.
-  assert.deepEqual(state.communityStatus.lists.map(list => [list.id, list.updates]), [['easylist', 'download'], ['easylist-china', 'download'], ['ublock-filters', 'release']]);
-  assert.equal(h.state.fetches.filter(url => url === 'chrome-extension://test/lists/community/ublock-filters.txt').length, 1);
+  assert.deepEqual(state.communityStatus.lists.map(list => list.id), ['easylist', 'easylist-china', 'ublock-filters']);
+  assert.equal(h.state.listRequests.some(({ url }) => !url.startsWith(LIST_SOURCE)), false);
   assert.equal(state.communityStatus.lists[2].lastModified, '19 Nov 2026 02:49 UTC');
   assert.deepEqual(listRules(h).map(rule => rule.id), [1000001, 1000002, 1000003]);
   assert.ok(h.state.enabled.includes('community_ruleset'), 'the bundled ruleset stays on beside the change');
@@ -2207,87 +2268,112 @@ test('a new install updates its filter lists as a change from the bundled rules,
   assert.ok(h.state.scripts.find(script => script.id === 'community-generic').excludeMatches.includes('*://*.example.com/*'));
   const openFrame = await h.send({ type: 'GET_COSMETIC_STATE', staticGeneric: true }, frame);
   assert.equal(openFrame.genericStatic, false);
-  assert.ok(!openFrame.genericSelectors.includes('.generic') && openFrame.genericSelectors.includes('.formerly-allowed'));
+  assert.ok(!openFrame.genericSelectors.includes('.ADBAR'));
   const other = await h.send({ type: 'GET_COSMETIC_STATE', staticGeneric: true }, { ...frame, url: 'https://unaffected.example/' });
   assert.equal(other.genericStatic, true);
-  assert.ok(other.genericSelectors.includes('.formerly-allowed'), 'a removed global exception is restored even alongside the original CSS');
-  assert.ok(!other.genericSelectors.includes('.generic'), 'the unaffected frame still uses CSS for the compiled selector');
+  assert.ok(!other.genericSelectors.includes('.ADBAR'), 'the unaffected frame still uses compiled CSS');
   assert.equal((await h.send({ type: 'GET_COSMETIC_STATE', installScriptlets: true }, { ...frame, frameId: 0, documentId: 'updated-list-document' })).scriptlets, true);
   assert.deepEqual(h.state.executions.at(-1).args, [[{ name: 'set-constant', args: ['freshListFlag', 'true'] }]], 'so do scriptlet filters');
   const log = await h.send({ type: 'GET_LOG' });
-  assert.ok(log.entries.some(entry => /^Installed EasyList 202611171200 and EasyList China \d+: 2 bundled rules switched off, 3 rules added$/.test(entry.message)));
+  assert.ok(log.entries.some(entry => /^Installed signed ad lists, revision \d+\. 2 bundled community rules switched off, 3 added\.$/.test(entry.message)));
   h.listeners.ruleMatched({ rule: { ruleId: 1000002, rulesetId: '_dynamic' }, request: { url: 'https://fresh-ad-server.example/a.js', type: 'script', initiator: 'https://news.example', tabId: 1 } });
   await settle();
   assert.ok((await h.send({ type: 'GET_LOG' })).entries.some(entry => entry.kind === 'blocked' && entry.layer === 'Community lists' && entry.host === 'fresh-ad-server.example'));
 });
 
-test('unchanged lists change nothing, and the next check waits for the interval the lists ask for', async () => {
-  const h = listHarness({ texts: { easylist: listFixture.upstream('easylist') } });
+test('only launch or reload claims an automatic ad check, including after failures and worker wakes', async () => {
+  const current = listFixture.signFiles(listKey, {}, listFixture.baseline.revision);
+  const h = listHarness({ files: current });
   await listsSettled(h);
-  const state = await h.send({ type: 'GET_STATE' });
-  assert.deepEqual([state.communityStatus.source, state.communityStatus.updates.result], ['bundled', 'current']);
+  assert.equal((await h.send({ type: 'GET_STATE' })).communityStatus.updates.result, 'current');
   assert.equal(h.state.storage.communityUpdate, undefined);
-  assert.deepEqual([disabledRules(h), listRules(h)], [[], []]);
-  assert.equal(h.state.listRequests.length, 2);
-  assert.equal(state.communityStatus.updates.interval, 86400000, 'EasyList asks for 4 days, EasyList China for 1; both download together');
-  h.state.now += 23 * 3600000;
+  const expected = [LIST_SOURCE + listFixture.manifestName];
+  assert.deepEqual(h.state.listRequests.map(r => r.url), expected);
+  h.state.now += 30 * 86400000;
   await h.listeners.alarm({ name: 'reported-threats-check' });
+  await Promise.all([h.listeners.startup(), h.listeners.installed({ reason: 'update' }), h.send({ type: 'GET_STATE' })]);
   await listsSettled(h);
-  assert.equal(h.state.listRequests.length, 2, 'not checked again within the day');
-  h.state.now += 3600000 + 1;
-  await h.listeners.alarm({ name: 'reported-threats-check' });
-  await listsSettled(h);
-  assert.equal(h.state.listRequests.length, 4);
+  assert.deepEqual(h.state.listRequests.map(r => r.url), expected);
+  const wake = listHarness({ files: current, session: h.state.session, initial: h.state.storage });
+  await listsSettled(wake);
+  assert.equal(wake.state.listRequests.length, 0);
+  const reload = listHarness({ files: current, initial: h.state.storage });
+  reload.server.status = 503;
+  await listsSettled(reload);
+  assert.deepEqual(reload.state.listRequests.map(r => r.url), expected);
+  await reload.listeners.alarm({ name: 'reported-threats-check' });
+  await reload.send({ type: 'UPDATE_SETTINGS', patch: { communityListUpdates: true } });
+  assert.equal(reload.state.listRequests.length, 1, 'a failed check also consumes the launch');
+  reload.server.status = 200;
+  assert.equal((await listCheck(reload)).communityStatus.updates.result, 'current', 'manual retry works');
 });
 
-test('wrong, older, truncated or unreachable lists are refused, and the lists in use stay', async () => {
+test('wrong keys, corrupt files, older revisions, version downgrades and truncation keep the working lists', async () => {
   const h = listHarness();
   await listsSettled(h);
   const installed = clone(h.state.storage.communityUpdate), dynamic = clone(h.state.dynamic), disabled = disabledRules(h);
-  const later = '202611180300';
-  const refused = [
-    [{ easylist: listFixture.upstream('easylist', { version: later, title: 'Something else' }) }, /titled "Something else"/],
-    [{ easylist: listFixture.upstream('easylist', { version: '202610010000' }) }, /EasyList \(202610010000\) is older than the one in use \(202611171200\)/],
-    [{ easylist: listFixture.upstream('easylist', { version: later, shrink: true }) }, /under half of the bundled/],
-    [{ easylist: '<!doctype html><title>Sign in</title>' }, /did not download as a filter list/]
+  assert.ok(installed);
+  const files = { ...h.server.files };
+  delete files[listFixture.manifestName];
+  const revision = JSON.parse(installed.signedManifest).payload.revision + 1;
+  const signed = overrides => listFixture.signFiles(listKey, { ...files, ...overrides }, revision);
+  const info = JSON.parse(files['community-info.json']);
+  const changedInfo = change => { const copy = clone(info); change(copy); return Buffer.from(JSON.stringify(copy)); };
+  const cases = [
+    [listFixture.signFiles(keyPair(), files, revision), /trusted project key/],
+    [{ ...signed({}), 'community.json': Buffer.from('[]') }, /signed hash/],
+    [listFixture.signFiles(listKey, {}, 1), /older than/],
+    [listFixture.signFiles(listKey, {}, JSON.parse(installed.signedManifest).payload.revision), /Conflicting/],
+    [signed({ 'community-info.json': changedInfo(x => { x.lists[0].version = '202610010000'; }) }), /older than/],
+    [signed({ 'community-info.json': changedInfo(x => { x.cosmeticSelectors = 1; }) }), /under half/],
+    [signed({ 'community-info.json': changedInfo(x => { x.lists[0].title = 'Unrelated'; }) }), /unsupported format/]
   ];
-  for (const [texts, error] of refused) {
-    Object.assign(h.server.texts, texts);
+  for (const [bad, error] of cases) {
+    h.server.files = bad;
     const result = await listCheck(h);
-    assert.equal(result.ok, true);
-    assert.equal(result.communityStatus.updates.result, 'error', String(error));
     assert.match(result.communityStatus.updates.error, error);
     assert.deepEqual(h.state.storage.communityUpdate, installed);
     assert.deepEqual([h.state.dynamic, disabledRules(h)], [dynamic, disabled]);
   }
   h.server.status = 503;
-  assert.match((await listCheck(h)).communityStatus.updates.error, /HTTP 503 from easylist\.to/);
-  assert.ok((await h.send({ type: 'GET_LOG' })).entries.some(entry => /^Filter-list update check failed: HTTP 503/.test(entry.message)));
-  h.server.status = 200;
-  h.server.texts.easylist = listFixture.upstream('easylist', { version: later, changes: false });
-  const next = await listCheck(h);
-  assert.deepEqual([next.communityStatus.updates.result, next.communityStatus.lists[0].version, next.communityStatus.changed], ['installed', later, { disabled: 0, added: 0 }]);
-  assert.deepEqual([listRules(h), disabledRules(h)], [[], []], 'a later list equal to the bundled one needs no change');
+  assert.match((await listCheck(h)).communityStatus.updates.error, /HTTP 503/);
 });
 
-test('a packaged snapshot that differs from its recorded hash is refused, and the bundled lists stay', async () => {
-  const bytes = fs.readFileSync(path.join(root, 'lists/community/ublock-filters.txt'));
-  const h = listHarness({ packagedLists: { 'lists/community/ublock-filters.txt': Buffer.concat([bytes, Buffer.from('example.com##.injected\n')]) } });
+test('a signed uBlock-only change, a changed generic selector and the native Ads switch work independently', async () => {
+  const ublock = listFixture.snapshot('ublock-filters').replace(/^! Last modified: .*$/m, '! Last modified: 01 Dec 2026 01:00 UTC') +
+    '\n||ublock-refresh.example^\n##.new-generic-ad\nexample.com##.new-ublock-ad\n';
+  const core = JSON.parse(listFixture.asset('ads.json'));
+  core.push({ id: 210000, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||new-core.example^' } });
+  const files = listFixture.feed(listKey, { texts: { easylist: listFixture.snapshot('easylist'), 'ublock-filters': ublock },
+    assets: { 'ads.json': Buffer.from(JSON.stringify(core)) } });
+  const h = listHarness({ files });
   await listsSettled(h);
-  const state = await h.send({ type: 'GET_STATE' });
-  assert.deepEqual([state.communityStatus.source, state.communityStatus.updates.result], ['bundled', 'error']);
-  assert.match(state.communityStatus.updates.error, /^The bundled uBlock filters snapshot does not match this version's record\.$/);
-  assert.deepEqual([h.state.storage.communityUpdate, disabledRules(h), listRules(h)], [undefined, [], []]);
+  const { communityStatus } = await h.send({ type: 'GET_STATE' });
+  assert.equal(communityStatus.updates.result, 'installed');
+  assert.equal(communityStatus.changed.ads, core.length);
+  assert.equal(h.state.enabled.includes('ads_ruleset'), false);
+  assert.ok(h.state.dynamic.some(rule => rule.condition.urlFilter === '||new-core.example^'));
+  assert.ok(h.state.dynamic.some(rule => rule.condition.requestDomains?.includes('ublock-refresh.example')));
+  const frame = { id: 'test', url: 'https://example.com/', tab: { id: 1, url: 'https://example.com/' } };
+  const cosmetic = await h.send({ type: 'GET_COSMETIC_STATE', staticGeneric: true }, frame);
+  assert.ok(cosmetic.siteSelectors.includes('.new-ublock-ad') && cosmetic.genericSelectors.includes('.new-generic-ad'));
+  assert.equal(cosmetic.genericStatic, false);
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { ads_ruleset: false } } });
+  assert.ok(!h.state.dynamic.some(rule => rule.condition.urlFilter === '||new-core.example^'));
+  assert.ok(h.state.dynamic.some(rule => rule.condition.requestDomains?.includes('ublock-refresh.example')));
 });
 
-test('automatic checks need protection, the community layer and the setting; checks start from the interface only', async () => {
-  for (const initial of [{ communityListUpdates: false }, { rulesets: { community_ruleset: false } }, { enabled: false }]) {
+test('automatic ad checks need an enabled ad layer and the setting, and manual checks need the extension interface', async () => {
+  for (const initial of [{ communityListUpdates: false }, { rulesets: { community_ruleset: false, ads_ruleset: false } }, { enabled: false }]) {
     const h = listHarness({ initial });
     await listsSettled(h);
     await h.send({ type: 'GET_STATE' });
     await listsSettled(h);
     assert.deepEqual(h.state.listRequests, [], JSON.stringify(initial));
   }
+  const coreOnly = listHarness({ initial: { rulesets: { community_ruleset: false } }, files: listFixture.signFiles(listKey, {}, listFixture.baseline.revision) });
+  await listsSettled(coreOnly);
+  assert.equal(coreOnly.state.listRequests.length, 1, 'the native Ads layer also participates');
   const h = listHarness({ initial: { communityListUpdates: false } });
   await listsSettled(h);
   const page = { id: 'test', url: 'https://example.com/', tab: { id: 1, url: 'https://example.com/' } };
@@ -2315,6 +2401,39 @@ test('an update made for another release is set aside and the bundled rules come
   assert.deepEqual([disabledRules(next), listRules(next)], [[], []], 'disabled bundled rules are switched back on');
 });
 
+test('a legacy publisher update remains active offline until a newer signed feed can replace it', async () => {
+  const h = listHarness();
+  await listsSettled(h);
+  const initial = clone(h.state.storage);
+  const record = initial.communityUpdate;
+  record.schemaVersion = 1;
+  delete record.signedManifest;
+  delete record.baselineRevision;
+  delete record.core;
+  const next = listHarness({ initial });
+  next.server.status = 503;
+  await listsSettled(next);
+  const state = await next.send({ type: 'GET_STATE' });
+  assert.equal(state.communityStatus.source, 'update');
+  assert.equal(state.communityStatus.updates.result, 'error');
+  assert.deepEqual(listRules(next), listRules(h));
+  next.server.status = 200;
+  assert.equal((await listCheck(next)).communityStatus.updates.result, 'installed');
+  assert.equal(next.state.storage.communityUpdate.schemaVersion, 2);
+});
+
+test('a new worker rechecks the installed ad signature and drops an update signed with a retired key', async () => {
+  const h = listHarness();
+  await listsSettled(h);
+  const initial = { ...h.state.storage, communityListUpdates: false };
+  for (const [key, expected] of [[listKey, 'update'], [keyPair(), 'bundled']]) {
+    const next = listHarness({ initial, key });
+    await listsSettled(next);
+    assert.equal((await next.send({ type: 'GET_STATE' })).communityStatus.source, expected);
+    assert.equal(next.state.listRequests.length, 0);
+  }
+});
+
 test('a change needing more disabled or dynamic rules than the browser allows is refused', async () => {
   const h = listHarness({ initial: { communityListUpdates: false } });
   await listsSettled(h);
@@ -2333,7 +2452,8 @@ test('a change the browser refuses is removed again, keeping the lists that work
   const h = listHarness();
   await listsSettled(h);
   const installed = clone(h.state.storage.communityUpdate), dynamic = clone(h.state.dynamic), disabled = disabledRules(h);
-  h.server.texts.easylist = listFixture.upstream('easylist', { version: '202611180300', changes: false });
+  h.server.files = listFixture.feed(listKey, { revision: JSON.parse(installed.signedManifest).payload.revision + 1,
+    texts: { easylist: listFixture.upstream('easylist', { version: '202611180300', changes: false }) } });
   h.state.faults.staticRules = 1;
   const result = await listCheck(h);
   assert.match(result.communityStatus.updates.error, /^The new lists could not be used\. Changes were not applied\. (Error: )?Injected staticRules failure/);

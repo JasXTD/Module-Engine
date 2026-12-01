@@ -77,23 +77,24 @@ function renderFilterLists() {
   const status=communityStatus, updates=status?.updates;
   byId('communityListUpdates').checked=Boolean(settings?.communityListUpdates);
   byId('communityListUpdates').disabled=busy || !settings;
-  byId('checkFilterLists').disabled=busy || checkingLists || !status?.lists.length;
+  byId('checkFilterLists').disabled=busy || checkingLists || !status?.lists.length || !updates?.configured;
   if (!status) { byId('filterListsStatus').textContent='Reading list details…'; byId('filterListsCheck').textContent=''; return; }
-  // Downloaded lists show their version; a list bundled until the next release shows its date.
-  const names=status.lists.map(list => list.updates === 'release'
+  // uBlock identifies each snapshot by its commit date.
+  const names=status.lists.map(list => !list.version
     ? `${list.title} of ${(list.lastModified || '').replace(/ \d\d:\d\d.*$/, '') || 'this version'}`
     : `${list.title} ${list.version || ''}`.trim());
   const lists=names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
   byId('filterListsStatus').textContent=!status.lists.length ? `List details are unavailable. ${updates.notice}`.trim()
     : `${lists} · ${(status.networkRules ?? 0).toLocaleString()} network rules · ${status.source === 'update'
-      ? `updated: ${status.changed.disabled.toLocaleString()} bundled rules switched off, ${status.changed.added.toLocaleString()} added`
+      ? `updated: ${status.changed.disabled.toLocaleString()} bundled rules switched off, ${status.changed.added.toLocaleString()} added` +
+        (status.changed.ads ? ` · Ads layer updated to ${status.changed.ads.toLocaleString()} rules` : '')
       : 'bundled with this version'}.`;
   const when=updates.checkedAt ? new Date(updates.checkedAt).toLocaleString() : '';
   const last=checkingLists ? 'Checking now…' : !updates.checkedAt ? 'Not checked yet.'
     : updates.result === 'error' ? `The last check, ${when}, failed: ${updates.error}`
     : updates.result === 'installed' ? `The last check, ${when}, installed newer lists.`
     : `Last checked ${when}: up to date.`;
-  const off=!updates.enabled ? ' Automatic updates are off.' : !settings?.rulesets.community_ruleset ? ' Automatic updates wait while the Community lists layer is off.' : '';
+  const off=!updates.enabled ? ' Automatic updates are off.' : !settings?.enabled || !(settings.rulesets.community_ruleset || settings.rulesets.ads_ruleset) ? ' Automatic checks need protection and either Ads or Community lists on at launch.' : '';
   byId('filterListsCheck').textContent=`${last}${off}${updates.notice && status.lists.length ? ' '+updates.notice : ''}`;
 }
 
@@ -112,7 +113,7 @@ function renderThreatUpdates() {
     : updates.result === 'error' ? `The last check, ${when}, failed: ${updates.error}`
     : updates.result === 'installed' ? `The last check, ${when}, installed a newer list.`
     : `Last checked ${when}: up to date.`;
-  text.textContent=`Signed updates from ${updates.host}, checked daily while Reported Threats is on. ${last}${updates.notice ? ' '+updates.notice : ''}`;
+  text.textContent=`Signed updates from ${updates.host}, checked on browser launch or extension reload while Reported Threats is on. ${last}${updates.notice ? ' '+updates.notice : ''}`;
 }
 
 function renderThreatEvidence(filter) {

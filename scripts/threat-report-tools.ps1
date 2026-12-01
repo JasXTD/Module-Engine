@@ -1,9 +1,27 @@
 #Requires -Version 7.0
-# Manual, passive evidence only. This code never resolves hosts or fetches reports.
+# Passive report evidence. The offline compiler never resolves hosts or fetches reports.
 # Evidence window, in days after the earliest observation. Raised from 90 by the
 # user on 2026-11-18. Keep it equal to THREAT_MAX_AGE_DAYS in background.js and
 # maxAgeDays in evidence.js, which enforce the same window at runtime.
 $ThreatEvidenceMaxAgeDays = 180
+function Get-ThreatRuleOutputs($Threats) {
+    Test-GeneratedRules -RuleSets @{ 'threats.json' = $Threats.Rules }
+    $outputs = @{
+        'threats.json' = ConvertTo-Json -InputObject @($Threats.Rules | Sort-Object { $_.id }) -Depth 8
+        'threat-policy.json' = ConvertTo-Json -InputObject $Threats.Policy
+    }
+    $hashes = @{}
+    foreach ($file in $outputs.Keys) {
+        # Hash the exact UTF-8/LF bytes that Write-RuleOutputs publishes.
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($outputs[$file] -replace "`r`n", "`n") + "`n")
+        $hashes[$file] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    }
+    $outputs['threat-evidence.json'] = ConvertTo-Json -Depth 8 -InputObject ([ordered]@{
+        schemaVersion=1; rulesSha256=$hashes['threats.json']; policySha256=$hashes['threat-policy.json']; catalog=$Threats.Evidence
+    })
+    return $outputs
+}
+
 function Get-ThreatDate([string]$Value, [switch]$AllowMonth) {
     if ($AllowMonth -and $Value -cmatch '^\d{4}-\d{2}$') { $Value += '-01' }
     $parsed = [DateTimeOffset]::MinValue

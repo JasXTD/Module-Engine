@@ -1,6 +1,6 @@
 # Module Engine privacy policy
 
-Reviewed 26 November 2026 for Module Engine 1.9.2 and its optional local helpers.
+Reviewed 1 December 2026 UTC for Module Engine 1.9.3 and its optional local helpers.
 
 Module Engine requires no account and has no project telemetry or analytics. Its core features work without sending your settings, scripts or browsing activity to the developer. The optional connections described below have separate controls.
 
@@ -10,7 +10,9 @@ Settings, custom filters, userscript source, cached dependencies, script values 
 
 ## Downloads and userscripts
 
-Enabled filter updates contact list publishers. Script installation and enabled update checks contact the script's configured hosts. Preparing dependencies downloads the resources named by the script. These hosts receive normal connection information, including your IP address. The extension's list updates, script update checks and dependency downloads omit cookies and referrer information.
+Enabled ad-list updates contact the project’s GitHub feed once per browser launch or extension reload, or when you select **Check for updates**. Requests omit cookies and the referrer. The maintainer’s push hook contacts the list publishers. Script installation and enabled update checks contact the script's configured hosts. Preparing dependencies downloads the resources named by the script. These hosts receive normal connection information, including your IP address. The extension's list updates, script update checks and dependency downloads omit cookies and referrer information.
+
+While protection and **Reported Threats** are on, the extension checks the project's signed list on `raw.githubusercontent.com` once on browser launch or extension reload. You can also request a check in My lists. GitHub receives the feed file requests and your IP address. Each check uses the same four file addresses for everyone. Visited sites and browsing history stay on your device.
 
 Enabled userscripts can read or change matching pages and may transmit information according to their code and granted access. Some helpers permit scoped cookie access or authenticated network requests. Review scripts, dependencies, site matches and requested permissions before enabling them. Third-party scripts and services have their own privacy practices.
 

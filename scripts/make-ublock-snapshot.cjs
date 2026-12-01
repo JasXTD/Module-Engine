@@ -15,12 +15,14 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 
 const [folder, commit, committed, output] = process.argv.slice(2);
 const MAX_BYTES = 8 * 1024 * 1024;
+const approvedParts = new Set(require('./ublock-filter-files.json'));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function fail(message) { throw new Error(message); }
 
 // One list file as strict UTF-8 lines.
 function readList(name) {
+  if (!approvedParts.has(name)) fail('Unsupported uBlock include file.');
   const file = path.join(folder, name);
   const bytes = fs.readFileSync(file);
   if (bytes.length > MAX_BYTES) fail(`${name} is larger than 8 MiB.`);
@@ -47,7 +49,7 @@ try {
     if (!include) { out.push(stamped(line)); continue; }
     // Plain file names next to filters.txt only, each once.
     const name = include[1];
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.txt$/.test(name) || included.includes(name)) fail(`Unsupported include: ${name}`);
+    if (name === 'filters.txt' || included.includes(name)) fail('Repeated uBlock include.');
     const lines = readList(name);
     if (lines.some(item => /^!#include\b/.test(item.trim()))) fail(`${name} includes further files.`);
     included.push(name);

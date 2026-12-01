@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reviewKind": "passive-dated-threat-reports",
-  "reviewedOn": "2026-10-18",
+  "reviewedOn": "2026-12-01",
   "maxAgeDays": 180,
   "sources": [
     {
@@ -15,6 +15,12 @@
       "publisher": "Volexity",
       "url": "https://www.volexity.com/blog/2026/09/09/mind-the-patch-gap-multiple-chinese-threat-actors-chain-0-day-exploits-in-chrome-windows/",
       "publishedOn": "2026-09-09"
+    },
+    {
+      "id": "volexity-patch-gap-2",
+      "publisher": "Volexity",
+      "url": "https://www.volexity.com/blog/2026/09/21/mind-the-patch-gap-part-2-fake-websites-used-to-deploy-chrome-windows-0-day-exploits/",
+      "publishedOn": "2026-09-21"
     }
   ],
   "domains": [
@@ -209,6 +215,22 @@
       "observedOn": "2026-09-02",
       "role": "exploit-delivery",
       "section": "Network Indicators; September campaign"
+    },
+    {
+      "host": "americanprgoress.top",
+      "match": "exact",
+      "sourceId": "volexity-patch-gap-2",
+      "observedOn": "2026-09",
+      "role": "malware-delivery",
+      "section": "UTA0565 September 3–4 campaigns, final payload download"
+    },
+    {
+      "host": "thecovnresation.com",
+      "match": "exact",
+      "sourceId": "volexity-patch-gap-2",
+      "observedOn": "2026-09",
+      "role": "malware-c2",
+      "section": "UTA0565 September 3–4 campaigns, CLEANGULP C2 traffic"
     }
   ]
 }

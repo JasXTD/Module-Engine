@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 param(
     [switch]$FetchOnlineLists,
+    [switch]$ThreatsOnly,
     [string]$UrlhausCsvPath,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\rules'),
     [string]$CatalogPath = (Join-Path $PSScriptRoot '..\lists\reviewed-domains.json'),
@@ -20,14 +21,20 @@ if ($FetchOnlineLists -or $UrlhausCsvPath) {
 . (Join-Path $PSScriptRoot 'threat-report-tools.ps1')
 . (Join-Path $PSScriptRoot 'requested-ad-host-tools.ps1')
 . (Join-Path $PSScriptRoot 'community-list-tools.ps1')
-$catalog = Read-ReviewedDomainCatalog $CatalogPath
-$threats = Read-ThreatReportCatalog $ThreatCatalogPath
-$requestedAds = Read-RequestedAdHosts $RequestedAdHostsPath
 $rulesDir = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $rulesDir | Out-Null
 $buildLock = [IO.File]::Open((Join-Path $rulesDir '.build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
-    $sets = @{ 'ads.json' = @(); 'trackers.json' = @(); 'malware.json' = @(); 'threats.json' = $threats.Rules }
+    $threats = Read-ThreatReportCatalog $ThreatCatalogPath
+    $outputs = Get-ThreatRuleOutputs $threats
+    if ($ThreatsOnly) {
+        Write-RuleOutputs -Directory $rulesDir -Outputs $outputs
+        Write-Host "Built $($threats.Rules.Count) exact reported-threat rules."
+        return
+    }
+    $catalog = Read-ReviewedDomainCatalog $CatalogPath
+    $requestedAds = Read-RequestedAdHosts $RequestedAdHostsPath
+    $sets = @{ 'ads.json' = @(); 'trackers.json' = @(); 'malware.json' = @() }
     foreach ($entry in $catalog.Domains) {
         # No independently evidenced malware exists in this contract.
         if ($entry.category -ceq 'unverified') { continue }
@@ -100,20 +107,11 @@ try {
     } finally { $siteHosts.Dispose() }
     $sets['ads.json'] += @($requestedAds.Rules)
     Test-GeneratedRules -RuleSets $sets
-    $outputs = @{}
     # Rules are dictionaries: sort by the key's value, not a (missing) property.
-    foreach ($name in $sets.Keys) { $outputs[$name] = ConvertTo-Json -InputObject @($sets[$name] | Sort-Object { $_.id }) -Depth 8 }
-    $outputs['reviewed-domains.json'] = $catalog.Json
-    $outputs['threat-policy.json'] = ConvertTo-Json -InputObject $threats.Policy
-    $evidenceHashes = @{}
-    foreach ($file in @('threats.json','threat-policy.json')) {
-        # Exactly the LF/UTF-8 bytes published by Write-RuleOutputs, including its final newline.
-        $bytes = [Text.Encoding]::UTF8.GetBytes(($outputs[$file] -replace "`r`n", "`n") + "`n")
-        $evidenceHashes[$file] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    foreach ($name in $sets.Keys) {
+        $outputs[$name] = ConvertTo-Json -InputObject @($sets[$name] | Sort-Object { $_.id }) -Depth 8
     }
-    $outputs['threat-evidence.json'] = ConvertTo-Json -Depth 8 -InputObject ([ordered]@{
-        schemaVersion=1; rulesSha256=$evidenceHashes['threats.json']; policySha256=$evidenceHashes['threat-policy.json']; catalog=$threats.Evidence
-    })
+    $outputs['reviewed-domains.json'] = $catalog.Json
     # Read-only display data for the extension's lists page (no rules).
     $outputs['site-ad-hosts-info.json'] = ConvertTo-Json -InputObject @($siteHostInfo) -Depth 4
     # EasyList-format snapshots: a separate, switchable layer. Their exceptions may
