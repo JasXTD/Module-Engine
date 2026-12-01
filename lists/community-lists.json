@@ -19,8 +19,8 @@
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-01T23:35:25Z",
-      "sha256": "f54982667a90af933b3a9420a0b4ac07ff146299570eda88b4835c593b3bb78f"
+      "downloadedAtUtc": "2026-12-01T23:37:09Z",
+      "sha256": "4001cd2c9f3ec30c116275a7966252ea47219c8c5164391ab6dc14dbd838aeab"
     },
     {
       "id": "ublock-filters",
