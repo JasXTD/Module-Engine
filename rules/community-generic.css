@@ -1083,7 +1083,6 @@
 #adb_bottom:not(:where([data-me-generic-off] *)),
 #adbackground:not(:where([data-me-generic-off] *)),
 #adbanner-container:not(:where([data-me-generic-off] *)),
-#adbanner1:not(:where([data-me-generic-off] *)),
 #adbannerbox:not(:where([data-me-generic-off] *)),
 #adbannerdiv:not(:where([data-me-generic-off] *)),
 #adbannerleft:not(:where([data-me-generic-off] *)),
@@ -1096,9 +1095,6 @@
 #adblock-big:not(:where([data-me-generic-off] *)),
 #adblock-leaderboard:not(:where([data-me-generic-off] *)),
 #adblock-small:not(:where([data-me-generic-off] *)),
-#adblock1:not(:where([data-me-generic-off] *)),
-#adblock2:not(:where([data-me-generic-off] *)),
-#adblock4:not(:where([data-me-generic-off] *)),
 #adblockbottom:not(:where([data-me-generic-off] *)),
 #adbn:not(:where([data-me-generic-off] *)),
 #adbnr:not(:where([data-me-generic-off] *)),
@@ -1127,11 +1123,11 @@
 #adchoicesBtn:not(:where([data-me-generic-off] *)),
 #adclear:not(:where([data-me-generic-off] *)),
 #adclose:not(:where([data-me-generic-off] *)),
-#adcolContent:not(:where([data-me-generic-off] *)) { display: none !important; }
+#adcolContent:not(:where([data-me-generic-off] *)),
 #adcolumn:not(:where([data-me-generic-off] *)),
 #adcontainer2:not(:where([data-me-generic-off] *)),
 #adcontainer3:not(:where([data-me-generic-off] *)),
-#adcontainer5:not(:where([data-me-generic-off] *)),
+#adcontainer5:not(:where([data-me-generic-off] *)) { display: none !important; }
 #adcontainerRight:not(:where([data-me-generic-off] *)),
 #adcontainer_ad_content_top:not(:where([data-me-generic-off] *)),
 #adcontent1:not(:where([data-me-generic-off] *)),
@@ -1285,12 +1281,12 @@
 #ads-under-rotator:not(:where([data-me-generic-off] *)),
 #ads-vertical:not(:where([data-me-generic-off] *)),
 #ads-vertical-wrapper:not(:where([data-me-generic-off] *)),
-#ads-wrap:not(:where([data-me-generic-off] *)) { display: none !important; }
+#ads-wrap:not(:where([data-me-generic-off] *)),
 #ads.row:not(:where([data-me-generic-off] *)),
 #ads1:not(:where([data-me-generic-off] *)),
 #ads120:not(:where([data-me-generic-off] *)),
 #ads125:not(:where([data-me-generic-off] *)),
-#ads1_box:not(:where([data-me-generic-off] *)),
+#ads1_box:not(:where([data-me-generic-off] *)) { display: none !important; }
 #ads2:not(:where([data-me-generic-off] *)),
 #ads2_block:not(:where([data-me-generic-off] *)),
 #ads2_box:not(:where([data-me-generic-off] *)),
@@ -1450,11 +1446,11 @@
 #adsense-header:not(:where([data-me-generic-off] *)),
 #adsense-link:not(:where([data-me-generic-off] *)),
 #adsense-links:not(:where([data-me-generic-off] *)),
-#adsense-middle:not(:where([data-me-generic-off] *)) { display: none !important; }
+#adsense-middle:not(:where([data-me-generic-off] *)),
 #adsense-post:not(:where([data-me-generic-off] *)),
 #adsense-right:not(:where([data-me-generic-off] *)),
 #adsense-sidebar:not(:where([data-me-generic-off] *)),
-#adsense-tag:not(:where([data-me-generic-off] *)),
+#adsense-tag:not(:where([data-me-generic-off] *)) { display: none !important; }
 #adsense-text:not(:where([data-me-generic-off] *)),
 #adsense-top:not(:where([data-me-generic-off] *)),
 #adsense-wrap:not(:where([data-me-generic-off] *)),
@@ -1514,6 +1510,7 @@
 #adslot-site-header:not(:where([data-me-generic-off] *)),
 #adslot-sticky-headerbar:not(:where([data-me-generic-off] *)),
 #adslot-top-rectangle:not(:where([data-me-generic-off] *)),
+#adslot1:not(:where([data-me-generic-off] *)),
 #adslot2:not(:where([data-me-generic-off] *)),
 #adslot3:not(:where([data-me-generic-off] *)),
 #adslot300x250ATF:not(:where([data-me-generic-off] *)),
@@ -1610,10 +1607,10 @@
 #adv300x250container:not(:where([data-me-generic-off] *)),
 #adv468x90:not(:where([data-me-generic-off] *)),
 #adv728:not(:where([data-me-generic-off] *)),
-#adv728x90:not(:where([data-me-generic-off] *)) { display: none !important; }
+#adv728x90:not(:where([data-me-generic-off] *)),
 #adv768x90:not(:where([data-me-generic-off] *)),
 #advBoxBottom:not(:where([data-me-generic-off] *)),
-#advCarrousel:not(:where([data-me-generic-off] *)),
+#advCarrousel:not(:where([data-me-generic-off] *)) { display: none !important; }
 #advHome:not(:where([data-me-generic-off] *)),
 #advHook-Middle1:not(:where([data-me-generic-off] *)),
 #advRectangle:not(:where([data-me-generic-off] *)),
@@ -1764,10 +1761,10 @@
 #advertisements_bottom:not(:where([data-me-generic-off] *)),
 #advertisements_sidebar:not(:where([data-me-generic-off] *)),
 #advertisements_top:not(:where([data-me-generic-off] *)),
-#advertisementsarticle:not(:where([data-me-generic-off] *)) { display: none !important; }
+#advertisementsarticle:not(:where([data-me-generic-off] *)),
 #advertiser-container:not(:where([data-me-generic-off] *)),
 #advertiserLinks:not(:where([data-me-generic-off] *)),
-#advertisetop:not(:where([data-me-generic-off] *)),
+#advertisetop:not(:where([data-me-generic-off] *)) { display: none !important; }
 #advertising-160x600:not(:where([data-me-generic-off] *)),
 #advertising-300x250:not(:where([data-me-generic-off] *)),
 #advertising-728x90:not(:where([data-me-generic-off] *)),
@@ -1913,10 +1910,10 @@
 #articleBottom-ads:not(:where([data-me-generic-off] *)),
 #articleLeftAdColumn:not(:where([data-me-generic-off] *)),
 #articleSideAd:not(:where([data-me-generic-off] *)),
-#articleTop-ads:not(:where([data-me-generic-off] *)) { display: none !important; }
+#articleTop-ads:not(:where([data-me-generic-off] *)),
 #article_ad_1:not(:where([data-me-generic-off] *)),
 #article_ad_3:not(:where([data-me-generic-off] *)),
-#article_ad_bottom:not(:where([data-me-generic-off] *)),
+#article_ad_bottom:not(:where([data-me-generic-off] *)) { display: none !important; }
 #article_ad_container:not(:where([data-me-generic-off] *)),
 #article_ad_top:not(:where([data-me-generic-off] *)),
 #article_ad_w:not(:where([data-me-generic-off] *)),
@@ -2067,10 +2064,10 @@
 #block-adsenseleaderboard:not(:where([data-me-generic-off] *)),
 #block-advertisement:not(:where([data-me-generic-off] *)),
 #block-advertorial:not(:where([data-me-generic-off] *)),
-#block-articlebelowtextad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#block-articlebelowtextad:not(:where([data-me-generic-off] *)),
 #block-articlefrontpagead:not(:where([data-me-generic-off] *)),
 #block-articletopadvert:not(:where([data-me-generic-off] *)),
-#block-boxes-taboola:not(:where([data-me-generic-off] *)),
+#block-boxes-taboola:not(:where([data-me-generic-off] *)) { display: none !important; }
 #block-dfp-top:not(:where([data-me-generic-off] *)),
 #block-frontpageabovepartnersad:not(:where([data-me-generic-off] *)),
 #block-frontpagead:not(:where([data-me-generic-off] *)),
@@ -2224,11 +2221,11 @@
 #btmad:not(:where([data-me-generic-off] *)),
 #btnAdDP:not(:where([data-me-generic-off] *)),
 #btnAds:not(:where([data-me-generic-off] *)),
-#btnads:not(:where([data-me-generic-off] *)) { display: none !important; }
+#btnads:not(:where([data-me-generic-off] *)),
 #btopads:not(:where([data-me-generic-off] *)),
 #button-ads:not(:where([data-me-generic-off] *)),
 #button_ad_container:not(:where([data-me-generic-off] *)),
-#button_ads:not(:where([data-me-generic-off] *)),
+#button_ads:not(:where([data-me-generic-off] *)) { display: none !important; }
 #buy-sell-ads:not(:empty):not(:where([data-me-generic-off] *)),
 #buySellAds:not(:where([data-me-generic-off] *)),
 #buysellads:not(:where([data-me-generic-off] *)),
@@ -2375,11 +2372,11 @@
 #dfp-interstitial:not(:where([data-me-generic-off] *)),
 #dfp-leaderboard:not(:where([data-me-generic-off] *)),
 #dfp-leaderboard-desktop:not(:where([data-me-generic-off] *)),
-#dfp-masthead:not(:where([data-me-generic-off] *)) { display: none !important; }
+#dfp-masthead:not(:where([data-me-generic-off] *)),
 #dfp-middle:not(:where([data-me-generic-off] *)),
 #dfp-middle1:not(:where([data-me-generic-off] *)),
 #dfp-mtf:not(:where([data-me-generic-off] *)),
-#dfp-mtf-desktop:not(:where([data-me-generic-off] *)),
+#dfp-mtf-desktop:not(:where([data-me-generic-off] *)) { display: none !important; }
 #dfp-rectangle:not(:where([data-me-generic-off] *)),
 #dfp-rectangle1:not(:where([data-me-generic-off] *)),
 #dfp-ros-res-header_container:not(:where([data-me-generic-off] *)),
@@ -2530,10 +2527,10 @@
 #first-ads:not(:where([data-me-generic-off] *)),
 #first_ad:not(:where([data-me-generic-off] *)),
 #firstad:not(:where([data-me-generic-off] *)),
-#fixed-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#fixed-ad:not(:where([data-me-generic-off] *)),
 #fixed-bottom-modal[style^="right:"][style$="px; display: block;"]:not(:where([data-me-generic-off] *)),
 #fixedAd:not(:where([data-me-generic-off] *)),
-#fixedban:not(:where([data-me-generic-off] *)),
+#fixedban:not(:where([data-me-generic-off] *)) { display: none !important; }
 #fk_faiVisitStateAd:not(:where([data-me-generic-off] *)),
 #float-ad:not(:where([data-me-generic-off] *)),
 #floatAd:not(:where([data-me-generic-off] *)),
@@ -2557,7 +2554,6 @@
 #footAdArea:not(:where([data-me-generic-off] *)),
 #footAds:not(:where([data-me-generic-off] *)),
 #footad:not(:where([data-me-generic-off] *)),
-#footer-ad:not(:where([data-me-generic-off] *)),
 #footer-ad-728:not(:where([data-me-generic-off] *)),
 #footer-ad-block:not(:where([data-me-generic-off] *)),
 #footer-ad-box:not(:where([data-me-generic-off] *)),
@@ -2684,12 +2680,12 @@
 #google-adsense:not(:where([data-me-generic-off] *)),
 #google-adwords:not(:where([data-me-generic-off] *)),
 #google-afc:not(:where([data-me-generic-off] *)),
-#google-dfp-bottom:not(:where([data-me-generic-off] *)) { display: none !important; }
+#google-dfp-bottom:not(:where([data-me-generic-off] *)),
 #google-dfp-top:not(:where([data-me-generic-off] *)),
 #google-post-ad:not(:where([data-me-generic-off] *)),
 #google-post-adbottom:not(:where([data-me-generic-off] *)),
 #google-top-ads:not(:where([data-me-generic-off] *)),
-#googleAD1:not(:where([data-me-generic-off] *)),
+#googleAD1:not(:where([data-me-generic-off] *)) { display: none !important; }
 #googleAD2:not(:where([data-me-generic-off] *)),
 #googleAD3:not(:where([data-me-generic-off] *)),
 #googleAd:not(:where([data-me-generic-off] *)),
@@ -2836,12 +2832,12 @@
 #header_right_ad:not(:where([data-me-generic-off] *)),
 #header_sponsors:not(:where([data-me-generic-off] *)),
 #header_top_ad:not(:where([data-me-generic-off] *)),
-#headerad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#headerad:not(:where([data-me-generic-off] *)),
 #headerad_large:not(:where([data-me-generic-off] *)),
 #headeradbox:not(:where([data-me-generic-off] *)),
 #headeradcontainer:not(:where([data-me-generic-off] *)),
 #headerads:not(:where([data-me-generic-off] *)),
-#headeradsbox:not(:where([data-me-generic-off] *)),
+#headeradsbox:not(:where([data-me-generic-off] *)) { display: none !important; }
 #headeradsense:not(:where([data-me-generic-off] *)),
 #headeradspace:not(:where([data-me-generic-off] *)),
 #headeradvertholder:not(:where([data-me-generic-off] *)),
@@ -2991,12 +2987,12 @@
 #interstitial_ad_container:not(:where([data-me-generic-off] *)),
 #interstitial_ads:not(:where([data-me-generic-off] *)),
 #interstitial_fade[style^="display: block"]:not(:where([data-me-generic-off] *)),
-#intext_ad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#intext_ad:not(:where([data-me-generic-off] *)),
 #introAds:not(:where([data-me-generic-off] *)),
 #intro_ad_1:not(:where([data-me-generic-off] *)),
 #invid_ad:not(:where([data-me-generic-off] *)),
 #invid_call:not(:where([data-me-generic-off] *)),
-#invideo_2:not(:where([data-me-generic-off] *)),
+#invideo_2:not(:where([data-me-generic-off] *)) { display: none !important; }
 #invideo_data:not(:where([data-me-generic-off] *)),
 #invideo_new:not(:where([data-me-generic-off] *)),
 #ipadv:not(:where([data-me-generic-off] *)),
@@ -3145,11 +3141,11 @@
 #left_couple:not(:where([data-me-generic-off] *)),
 #left_down_float_ad:not(:where([data-me-generic-off] *)),
 #left_float + #right_float:not(:where([data-me-generic-off] *)),
-#left_float_ad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#left_float_ad:not(:where([data-me-generic-off] *)),
 #left_global_adspace:not(:where([data-me-generic-off] *)),
 #left_side_ads:not(:where([data-me-generic-off] *)),
 #left_sidebar_ads:not(:where([data-me-generic-off] *)),
-#left_top_ad:not(:where([data-me-generic-off] *)),
+#left_top_ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 #left_up_float_ad:not(:where([data-me-generic-off] *)),
 #leftadg:not(:where([data-me-generic-off] *)),
 #leftads:not(:where([data-me-generic-off] *)),
@@ -3301,12 +3297,12 @@
 #modalgg:not(:where([data-me-generic-off] *)),
 #modern-player-root ~ div[id^="custom-invisible-overlay-"][class^="custom-popup-overlay-"]:not(:where([data-me-generic-off] *)),
 #module-ads-01:not(:where([data-me-generic-off] *)),
-#module-ads-02:not(:where([data-me-generic-off] *)) { display: none !important; }
+#module-ads-02:not(:where([data-me-generic-off] *)),
 #moduleTaboolaRightRail:not(:where([data-me-generic-off] *)),
 #module_ad:not(:where([data-me-generic-off] *)),
 #module_box_ad:not(:where([data-me-generic-off] *)),
 #monsterAd:not(:where([data-me-generic-off] *)),
-#movieInfoRight:not(:where([data-me-generic-off] *)),
+#movieInfoRight:not(:where([data-me-generic-off] *)) { display: none !important; }
 #movietp > .movietp:not(:where([data-me-generic-off] *)),
 #mpu-ad:not(:where([data-me-generic-off] *)),
 #mpu-advert:not(:where([data-me-generic-off] *)),
@@ -3456,13 +3452,13 @@
 #player_ads:not(:where([data-me-generic-off] *)),
 #player_middle_ad:not(:where([data-me-generic-off] *)),
 #player_pause > .tip + a[target="_blank"]:not(:where([data-me-generic-off] *)),
-#player_top_ad:not(:where([data-me-generic-off] *)) { display: none !important; }
+#player_top_ad:not(:where([data-me-generic-off] *)),
 #playerad:not(:where([data-me-generic-off] *)),
 #plban:not(:where([data-me-generic-off] *)),
 #pop.div_pop:not(:where([data-me-generic-off] *)),
 #pop_ad:not(:where([data-me-generic-off] *)),
 #popadv_popmask:not(:where([data-me-generic-off] *)),
-#popadv_popmenu:not(:where([data-me-generic-off] *)),
+#popadv_popmenu:not(:where([data-me-generic-off] *)) { display: none !important; }
 #popadwrap:not(:where([data-me-generic-off] *)),
 #popback-ad:not(:where([data-me-generic-off] *)),
 #popoverAd:not(:where([data-me-generic-off] *)),
@@ -3616,12 +3612,12 @@
 #rightColumnAds:not(:where([data-me-generic-off] *)),
 #rightCouple:not(:where([data-me-generic-off] *)),
 #rightCouple + #leftFloat:not(:where([data-me-generic-off] *)),
-#rightCouple1:not(:where([data-me-generic-off] *)) { display: none !important; }
+#rightCouple1:not(:where([data-me-generic-off] *)),
 #rightCouple1 + #leftFloat1:not(:where([data-me-generic-off] *)),
 #rightCouplet:not(:where([data-me-generic-off] *)),
 #rightCouplet + #leftFloat:not(:where([data-me-generic-off] *)),
 #rightRailAds:not(:where([data-me-generic-off] *)),
-#rightSideAd:not(:where([data-me-generic-off] *)),
+#rightSideAd:not(:where([data-me-generic-off] *)) { display: none !important; }
 #rightSideAdvert:not(:where([data-me-generic-off] *)),
 #right_Ads2:not(:where([data-me-generic-off] *)),
 #right_ad:not(:where([data-me-generic-off] *)),
@@ -3772,12 +3768,12 @@
 #sidebar-top-ad:not(:where([data-me-generic-off] *)),
 #sidebar-top-ads:not(:where([data-me-generic-off] *)),
 #sidebarAd:not(:where([data-me-generic-off] *)),
-#sidebarAd1:not(:where([data-me-generic-off] *)) { display: none !important; }
+#sidebarAd1:not(:where([data-me-generic-off] *)),
 #sidebarAd2:not(:where([data-me-generic-off] *)),
 #sidebarAdSense:not(:where([data-me-generic-off] *)),
 #sidebarAdSpace:not(:where([data-me-generic-off] *)),
 #sidebarAdUnitWidget:not(:where([data-me-generic-off] *)),
-#sidebarAds:not(:where([data-me-generic-off] *)),
+#sidebarAds:not(:where([data-me-generic-off] *)) { display: none !important; }
 #sidebarAdvTop:not(:where([data-me-generic-off] *)),
 #sidebarAdvert:not(:where([data-me-generic-off] *)),
 #sidebarSponsors:not(:where([data-me-generic-off] *)),
@@ -3930,11 +3926,11 @@
 #sponsored-ads:not(:where([data-me-generic-off] *)),
 #sponsored-footer:not(:where([data-me-generic-off] *)),
 #sponsored-inline:not(:where([data-me-generic-off] *)),
-#sponsored-links:not(:where([data-me-generic-off] *)) { display: none !important; }
+#sponsored-links:not(:where([data-me-generic-off] *)),
 #sponsored-links-alt:not(:where([data-me-generic-off] *)),
 #sponsored-links-container:not(:where([data-me-generic-off] *)),
 #sponsored-listings:not(:where([data-me-generic-off] *)),
-#sponsored-message:not(:where([data-me-generic-off] *)),
+#sponsored-message:not(:where([data-me-generic-off] *)) { display: none !important; }
 #sponsored-products:not(:where([data-me-generic-off] *)),
 #sponsored-recommendations:not(:where([data-me-generic-off] *)),
 #sponsored-resources:not(:where([data-me-generic-off] *)),
@@ -4076,10 +4072,10 @@
 #taboola-div:not(:where([data-me-generic-off] *)),
 #taboola-homepage-thumbnails:not(:where([data-me-generic-off] *)),
 #taboola-homepage-thumbnails-desktop:not(:where([data-me-generic-off] *)),
-#taboola-horizontal-toolbar:not(:where([data-me-generic-off] *)) { display: none !important; }
+#taboola-horizontal-toolbar:not(:where([data-me-generic-off] *)),
 #taboola-in-feed-thumbnails:not(:where([data-me-generic-off] *)),
 #taboola-mid-article-thumbnails:not(:where([data-me-generic-off] *)),
-#taboola-mid-article-thumbnails-ii:not(:where([data-me-generic-off] *)),
+#taboola-mid-article-thumbnails-ii:not(:where([data-me-generic-off] *)) { display: none !important; }
 #taboola-mid-main-column-thumbnails:not(:where([data-me-generic-off] *)),
 #taboola-mobile-article-thumbnails:not(:where([data-me-generic-off] *)),
 #taboola-native-right-rail-thumbnails:not(:where([data-me-generic-off] *)),
@@ -4223,11 +4219,11 @@
 #top_ads:not(:where([data-me-generic-off] *)),
 #top_ads0:not(:where([data-me-generic-off] *)),
 #top_ads_box:not(:where([data-me-generic-off] *)),
-#top_ads_container:not(:where([data-me-generic-off] *)) { display: none !important; }
+#top_ads_container:not(:where([data-me-generic-off] *)),
 #top_ads_region:not(:where([data-me-generic-off] *)),
 #top_ads_wrap:not(:where([data-me-generic-off] *)),
 #top_adsense_cont:not(:where([data-me-generic-off] *)),
-#top_adspace:not(:where([data-me-generic-off] *)),
+#top_adspace:not(:where([data-me-generic-off] *)) { display: none !important; }
 #top_adv:not(:where([data-me-generic-off] *)),
 #top_advert:not(:where([data-me-generic-off] *)),
 #top_advert_box:not(:where([data-me-generic-off] *)),
@@ -4379,11 +4375,11 @@
 #widget-ads-4:not(:where([data-me-generic-off] *)),
 #widget-adv-12:not(:where([data-me-generic-off] *)),
 #widget-box-ad-1:not(:where([data-me-generic-off] *)),
-#widget-box-ad-2:not(:where([data-me-generic-off] *)) { display: none !important; }
+#widget-box-ad-2:not(:where([data-me-generic-off] *)),
 #widget-quan:not(:where([data-me-generic-off] *)),
 #widget_Adverts:not(:where([data-me-generic-off] *)),
 #widget_ad:not(:where([data-me-generic-off] *)),
-#widget_advertisement:not(:where([data-me-generic-off] *)),
+#widget_advertisement:not(:where([data-me-generic-off] *)) { display: none !important; }
 #widget_thrive_ad_default-2:not(:where([data-me-generic-off] *)),
 #widget_thrive_ad_default-4:not(:where([data-me-generic-off] *)),
 #widgetwidget_adserve:not(:where([data-me-generic-off] *)),
@@ -4539,10 +4535,10 @@
 .AdvertWrapper:not(:where([data-me-generic-off] *)),
 .AdvertisementAfterHeader:not(:where([data-me-generic-off] *)),
 .AdvertisementAfterPost:not(:where([data-me-generic-off] *)),
-.AdvertisementAsidePost:not(:where([data-me-generic-off] *)) { display: none !important; }
+.AdvertisementAsidePost:not(:where([data-me-generic-off] *)),
 .AdvertisementText:not(:where([data-me-generic-off] *)),
 .AdvertisementTextTag:not(:where([data-me-generic-off] *)),
-.AdvertisementTop:not(:where([data-me-generic-off] *)),
+.AdvertisementTop:not(:where([data-me-generic-off] *)) { display: none !important; }
 .Advertisment:not(:where([data-me-generic-off] *)),
 .AdvertorialTeaser:not(:where([data-me-generic-off] *)),
 .AdvtSample:not(:where([data-me-generic-off] *)),
@@ -4692,10 +4688,10 @@
 .RightRailPanelAd_noPanelSmall__7yQ1M:not(:where([data-me-generic-off] *)),
 .RightRailTrendingAd_nativeAdWrapper__dxc78:not(:where([data-me-generic-off] *)),
 .RightTowerAd:not(:where([data-me-generic-off] *)),
-.STR_AdBlock:not(:where([data-me-generic-off] *)) { display: none !important; }
+.STR_AdBlock:not(:where([data-me-generic-off] *)),
 .SecondaryAd:not(:where([data-me-generic-off] *)),
 .SecondaryAdLink:not(:where([data-me-generic-off] *)),
-.Section-ad:not(:where([data-me-generic-off] *)),
+.Section-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .SectionSponsor:not(:where([data-me-generic-off] *)),
 .SideAd:not(:where([data-me-generic-off] *)),
 .SideAdCol:not(:where([data-me-generic-off] *)),
@@ -4849,9 +4845,9 @@
 .ad--fallback:not(:where([data-me-generic-off] *)),
 .ad--footer:not(:where([data-me-generic-off] *)),
 .ad--fullsize:not(:where([data-me-generic-off] *)),
-.ad--google:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad--google:not(:where([data-me-generic-off] *)),
 .ad--halfpage:not(:where([data-me-generic-off] *)),
-.ad--header:not(:where([data-me-generic-off] *)),
+.ad--header:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad--homepage-top:not(:where([data-me-generic-off] *)),
 .ad--in-article:not(:where([data-me-generic-off] *)),
 .ad--in-content:not(:where([data-me-generic-off] *)),
@@ -5014,8 +5010,8 @@
 .ad-adlink-bottom:not(:where([data-me-generic-off] *)),
 .ad-adlink-side:not(:where([data-me-generic-off] *)),
 .ad-adsense:not(:where([data-me-generic-off] *)),
-.ad-adsense-block-250:not(:where([data-me-generic-off] *)) { display: none !important; }
-.ad-advertisement-horizontal:not(:where([data-me-generic-off] *)),
+.ad-adsense-block-250:not(:where([data-me-generic-off] *)),
+.ad-advertisement-horizontal:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-affiliate:not(:where([data-me-generic-off] *)),
 .ad-after-content:not(:where([data-me-generic-off] *)),
 .ad-after-header:not(:where([data-me-generic-off] *)),
@@ -5169,9 +5165,9 @@
 .ad-centering:not(:where([data-me-generic-off] *)),
 .ad-chartbeatwidget:not(:where([data-me-generic-off] *)),
 .ad-choices:not(:where([data-me-generic-off] *)),
-.ad-circ:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-circ:not(:where([data-me-generic-off] *)),
 .ad-close-button:not(:where([data-me-generic-off] *)),
-.ad-cls:not(:where([data-me-generic-off] *)),
+.ad-cls:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-cls-fix:not(:where([data-me-generic-off] *)),
 .ad-cnt:not(:where([data-me-generic-off] *)),
 .ad-code:not(:where([data-me-generic-off] *)),
@@ -5322,9 +5318,9 @@
 .ad-grey:not(:where([data-me-generic-off] *)),
 .ad-grid:not(:where([data-me-generic-off] *)),
 .ad-grid-125:not(:where([data-me-generic-off] *)),
-.ad-grid-container:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-grid-container:not(:where([data-me-generic-off] *)),
 .ad-group:not(:where([data-me-generic-off] *)),
-.ad-halfpage:not(:where([data-me-generic-off] *)),
+.ad-halfpage:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-halfpage-placeholder:not(:where([data-me-generic-off] *)),
 .ad-head:not(:where([data-me-generic-off] *)),
 .ad-header:not(:where([data-me-generic-off] *)),
@@ -5476,9 +5472,9 @@
 .ad-medium-rectangle-base:not(:where([data-me-generic-off] *)),
 .ad-medium-two:not(:where([data-me-generic-off] *)),
 .ad-medium-widget:not(:where([data-me-generic-off] *)),
-.ad-medrect:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-medrect:not(:where([data-me-generic-off] *)),
 .ad-megaboard:not(:where([data-me-generic-off] *)),
-.ad-message:not(:where([data-me-generic-off] *)),
+.ad-message:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-messaging:not(:where([data-me-generic-off] *)),
 .ad-microsites:not(:where([data-me-generic-off] *)),
 .ad-midleader:not(:where([data-me-generic-off] *)),
@@ -5630,9 +5626,9 @@
 .ad-rectangle-text:not(:where([data-me-generic-off] *)),
 .ad-rectangle-wide:not(:where([data-me-generic-off] *)),
 .ad-rectangle-xs:not(:where([data-me-generic-off] *)),
-.ad-rectangle2:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-rectangle2:not(:where([data-me-generic-off] *)),
 .ad-rectanglemed:not(:where([data-me-generic-off] *)),
-.ad-region:not(:where([data-me-generic-off] *)),
+.ad-region:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-region-delay-load:not(:where([data-me-generic-off] *)),
 .ad-related:not(:where([data-me-generic-off] *)),
 .ad-relatedbottom:not(:where([data-me-generic-off] *)),
@@ -5785,9 +5781,9 @@
 .ad-square-placeholder:not(:where([data-me-generic-off] *)),
 .ad-square2-container:not(:where([data-me-generic-off] *)),
 .ad-square300:not(:where([data-me-generic-off] *)),
-.ad-squares:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-squares:not(:where([data-me-generic-off] *)),
 .ad-stack:not(:where([data-me-generic-off] *)),
-.ad-standard:not(:where([data-me-generic-off] *)),
+.ad-standard:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad-statement:not(:where([data-me-generic-off] *)),
 .ad-static:not(:where([data-me-generic-off] *)),
 .ad-sticky:not(:where([data-me-generic-off] *)),
@@ -5941,9 +5937,9 @@
 .ad-wrapper-with-text:not(:where([data-me-generic-off] *)),
 .ad-wrapper__ad-slug:not(:where([data-me-generic-off] *)),
 .ad-xs-title:not(:where([data-me-generic-off] *)),
-.ad-zone-ajax:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad-zone-ajax:not(:where([data-me-generic-off] *)),
 .ad.addon:not(:where([data-me-generic-off] *)),
-.ad.bottomrect:not(:where([data-me-generic-off] *)),
+.ad.bottomrect:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad.box:not(:where([data-me-generic-off] *)),
 .ad.brandboard:not(:where([data-me-generic-off] *)),
 .ad.card:not(:where([data-me-generic-off] *)),
@@ -6110,8 +6106,8 @@
 .ad400x40:not(:where([data-me-generic-off] *)),
 .ad450:not(:where([data-me-generic-off] *)),
 .ad468:not(:where([data-me-generic-off] *)),
-.ad468_60:not(:where([data-me-generic-off] *)) { display: none !important; }
-.ad468box:not(:where([data-me-generic-off] *)),
+.ad468_60:not(:where([data-me-generic-off] *)),
+.ad468box:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad468innerboxadpic:not(:where([data-me-generic-off] *)),
 .ad468x60:not(:where([data-me-generic-off] *)),
 .ad468x60Wrap:not(:where([data-me-generic-off] *)),
@@ -6277,8 +6273,8 @@
 .adLayer:not(:where([data-me-generic-off] *)),
 .adLeader:not(:where([data-me-generic-off] *)),
 .adLeaderBoard_container:not(:where([data-me-generic-off] *)),
-.adLeaderForum:not(:where([data-me-generic-off] *)) { display: none !important; }
-.adLeaderboard:not(:where([data-me-generic-off] *)),
+.adLeaderForum:not(:where([data-me-generic-off] *)),
+.adLeaderboard:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adLeaderboardAdContainer:not(:where([data-me-generic-off] *)),
 .adLine:not(:where([data-me-generic-off] *)),
 .adLinkCnt:not(:where([data-me-generic-off] *)),
@@ -6355,7 +6351,6 @@
 .adSKY:not(:where([data-me-generic-off] *)),
 .adSection:not(:where([data-me-generic-off] *)),
 .adSenceImagePush:not(:where([data-me-generic-off] *)),
-.adSense:not(:where([data-me-generic-off] *)),
 .adSense-header:not(:where([data-me-generic-off] *)),
 .adSepDiv:not(:where([data-me-generic-off] *)),
 .adServer:not(:where([data-me-generic-off] *)),
@@ -6442,9 +6437,9 @@
 .adVideo2:not(:where([data-me-generic-off] *)),
 .adVl:not(:where([data-me-generic-off] *)),
 .adVplaceholder:not(:where([data-me-generic-off] *)),
-.adWarning:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adWarning:not(:where([data-me-generic-off] *)),
 .adWebBoard:not(:where([data-me-generic-off] *)),
-.adWideSkyscraper:not(:where([data-me-generic-off] *)),
+.adWideSkyscraper:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adWideSkyscraperRight:not(:where([data-me-generic-off] *)),
 .adWidget:not(:where([data-me-generic-off] *)),
 .adWidgetBlock:not(:where([data-me-generic-off] *)),
@@ -6606,9 +6601,9 @@
 .ad_choice:not(:where([data-me-generic-off] *)),
 .ad_choices:not(:where([data-me-generic-off] *)),
 .ad_cl:not(:where([data-me-generic-off] *)),
-.ad_claim:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad_claim:not(:where([data-me-generic-off] *)),
 .ad_click:not(:where([data-me-generic-off] *)),
-.ad_cls_fix:not(:where([data-me-generic-off] *)),
+.ad_cls_fix:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad_code:not(:where([data-me-generic-off] *)),
 .ad_col:not(:where([data-me-generic-off] *)),
 .ad_column:not(:where([data-me-generic-off] *)),
@@ -6769,9 +6764,9 @@
 .ad_regular1:not(:where([data-me-generic-off] *)),
 .ad_regular2:not(:where([data-me-generic-off] *)),
 .ad_regular3:not(:where([data-me-generic-off] *)),
-.ad_reminder:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ad_reminder:not(:where([data-me-generic-off] *)),
 .ad_response:not(:where([data-me-generic-off] *)),
-.ad_rhs:not(:where([data-me-generic-off] *)),
+.ad_rhs:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ad_rightSky:not(:where([data-me-generic-off] *)),
 .ad_right_1:not(:where([data-me-generic-off] *)),
 .ad_right_2:not(:where([data-me-generic-off] *)),
@@ -6929,9 +6924,9 @@
 .adbannerright:not(:where([data-me-generic-off] *)),
 .adbannertop:not(:where([data-me-generic-off] *)),
 .adbase:not(:where([data-me-generic-off] *)),
-.adbbox:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adbbox:not(:where([data-me-generic-off] *)),
 .adbckgrnd:not(:where([data-me-generic-off] *)),
-.adbetween:not(:where([data-me-generic-off] *)),
+.adbetween:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adbetweenarticles:not(:where([data-me-generic-off] *)),
 .adbkgnd:not(:where([data-me-generic-off] *)),
 .adblade:not(:where([data-me-generic-off] *)),
@@ -7092,8 +7087,8 @@
 .adfront-head:not(:where([data-me-generic-off] *)),
 .adfrp:not(:where([data-me-generic-off] *)),
 .adfull:not(:where([data-me-generic-off] *)),
-.adgear:not(:where([data-me-generic-off] *)) { display: none !important; }
-.adgmleaderboard:not(:where([data-me-generic-off] *)),
+.adgear:not(:where([data-me-generic-off] *)),
+.adgmleaderboard:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adguru-content-html:not(:where([data-me-generic-off] *)),
 .adguru-modal-popup:not(:where([data-me-generic-off] *)),
 .adhalfhome:not(:where([data-me-generic-off] *)),
@@ -7258,9 +7253,9 @@
 .ads-320-50:not(:where([data-me-generic-off] *)),
 .ads-320x250:not(:where([data-me-generic-off] *)),
 .ads-336x280:not(:where([data-me-generic-off] *)),
-.ads-468:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ads-468:not(:where([data-me-generic-off] *)),
 .ads-728:not(:where([data-me-generic-off] *)),
-.ads-728-90:not(:where([data-me-generic-off] *)),
+.ads-728-90:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ads-728by90:not(:where([data-me-generic-off] *)),
 .ads-728x90:not(:where([data-me-generic-off] *)),
 .ads-980x90:not(:where([data-me-generic-off] *)),
@@ -7319,7 +7314,6 @@
 .ads-container-250:not(:where([data-me-generic-off] *)),
 .ads-custom:not(:where([data-me-generic-off] *)),
 .ads-decorator:not(:where([data-me-generic-off] *)),
-.ads-desktop:not(:where([data-me-generic-off] *)),
 .ads-div:not(:where([data-me-generic-off] *)),
 .ads-el:not(:where([data-me-generic-off] *)),
 .ads-end-content:not(:where([data-me-generic-off] *)),
@@ -7414,9 +7408,9 @@
 .ads-skyscraper:not(:where([data-me-generic-off] *)),
 .ads-skyscraper-container-left:not(:where([data-me-generic-off] *)),
 .ads-skyscraper-container-right:not(:where([data-me-generic-off] *)),
-.ads-skyscraper-left:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ads-skyscraper-left:not(:where([data-me-generic-off] *)),
 .ads-skyscraper-right:not(:where([data-me-generic-off] *)),
-.ads-small:not(:where([data-me-generic-off] *)),
+.ads-small:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ads-small-horizontal:not(:where([data-me-generic-off] *)),
 .ads-small-squares:not(:where([data-me-generic-off] *)),
 .ads-smartphone:not(:where([data-me-generic-off] *)),
@@ -7580,9 +7574,9 @@
 .ads_300x600:not(:where([data-me-generic-off] *)),
 .ads_4:not(:where([data-me-generic-off] *)),
 .ads_468:not(:where([data-me-generic-off] *)),
-.ads_468x60:not(:where([data-me-generic-off] *)) { display: none !important; }
+.ads_468x60:not(:where([data-me-generic-off] *)),
 .ads_720x90:not(:where([data-me-generic-off] *)),
-.ads_728:not(:where([data-me-generic-off] *)),
+.ads_728:not(:where([data-me-generic-off] *)) { display: none !important; }
 .ads_728x90:not(:where([data-me-generic-off] *)),
 .ads_Header:not(:where([data-me-generic-off] *)),
 .ads__article__header:not(:where([data-me-generic-off] *)),
@@ -7742,9 +7736,9 @@
 .adsbyadop:not(:where([data-me-generic-off] *)),
 .adsbyexoclick:not(:where([data-me-generic-off] *)),
 .adsbyexoclick-wrapper:not(:where([data-me-generic-off] *)),
-.adsbygalaksion:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adsbygalaksion:not(:where([data-me-generic-off] *)),
 .adsbygoogle-box:not(:where([data-me-generic-off] *)),
-.adsbygoogle-wrapper:not(:where([data-me-generic-off] *)),
+.adsbygoogle-wrapper:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adsbygoogle2:not(:where([data-me-generic-off] *)),
 .adsbypublift:not(:where([data-me-generic-off] *)),
 .adsbypubmax:not(:where([data-me-generic-off] *)),
@@ -7901,9 +7895,9 @@
 .adslisting:not(:where([data-me-generic-off] *)),
 .adslisting2:not(:where([data-me-generic-off] *)),
 .adslistingz:not(:where([data-me-generic-off] *)),
-.adsload:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adsload:not(:where([data-me-generic-off] *)),
 .adsloading:not(:where([data-me-generic-off] *)),
-.adslogan:not(:where([data-me-generic-off] *)),
+.adslogan:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adslot--leaderboard:not(:where([data-me-generic-off] *)),
 .adslot-area:not(:where([data-me-generic-off] *)),
 .adslot-banner:not(:where([data-me-generic-off] *)),
@@ -8062,9 +8056,9 @@
 .adtops:not(:where([data-me-generic-off] *)),
 .adtower:not(:where([data-me-generic-off] *)),
 .adtravel:not(:where([data-me-generic-off] *)),
-.adttl:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adttl:not(:where([data-me-generic-off] *)),
 .adtxt:not(:where([data-me-generic-off] *)),
-.adtxtlinks:not(:where([data-me-generic-off] *)),
+.adtxtlinks:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adult-adv:not(:where([data-me-generic-off] *)),
 .adun:not(:where([data-me-generic-off] *)),
 .adunit-300-250:not(:where([data-me-generic-off] *)),
@@ -8225,9 +8219,9 @@
 .adv_box:not(:where([data-me-generic-off] *)),
 .adv_box_narrow:not(:where([data-me-generic-off] *)),
 .adv_here:not(:where([data-me-generic-off] *)),
-.adv_leaderboard:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adv_leaderboard:not(:where([data-me-generic-off] *)),
 .adv_left:not(:where([data-me-generic-off] *)),
-.adv_link:not(:where([data-me-generic-off] *)),
+.adv_link:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adv_main_middle:not(:where([data-me-generic-off] *)),
 .adv_main_middle_wrapper:not(:where([data-me-generic-off] *)),
 .adv_main_right_down:not(:where([data-me-generic-off] *)),
@@ -8379,9 +8373,9 @@
 .advert1:not(:where([data-me-generic-off] *)),
 .advert120:not(:where([data-me-generic-off] *)),
 .advert1Banner:not(:where([data-me-generic-off] *)),
-.advert300:not(:where([data-me-generic-off] *)) { display: none !important; }
+.advert300:not(:where([data-me-generic-off] *)),
 .advert4:not(:where([data-me-generic-off] *)),
-.advert5:not(:where([data-me-generic-off] *)),
+.advert5:not(:where([data-me-generic-off] *)) { display: none !important; }
 .advert728_90:not(:where([data-me-generic-off] *)),
 .advert728x90:not(:where([data-me-generic-off] *)),
 .advert8:not(:where([data-me-generic-off] *)),
@@ -8530,9 +8524,9 @@
 .advertisement.under-article:not(:where([data-me-generic-off] *)),
 .advertisement1:not(:where([data-me-generic-off] *)),
 .advertisement300x250:not(:where([data-me-generic-off] *)),
-.advertisement468:not(:where([data-me-generic-off] *)) { display: none !important; }
+.advertisement468:not(:where([data-me-generic-off] *)),
 .advertisementBackground:not(:where([data-me-generic-off] *)),
-.advertisementBanner:not(:where([data-me-generic-off] *)),
+.advertisementBanner:not(:where([data-me-generic-off] *)) { display: none !important; }
 .advertisementBar:not(:where([data-me-generic-off] *)),
 .advertisementBlock:not(:where([data-me-generic-off] *)),
 .advertisementBox:not(:where([data-me-generic-off] *)),
@@ -8674,9 +8668,9 @@
 .adverts--banner:not(:where([data-me-generic-off] *)),
 .adverts-125:not(:where([data-me-generic-off] *)),
 .adverts-inline:not(:where([data-me-generic-off] *)),
-.adverts2:not(:where([data-me-generic-off] *)) { display: none !important; }
+.adverts2:not(:where([data-me-generic-off] *)),
 .advertsLeaderboard:not(:where([data-me-generic-off] *)),
-.adverts_RHS:not(:where([data-me-generic-off] *)),
+.adverts_RHS:not(:where([data-me-generic-off] *)) { display: none !important; }
 .adverts_footer_advert:not(:where([data-me-generic-off] *)),
 .adverts_header_advert:not(:where([data-me-generic-off] *)),
 .adverts_side_advert:not(:where([data-me-generic-off] *)),
@@ -8834,9 +8828,9 @@
 .ampexcoVideoPlayer:not(:where([data-me-generic-off] *)),
 .anchor-ad:not(:where([data-me-generic-off] *)),
 .anchor-ad-wrapper:not(:where([data-me-generic-off] *)),
-.anchorAd:not(:where([data-me-generic-off] *)) { display: none !important; }
+.anchorAd:not(:where([data-me-generic-off] *)),
 .anchored-ad-widget:not(:where([data-me-generic-off] *)),
-.aniview-inline-player:not(:where([data-me-generic-off] *)),
+.aniview-inline-player:not(:where([data-me-generic-off] *)) { display: none !important; }
 .anniversary-wrap-2018:not(:where([data-me-generic-off] *)),
 .annonstext:not(:where([data-me-generic-off] *)),
 .anyad:not(:where([data-me-generic-off] *)),
@@ -8984,9 +8978,9 @@
 .atomsAdsCellModel:not(:where([data-me-generic-off] *)),
 .attachment-advert_home:not(:where([data-me-generic-off] *)),
 .attachment-dm-advert-bronze:not(:where([data-me-generic-off] *)),
-.attachment-dm-advert-gold:not(:where([data-me-generic-off] *)) { display: none !important; }
+.attachment-dm-advert-gold:not(:where([data-me-generic-off] *)),
 .attachment-dm-advert-silver:not(:where([data-me-generic-off] *)),
-.attachment-sidebar-ad:not(:where([data-me-generic-off] *)),
+.attachment-sidebar-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .attachment-squareAd:not(:where([data-me-generic-off] *)),
 .aub-post:not(:where([data-me-generic-off] *)),
 .avadvslot:not(:where([data-me-generic-off] *)),
@@ -9069,6 +9063,7 @@
 .banner-asd__title:not(:where([data-me-generic-off] *)),
 .banner-buysellads:not(:where([data-me-generic-off] *)),
 .banner-img > .pbl:not(:where([data-me-generic-off] *)),
+.banner-slot-wrap[style^="margin-top:8px;margin-bottom:"]:not(:where([data-me-generic-off] *)),
 .banner-sponsorship:not(:where([data-me-generic-off] *)),
 .banner-top-ads:not(:where([data-me-generic-off] *)),
 .banner120x600:not(:where([data-me-generic-off] *)),
@@ -9139,8 +9134,8 @@
 .base-ad-slot:not(:where([data-me-generic-off] *)),
 .base-ad-top:not(:where([data-me-generic-off] *)),
 .base_ad:not(:where([data-me-generic-off] *)),
-.baseboard-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
-.bb ~ main#container .containerAds:not(:where([data-me-generic-off] *)),
+.baseboard-ad:not(:where([data-me-generic-off] *)),
+.bb ~ main#container .containerAds:not(:where([data-me-generic-off] *)) { display: none !important; }
 .bb-ad:not(:where([data-me-generic-off] *)),
 .bb-ad-mrec:not(:where([data-me-generic-off] *)),
 .bbccom-advert:not(:where([data-me-generic-off] *)),
@@ -9298,9 +9293,9 @@
 .body-ads:not(:where([data-me-generic-off] *)),
 .bodyAd:not(:where([data-me-generic-off] *)),
 .body_ad:not(:where([data-me-generic-off] *)),
-.bodyads:not(:where([data-me-generic-off] *)) { display: none !important; }
+.bodyads:not(:where([data-me-generic-off] *)),
 .bodyads2:not(:where([data-me-generic-off] *)),
-.bordered-ad:not(:where([data-me-generic-off] *)),
+.bordered-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .botAd:not(:where([data-me-generic-off] *)),
 .bot_ad:not(:where([data-me-generic-off] *)),
 .bot_ads:not(:where([data-me-generic-off] *)),
@@ -9453,9 +9448,9 @@
 .c-ad-fluid:not(:where([data-me-generic-off] *)),
 .c-ad-placeholder:not(:where([data-me-generic-off] *)),
 .c-ad-size2:not(:where([data-me-generic-off] *)),
-.c-ad-size3:not(:where([data-me-generic-off] *)) { display: none !important; }
+.c-ad-size3:not(:where([data-me-generic-off] *)),
 .c-adDisplay:not(:where([data-me-generic-off] *)),
-.c-adDisplay_container:not(:where([data-me-generic-off] *)),
+.c-adDisplay_container:not(:where([data-me-generic-off] *)) { display: none !important; }
 .c-adOmnibar:not(:where([data-me-generic-off] *)),
 .c-adSense:not(:where([data-me-generic-off] *)),
 .c-adSkyBox:not(:where([data-me-generic-off] *)),
@@ -9603,9 +9598,9 @@
 .comiis_guanggao:not(:where([data-me-generic-off] *)),
 .comiis_guanggao_tit:not(:where([data-me-generic-off] *)),
 .comment-ad:not(:where([data-me-generic-off] *)),
-.comment-ad-wrap:not(:where([data-me-generic-off] *)) { display: none !important; }
+.comment-ad-wrap:not(:where([data-me-generic-off] *)),
 .comment-advertisement:not(:where([data-me-generic-off] *)),
-.comment_ad:not(:where([data-me-generic-off] *)),
+.comment_ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .comment_ad_box:not(:where([data-me-generic-off] *)),
 .commercialAd:not(:where([data-me-generic-off] *)),
 .common_ad:not(:where([data-me-generic-off] *)),
@@ -9746,9 +9741,9 @@
 .cpmstarHeadline:not(:where([data-me-generic-off] *)),
 .cpmstarText:not(:where([data-me-generic-off] *)),
 .crain-advertisement:not(:where([data-me-generic-off] *)),
-.criteo-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
+.criteo-ad:not(:where([data-me-generic-off] *)),
 .crm-adcontain:not(:where([data-me-generic-off] *)),
-.crumb-ad:not(:where([data-me-generic-off] *)),
+.crumb-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .cspAd:not(:where([data-me-generic-off] *)),
 .css--ad:not(:where([data-me-generic-off] *)),
 .ct-ads:not(:where([data-me-generic-off] *)),
@@ -9786,6 +9781,8 @@
 .dabf > .ng-star-inserted:not(:where([data-me-generic-off] *)),
 .dac__banner__wrapper:not(:where([data-me-generic-off] *)),
 .daily-adlabel:not(:where([data-me-generic-off] *)),
+.dappier-ad-chain:not(:where([data-me-generic-off] *)),
+.dappier-ads-top:not(:where([data-me-generic-off] *)),
 .dart-ad:not(:where([data-me-generic-off] *)),
 .dart-ad-content:not(:where([data-me-generic-off] *)),
 .dart-ad-grid:not(:where([data-me-generic-off] *)),
@@ -10271,7 +10268,6 @@
 .frontads:not(:where([data-me-generic-off] *)),
 .frontendAd:not(:where([data-me-generic-off] *)),
 .frontone_ad:not(:where([data-me-generic-off] *)),
-.frontpageAdvM:not(:where([data-me-generic-off] *)),
 .frontpage__article--ad:not(:where([data-me-generic-off] *)),
 .frontpage_ads:not(:where([data-me-generic-off] *)),
 .fsAdContainer:not(:where([data-me-generic-off] *)),
@@ -10361,8 +10357,8 @@
 .gallery-adslot-top:not(:where([data-me-generic-off] *)),
 .gallery-bns-bl:not(:where([data-me-generic-off] *)),
 .gallery-injectedAd:not(:where([data-me-generic-off] *)),
-.gallery-sidebar-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
-.gallery-slide-ad:not(:where([data-me-generic-off] *)),
+.gallery-sidebar-ad:not(:where([data-me-generic-off] *)),
+.gallery-slide-ad:not(:where([data-me-generic-off] *)) { display: none !important; }
 .galleryAds:not(:where([data-me-generic-off] *)),
 .galleryLeftAd:not(:where([data-me-generic-off] *)),
 .galleryRightAd:not(:where([data-me-generic-off] *)),
@@ -10517,8 +10513,8 @@
 .gpt-ad-wrapper:not(:where([data-me-generic-off] *)),
 .gpt-ads:not(:where([data-me-generic-off] *)),
 .gpt-billboard:not(:where([data-me-generic-off] *)),
-.gpt-breaker-container:not(:where([data-me-generic-off] *)) { display: none !important; }
-.gpt-container:not(:where([data-me-generic-off] *)),
+.gpt-breaker-container:not(:where([data-me-generic-off] *)),
+.gpt-container:not(:where([data-me-generic-off] *)) { display: none !important; }
 .gpt-leaderboard-banner:not(:where([data-me-generic-off] *)),
 .gpt-mpu-banner:not(:where([data-me-generic-off] *)),
 .gpt-sticky-sidebar:not(:where([data-me-generic-off] *)),
@@ -10670,8 +10666,8 @@
 .header__ads-wrapper:not(:where([data-me-generic-off] *)),
 .header__advertisement:not(:where([data-me-generic-off] *)),
 .header_ad1:not(:where([data-me-generic-off] *)),
-.header_ad_center:not(:where([data-me-generic-off] *)) { display: none !important; }
-.header_ad_div:not(:where([data-me-generic-off] *)),
+.header_ad_center:not(:where([data-me-generic-off] *)),
+.header_ad_div:not(:where([data-me-generic-off] *)) { display: none !important; }
 .header_ad_space:not(:where([data-me-generic-off] *)),
 .header_ads:not(:where([data-me-generic-off] *)),
 .header_ads-container:not(:where([data-me-generic-off] *)),
@@ -10809,6 +10805,7 @@
 .iframe-ad:not(:where([data-me-generic-off] *)),
 .iframe-ads:not(:where([data-me-generic-off] *)),
 .iframeAds:not(:where([data-me-generic-off] *)),
+.ii-snigel-billboard:not(:where([data-me-generic-off] *)),
 .image-advertisement:not(:where([data-me-generic-off] *)),
 .image-container > a[href*=".yangkeduo.com"]:not(:where([data-me-generic-off] *)),
 .imageAd:not(:where([data-me-generic-off] *)),
@@ -12165,7 +12162,6 @@
 .rhs_ads:not(:where([data-me-generic-off] *)),
 .rhsad:not(:where([data-me-generic-off] *)),
 .rhsadvert:not(:where([data-me-generic-off] *)),
-.right > .content > .ads:not(:where([data-me-generic-off] *)),
 .right-ad-1:not(:where([data-me-generic-off] *)),
 .right-ad-2:not(:where([data-me-generic-off] *)),
 .right-ad-3:not(:where([data-me-generic-off] *)),
@@ -12211,8 +12207,8 @@
 .rightBoxMidAds:not(:where([data-me-generic-off] *)),
 .rightColAd:not(:where([data-me-generic-off] *)),
 .rightColAdBox:not(:where([data-me-generic-off] *)),
-.rightColumnAd:not(:where([data-me-generic-off] *)) { display: none !important; }
-.rightColumnAdd:not(:where([data-me-generic-off] *)),
+.rightColumnAd:not(:where([data-me-generic-off] *)),
+.rightColumnAdd:not(:where([data-me-generic-off] *)) { display: none !important; }
 .rightColumnAdsTop:not(:where([data-me-generic-off] *)),
 .rightColumnRectAd:not(:where([data-me-generic-off] *)),
 .rightHeaderAd:not(:where([data-me-generic-off] *)),
@@ -12367,8 +12363,8 @@
 .show-desk-ad:not(:where([data-me-generic-off] *)),
 .show-sticky-ad:not(:where([data-me-generic-off] *)),
 .showAdContainer:not(:where([data-me-generic-off] *)),
-.showcaseAd:not(:where([data-me-generic-off] *)) { display: none !important; }
-.showcasead:not(:where([data-me-generic-off] *)),
+.showcaseAd:not(:where([data-me-generic-off] *)),
+.showcasead:not(:where([data-me-generic-off] *)) { display: none !important; }
 .shr-ads-container:not(:where([data-me-generic-off] *)),
 .sics-component__outbrain:not(:where([data-me-generic-off] *)),
 .sidbaread:not(:where([data-me-generic-off] *)),
@@ -12520,8 +12516,8 @@
 .singlepostadsense:not(:where([data-me-generic-off] *)),
 .singpagead:not(:where([data-me-generic-off] *)),
 .sister-ads:not(:where([data-me-generic-off] *)),
-.site-ad-block:not(:where([data-me-generic-off] *)) { display: none !important; }
-.site-ads:not(:where([data-me-generic-off] *)),
+.site-ad-block:not(:where([data-me-generic-off] *)),
+.site-ads:not(:where([data-me-generic-off] *)) { display: none !important; }
 .site-bottom-ad-slot:not(:where([data-me-generic-off] *)),
 .site-head-ads:not(:where([data-me-generic-off] *)),
 .site-header-ad:not(:where([data-me-generic-off] *)),
@@ -13254,6 +13250,7 @@
 .vf-conversation-starter__ad:not(:where([data-me-generic-off] *)),
 .vf-promo-gtag:not(:where([data-me-generic-off] *)),
 .vf-promo-wrapper:not(:where([data-me-generic-off] *)),
+.vf-trending-articles__flex-wrapper:not(:where([data-me-generic-off] *)),
 .vf3-conversations-list__promo:not(:where([data-me-generic-off] *)),
 .vg-overlay-pause:not(:where([data-me-generic-off] *)),
 .vi-sticky-ad:not(:where([data-me-generic-off] *)),
@@ -13299,8 +13296,8 @@
 .view-article-inner-ads:not(:where([data-me-generic-off] *)),
 .view-homepage-center-ads:not(:where([data-me-generic-off] *)),
 .view-id-Advertisment:not(:where([data-me-generic-off] *)),
-.view-id-ads:not(:where([data-me-generic-off] *)),
-.view-id-advertisement:not(:where([data-me-generic-off] *)) { display: none !important; }
+.view-id-ads:not(:where([data-me-generic-off] *)) { display: none !important; }
+.view-id-advertisement:not(:where([data-me-generic-off] *)),
 .view-image-ads:not(:where([data-me-generic-off] *)),
 .view-site-ads:not(:where([data-me-generic-off] *)),
 .view_ad:not(:where([data-me-generic-off] *)),
@@ -13348,7 +13345,6 @@
 .weatherad:not(:where([data-me-generic-off] *)),
 .web_ads:not(:where([data-me-generic-off] *)),
 .well-ad:not(:where([data-me-generic-off] *)),
-.wemziguanggao:not(:where([data-me-generic-off] *)),
 .werbungAd:not(:where([data-me-generic-off] *)),
 .wf_ad_block:not(:where([data-me-generic-off] *)),
 .wfb-ad:not(:where([data-me-generic-off] *)),
@@ -13599,6 +13595,7 @@ IMG[onclick*="bucd.lol"]:not(:where([data-me-generic-off] *)),
 [data-m-ad-id]:not(:where([data-me-generic-off] *)),
 [data-mobile-ad-id]:not(:where([data-me-generic-off] *)),
 [data-rc-widget]:not(:where([data-me-generic-off] *)),
+[data-shutterstock-state]:not(:where([data-me-generic-off] *)),
 [data-taboola-options]:not(:where([data-me-generic-off] *)),
 [data-template-type="nativead"]:not(:where([data-me-generic-off] *)),
 [data-testid="adBanner-wrapper"]:not(:where([data-me-generic-off] *)),
@@ -13696,8 +13693,8 @@ a[data-oburl^="https://paid.outbrain.com/network/redir?"]:not(:where([data-me-ge
 a[data-redirect^="https://paid.outbrain.com/network/redir?"]:not(:where([data-me-generic-off] *)),
 a[dontfo=""][style$="position: absolute; z-index: 2147483647;"]:not(:where([data-me-generic-off] *)),
 a[href$=".xyz:8443"]:not(:where([data-me-generic-off] *)),
-a[href*="&maxads="]:not(:where([data-me-generic-off] *)),
-a[href*=".1699ai.top"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href*="&maxads="]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href*=".1699ai.top"]:not(:where([data-me-generic-off] *)),
 a[href*=".6666ai.top"]:not(:where([data-me-generic-off] *)),
 a[href*=".adglare.net/"]:not(:where([data-me-generic-off] *)),
 a[href*=".adsrv.eacdn.com/"]:not(:where([data-me-generic-off] *)),
@@ -13810,8 +13807,8 @@ a[href^="https://a.bestcontentweb.top/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://a.candyai.love/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://a.medfoodhome.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://a.medfoodsafety.com/"]:not(:where([data-me-generic-off] *)),
-a[href^="https://a2.adform.net/"]:not(:where([data-me-generic-off] *)),
-a[href^="https://ab.advertiserurl.com/aff/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="https://a2.adform.net/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="https://ab.advertiserurl.com/aff/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://activate-game.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://ad.zanox.com/ppc/"] > img:not(:where([data-me-generic-off] *)),
 a[href^="https://ads.betfair.com/redirect.aspx?"]:not(:where([data-me-generic-off] *)),
@@ -13916,8 +13913,8 @@ a[href^="https://lnkxt.bannerator.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://loboclick.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://losingoldfry.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://mediaserver.entainpartners.com/renderBanner.do?"]:not(:where([data-me-generic-off] *)),
-a[href^="https://mmwebhandler.aff-online.com/"]:not(:where([data-me-generic-off] *)),
-a[href^="https://myclick-2.com/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="https://mmwebhandler.aff-online.com/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="https://myclick-2.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://offhandpump.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://osfultrbriolenai.info/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://pb-front.com/"]:not(:where([data-me-generic-off] *)),
@@ -14018,8 +14015,8 @@ a[href^="https://www.polybuzz.ai/"] img.responsive-image:not(:where([data-me-gen
 a[href^="https://www.purevpn.com/"][href*="&utm_source=aff-"]:not(:where([data-me-generic-off] *)),
 a[href^="https://www.toprevenuegate.com/"]:not(:where([data-me-generic-off] *)),
 a[href^="https://www8.smartadserver.com/"]:not(:where([data-me-generic-off] *)),
-a[href^="https://zirdough.net/"]:not(:where([data-me-generic-off] *)),
-a[href^="java"][onclick^="gogogoto"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="https://zirdough.net/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href^="java"][onclick^="gogogoto"]:not(:where([data-me-generic-off] *)),
 a[href^="javascript:GoDb"]:not(:where([data-me-generic-off] *)),
 a[href^="javascript:gl012"]:not(:where([data-me-generic-off] *)),
 a[href^="javascript:gl012"] + img:not(:where([data-me-generic-off] *)),
@@ -14050,9 +14047,7 @@ app-large-ad:not(:where([data-me-generic-off] *)),
 aside[aria-label="retailmedia.complimentarySponsored"]:not(:where([data-me-generic-off] *)),
 aside[id^="adrotate_widgets-"]:not(:where([data-me-generic-off] *)),
 atf-ad-slot:not(:where([data-me-generic-off] *)),
-body > #__nuxt:first-child > div > .container > .top-menu + div[class]:not(:where([data-me-generic-off] *)),
 body > #__nuxt:first-child > div > .container > div[class^="pg-"] > div[style*="important"]:not(:where([data-me-generic-off] *)),
-body > #__nuxt:first-child > div > .footer > .floatWindow + div[data-tag]:not(:where([data-me-generic-off] *)),
 body > #__nuxt:first-child ~ div[class] > div > div > button[aria-label] + div[class]:not(:where([data-me-generic-off] *)),
 body > #mdl-register.modal.anm-e.regnow:not(:where([data-me-generic-off] *)),
 body > .app + #htmlContenthtml:not(:where([data-me-generic-off] *)),
@@ -14065,6 +14060,11 @@ body > div[style$="z-index: 2147483647; top: 0px; left: 0px; position: fixed; di
 body > div[style=" max-width:990px; margin:0 auto;"] > a[target="_blank"]:not(:where([data-me-generic-off] *)),
 body > div[style="display:none;"] + div[style="display:none;"] + div[id][class][style^="background-color:"]:not(:where([data-me-generic-off] *)),
 body > div[style="position: fixed; inset: 0px; z-index: 2147483647; background: transparent; cursor: pointer;"]:not(:where([data-me-generic-off] *)),
+body > meta[name="robots"] + script + #__nuxt + #teleports ~ div[class] > span[aria-hidden="true"] + div[class]:not(:where([data-me-generic-off] *)),
+body > meta[name="robots"] + script + #__nuxt + #teleports ~ div[class] > span[aria-hidden="true"] + div[class] + div[class]:not(:where([data-me-generic-off] *)),
+body > meta[name="robots"] + script + #__nuxt > div > .container > .top-menu + div[class]:not(:where([data-me-generic-off] *)),
+body > meta[name="robots"] + script + #__nuxt > div > .container > div[class^="menu-"] + div + div[class^="pg-v-sec-"][style*="important"]:not(:where([data-me-generic-off] *)),
+body > meta[name="robots"] + script + #__nuxt > div > .footer > .floatWindow + div[data-tag]:not(:where([data-me-generic-off] *)),
 body > noscript + #root > div > div > .grid + div[role] + div:not(:where([data-me-generic-off] *)),
 body > noscript + #root > div > div > .grid + div[role] + div + div[class]:not(:where([data-me-generic-off] *)),
 body > noscript + #root > div > div > .grid > .m0auto > div > div:last-child:not(:where([data-me-generic-off] *)),
@@ -14116,10 +14116,9 @@ div[id^="google_dfp_"]:not(:where([data-me-generic-off] *)),
 div[id^="gpt_ad_"]:not(:where([data-me-generic-off] *)),
 div[id^="lazyad-"]:not(:where([data-me-generic-off] *)),
 div[id^="mrec-leaderboard-"]:not(:where([data-me-generic-off] *)),
-div[id^="optidigital-adslot"]:not(:where([data-me-generic-off] *)),
 div[id^="photo-header-title-content-text-dall"]:not(:where([data-me-generic-off] *)),
 div[id^="rc-widget-"]:not(:where([data-me-generic-off] *)),
-div[id^="st"][style^="z-index: 999999999;"]:not(:where([data-me-generic-off] *)),
+div[id^="st"][style^="z-index: 999999999;"]:not(:where([data-me-generic-off] *)) { display: none !important; }
 div[id^="sticky_ad_"]:not(:where([data-me-generic-off] *)),
 div[id^="taboola-stream-"]:not(:where([data-me-generic-off] *)),
 div[id^="vuukle-ad-"]:not(:where([data-me-generic-off] *)),
@@ -14127,7 +14126,7 @@ div[id^="zergnet-widget"]:not(:where([data-me-generic-off] *)),
 div[onclick*=".open"][onclick*="leyu"]:not(:where([data-me-generic-off] *)),
 div[onclick*="/ky"][onclick*="open"]:not(:where([data-me-generic-off] *)),
 div[onclick*="?i_code="]:not(:where([data-me-generic-off] *)),
-div[onclick^="window.location.href"][onclick*=".bcebos."]:not(:where([data-me-generic-off] *)) { display: none !important; }
+div[onclick^="window.location.href"][onclick*=".bcebos."]:not(:where([data-me-generic-off] *)),
 div[ow-ad-unit-wrapper]:not(:where([data-me-generic-off] *)),
 div[role="listitem"] .bannerliststyle:not(:where([data-me-generic-off] *)),
 div[style="margin:10px auto;width: 930px;height: 250px;"]:not(:where([data-me-generic-off] *)),
@@ -14170,6 +14169,7 @@ ps-connatix-module:not(:where([data-me-generic-off] *)),
 script + #rbbox:not(:where([data-me-generic-off] *)),
 script + .dbfh:not(:where([data-me-generic-off] *)),
 script + .header_rmb:not(:where([data-me-generic-off] *)),
+sellwild-widget:not(:where([data-me-generic-off] *)),
 span[data-ez-ph-id]:not(:where([data-me-generic-off] *)),
 span[id^="ezoic-pub-ad-placeholder-"]:not(:where([data-me-generic-off] *)),
 span[title="neteasefooter"]:not(:where([data-me-generic-off] *)),

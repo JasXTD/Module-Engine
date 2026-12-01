@@ -44,6 +44,14 @@ const crypto = require('node:crypto');
 const asset = name => fs.readFileSync(path.join(root, 'rules', name));
 const manifestName = 'ad-list-update.json';
 const baseline = JSON.parse(asset(manifestName)).payload;
+const bundledLists = JSON.parse(asset('community-info.json')).lists;
+const easyVersion = bundledLists.find(list => list.id === 'easylist').version;
+const ublockModified = bundledLists.find(list => list.id === 'ublock-filters').lastModified;
+function easyListVersion(daysAfterBundle) {
+  const year = Number(easyVersion.slice(0, 4)), month = Number(easyVersion.slice(4, 6)), day = Number(easyVersion.slice(6, 8));
+  const date = new Date(Date.UTC(year, month - 1, day + daysAfterBundle));
+  return date.toISOString().slice(0, 10).replaceAll('-', '') + '0000';
+}
 function signFiles(key, files, revision = baseline.revision + 1) {
   const hashes = { ...baseline.files };
   for (const [name, bytes] of Object.entries(files)) hashes[name] = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -56,7 +64,7 @@ function feed(key, options = {}) {
   require('../src/blocking/cosmetic.js');
   require('../src/blocking/scriptlets.js');
   require('../src/blocking/community-lists.js');
-  const texts = { easylist: upstream('easylist', { version: '202611171200' }), ...options.texts };
+  const texts = { easylist: upstream('easylist', { version: easyListVersion(1) }), ...options.texts };
   const inputs = catalog.lists.map(({ id, title }) => ({ id, title, text: texts[id] ?? snapshot(id) }));
   const protectedDomains = [...JSON.parse(asset('reviewed-domains.json')).domains.filter(item => item.category !== 'unverified'),
     ...JSON.parse(asset('site-ad-hosts-info.json'))].map(item => item.domain);
@@ -67,4 +75,4 @@ function feed(key, options = {}) {
   return signFiles(key, { ...files, ...options.assets }, options.revision);
 }
 
-module.exports = { asset, baseline, manifestName, signFiles, feed, catalog, bundledRules, snapshot, upstream, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };
+module.exports = { asset, baseline, manifestName, signFiles, feed, catalog, bundledRules, snapshot, upstream, easyListVersion, ublockModified, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };

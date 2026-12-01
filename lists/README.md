@@ -80,17 +80,12 @@ and assembles uBlock filters from the approved files at one official uAssets com
 The extension reads the signed project feed. [Development](../docs/DEVELOPMENT.md#filter-list-updates-in-the-extension)
 
 `ublock-filters.txt` is uBlock filters, the main list of uBlock Origin, from the `filters/`
-folder of [uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets) at commit
-`14c32aba13089811163690c95d66377c0424f013` (19 November 2026, 02:49 UTC). The archive was
-downloaded that day, and the 25 files of its `filters/` folder matched the archive's CRC-32
-records. `scripts/make-ublock-snapshot.cjs` made the snapshot offline from that folder:
-`filters.txt`, with each file its `!#include` lines name copied in after the line, between
-`! >>>>>>>> name` and `! <<<<<<<< name` comments. The `%timestamp%` in `! Last modified:` is
-replaced with the commit time, as the publisher does when it publishes. Nothing else changes,
-and the same files give the same bytes. Its `updates` is `release`. It is packaged as text
-(`scripts/extension-files.cjs`), because an update of the downloaded lists converts it again
-beside them, after checking it against its recorded SHA-256. Converting the new copies without
-it would switch its rules off.
+folder of [uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets). The
+[snapshot catalog](community-lists.json) records the exact commit and SHA-256 for this release.
+`scripts/make-ublock-snapshot.cjs` assembles the approved files offline. It places each included
+file between `! >>>>>>>> name` and `! <<<<<<<< name` comments and replaces the
+`%timestamp%` in `! Last modified:` with the commit time. The same inputs give the same bytes.
+The extension package includes this snapshot alongside the compiled rules.
 
 The converters read uBlock Origin's own syntax as follows:
 
@@ -124,7 +119,8 @@ and their exceptions), the registered generic stylesheets `rules/community-gener
 reason). Blocks get priority 1, exceptions 2 and `$important` blocks 3; the allow list is 4, reported threats 5, custom blocks 50 and site pauses 10000.
 Exceptions for domains on Module Engine's own ad, tracker or site-check lists are dropped, and path
 exceptions exclude those domains. The build fails if the snapshots would exceed 29,000
-rules, which keeps room in Chrome's guaranteed 30,000-rule budget; the three lists give 11,910.
+rules, which keeps room in Chrome's guaranteed 30,000-rule budget. The compiled total is
+`networkRules` in [community-info.json](../rules/community-info.json).
 The lists are third-party data: EasyList and EasyList China under the EasyList licence, and
 uBlock filters under the GNU GPL version 3. See the main README for attribution.
 
@@ -155,9 +151,8 @@ offline with the extension's own parser in `src/blocking/scriptlets.js`, so a
 filter whose scriptlet or arguments the extension does not support is counted and
 skipped, as are scriptlet filters without a site. Names and arguments are data:
 the extension runs only its own packaged scriptlets with them. EasyList and EasyList
-China contain no scriptlet filters. uBlock filters gives 7,178 rules (`scriptletRules`
-in `community-info.json`); 1,052 of its scriptlet filters name a trusted scriptlet, one
-the extension does not have, or arguments it does not support, and are skipped. Sites
+China contain no scriptlet filters. The build records the accepted count in `scriptletRules`
+and the number skipped for unsupported names or arguments in `skipped` in `community-info.json`. Sites
 written as `name.*` are dropped as for site hiding. A bundle without the key has no
 scriptlets. The converters accept at most 20,000 scriptlet candidates; this bundle has
 about 8,200.

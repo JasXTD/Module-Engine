@@ -35,7 +35,7 @@ test('network rules match rules/community.json byte for byte', () => {
     const line = ours.findIndex((value, index) => value !== theirs[index]);
     assert.fail(`First difference at line ${line + 1}:\n  converter: ${ours[line]?.slice(0, 400)}\n  committed: ${theirs[line]?.slice(0, 400)}`);
   }
-  assert.equal(converted.rules.length, 11910);
+  assert.equal(converted.rules.length, json('rules/community-info.json').networkRules);
 });
 
 test('site hiding data matches rules/community-cosmetic.json', () => {

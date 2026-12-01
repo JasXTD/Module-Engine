@@ -56,7 +56,9 @@ $output=Join-Path $work 'output';New-Item -ItemType Directory -Path $output | Ou
 $sentinel=Join-Path $output 'ads.json';[IO.File]::WriteAllText($sentinel,'preserve prior output')
 $failed=$false
 try { & (Join-Path $root 'scripts/build-rules.ps1') -RequestedAdHostsPath $fixture -OutputDirectory $output | Out-Null } catch { $failed=$true }
-Check ($failed -and [IO.File]::ReadAllText($sentinel) -ceq 'preserve prior output' -and @(Get-ChildItem $output).Count -eq 1) 'invalid user requests cannot partially publish rule outputs'
+# The builder keeps its lock file between runs. Include hidden files when checking for partial outputs.
+$outputs = @(Get-ChildItem -LiteralPath $output -Force | Where-Object Name -cne '.build.lock')
+Check ($failed -and $outputs.Count -eq 1 -and $outputs[0].Name -ceq 'ads.json' -and [IO.File]::ReadAllText($sentinel) -ceq 'preserve prior output') 'invalid user requests cannot partially publish rule outputs'
 Write-Fixture @{schemaVersion=1;reviewKind='user-requested-ad-hosts';hosts=@()}
 Check ((Read-RequestedAdHosts $fixture).Rules.Count -eq 0) 'an empty preference list is valid'
 Write-Host "PASS: $script:checks requested-host assertions. Offline strings and temporary files only."
