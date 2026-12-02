@@ -32,7 +32,22 @@ function option(args, name, fallback) {
   if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error(`${name} needs a value.`);
   return path.resolve(args[index + 1]);
 }
-const inside = (file, folder) => { const relative = path.relative(folder, file); return !relative.startsWith('..') && !path.isAbsolute(relative); };
+function requireOutsideRepository(file, repository) {
+  const relative = path.relative(repository, file);
+  if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+    throw new Error('Keep the private key outside the repository, so it can never be committed.');
+  }
+}
+
+// Resolve existing ancestors before creating directories, including Windows junctions.
+function resolveKeyDirectory(directory) {
+  try { return fs.realpathSync.native(directory); }
+  catch (error) {
+    const parent = path.dirname(directory);
+    if (error.code !== 'ENOENT' || parent === directory) throw error;
+    return path.join(resolveKeyDirectory(parent), path.basename(directory));
+  }
+}
 
 // The update modules, run the way the extension runs them. Uint8Array is shared
 // with this realm, as in the extension, because evidence.js checks instanceof.
@@ -64,15 +79,32 @@ ${lines.join(',\n')}${lines.length ? '\n' : ''}  ])
 }
 
 function createKey(args) {
-  const keyFile = option(args, '--key', DEFAULT_KEY);
-  if (inside(keyFile, root)) throw new Error('Keep the private key outside the repository, so it can never be committed.');
-  if (fs.existsSync(keyFile) && !args.includes('--replace')) throw new Error(`${keyFile} already exists. Pass --replace to make a new key; updates signed with the old key then stop being accepted by builds without it.`);
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
-  fs.writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  const jwk = publicKey.export({ format: 'jwk' }), kid = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
+  const requested = option(args, '--key', DEFAULT_KEY), replace = args.includes('--replace');
+  requireOutsideRepository(requested, root);
+  const repository = fs.realpathSync.native(root);
+  const keyFile = path.join(resolveKeyDirectory(path.dirname(requested)), path.basename(requested));
+  requireOutsideRepository(keyFile, repository);
+  const existing = fs.lstatSync(keyFile, { bigint: true, throwIfNoEntry: false });
+  if (existing && !replace) throw new Error(`${keyFile} already exists. Pass --replace to make a new key; updates signed with the old key then stop being accepted by builds without it.`);
+  if (existing && (!existing.isFile() || existing.nlink !== 1n)) throw new Error('The private key destination must be a regular file with no other links.');
   const config = readConfig();
-  writeConfig({ ...config, keys: [...(args.includes('--replace') ? [] : config.keys), { kid, x: jwk.x, y: jwk.y }] });
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true, mode: 0o700 });
+  // Exclusive creation prevents a concurrent overwrite. Replace through the checked
+  // file handle to preserve the existing key's permissions, including Windows ACLs.
+  const fd = fs.openSync(keyFile, existing ? 'r+' : 'wx', 0o600);
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n || (existing && (opened.dev !== existing.dev || opened.ino !== existing.ino))) {
+      throw new Error('The private key destination changed before writing.');
+    }
+    requireOutsideRepository(fs.realpathSync.native(keyFile), repository);
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    fs.writeFileSync(fd, pem);
+    if (existing) fs.ftruncateSync(fd, Buffer.byteLength(pem));
+  } finally { fs.closeSync(fd); }
+  const jwk = publicKey.export({ format: 'jwk' }), kid = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
+  writeConfig({ ...config, keys: [...(replace ? [] : config.keys), { kid, x: jwk.x, y: jwk.y }] });
   console.log(`Private key: ${keyFile}\nPublic key ${kid} added to ${path.relative(root, CONFIG_FILE)}. Commit that file; never commit or share the private key, and keep a backup of it.`);
 }
 
