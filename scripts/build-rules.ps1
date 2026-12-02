@@ -8,7 +8,8 @@ param(
     [string]$ThreatCatalogPath = (Join-Path $PSScriptRoot '..\lists\reported-threats.json'),
     [string]$SiteAdHostsPath = (Join-Path $PSScriptRoot '..\lists\site-ad-hosts.json'),
     [string]$RequestedAdHostsPath = (Join-Path $PSScriptRoot '..\lists\requested-ad-hosts.json'),
-    [string]$CommunityListsPath = (Join-Path $PSScriptRoot '..\lists\community-lists.json')
+    [string]$CommunityListsPath = (Join-Path $PSScriptRoot '..\lists\community-lists.json'),
+    [string]$ProjectDirectory = (Join-Path $PSScriptRoot '..')
 )
 $ErrorActionPreference = 'Stop'
 # A downloaded URL is not a reviewed domain. Keep legacy switches explicit so an
@@ -45,7 +46,7 @@ try {
         $sets[$entry.category + '.json'] += [ordered]@{ id=$entry.sourceRuleId; priority=$entry.browser.priority; action=@{type='block'}; condition=$condition }
     }
     # Reviewed ad URL heuristics remain browser-specific. Never export them as domains.
-    $patterns = Read-BoundedJson (Join-Path $PSScriptRoot '..\lists\browser-patterns.json') 64KB
+    $patterns = Read-BoundedJson (Join-Path $ProjectDirectory 'lists/browser-patterns.json') 64KB
     try {
         $allowed = @('*/ads/*.js','*/adserver/*','*/pagead/*','*/banner_ads/*','*/popunder*.js','*/prebid*.js')
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -95,7 +96,7 @@ try {
             if ((ConvertTo-ReviewedHostname $domain) -cne $domain -or !$siteSeen.Add($domain) -or $catalogDomains.Contains($domain) -or
                 ![DateTime]::TryParseExact($observed, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$date) -or
                 $date -gt [DateTime]::UtcNow.Date -or $evidencePath -cnotmatch '^lists/evidence/[A-Za-z0-9._/-]+\.json$' -or
-                $evidencePath.Contains('..') -or !(Test-Path -LiteralPath (Join-Path $PSScriptRoot "..\$evidencePath") -PathType Leaf)) {
+                $evidencePath.Contains('..') -or !(Test-Path -LiteralPath (Join-Path $ProjectDirectory $evidencePath) -PathType Leaf)) {
                 throw "Invalid site ad host entry: $domain"
             }
             $siteHostDomains += $domain

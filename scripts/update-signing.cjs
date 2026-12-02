@@ -100,6 +100,30 @@ async function publishThreats(args) {
   console.log('The signed files are ready locally. Extensions accept a deployed list with a newer review date.');
 }
 
+// Authenticate cached publisher metadata before using a local snapshot or
+// carrying existing threat observations into a newly signed revision.
+async function verifyBase(command, args) {
+  const checkout = option(args, '--checkout', root);
+  const read = name => fs.readFileSync(path.join(checkout, name));
+  const { ModuleEngineCommunityUpdates: ads, ModuleEngineThreatUpdates: threats, ModuleEngineUpdateConfig: config } = loadModules();
+  if (command === 'verify-ad-base') {
+    const manifest = await ads.verifyManifest(JSON.parse(read('rules/' + ads.MANIFEST)), config.keys);
+    const digest = crypto.createHash('sha256').update(read('rules/community-info.json')).digest('hex');
+    if (manifest.files['community-info.json'] !== digest) throw new Error('Cached ad-list metadata differs from the signed manifest.');
+    return;
+  }
+  const files = {};
+  for (const [kind, name] of Object.entries(threats.FILES)) {
+    const bytes = read('updates/threats/' + name);
+    if (kind !== 'signature' && !bytes.equals(read('rules/' + name))) throw new Error('Bundled and signed threat files differ: ' + name);
+    files[kind] = kind === 'signature' ? bytes.toString('utf8') : bytes;
+  }
+  await threats.verify(files, config.keys);
+  if (!require('node:util').isDeepStrictEqual(JSON.parse(files.evidence).catalog, JSON.parse(read('lists/reported-threats.json')))) {
+    throw new Error('The source threat catalog differs from the signed evidence. Review and sign the intended catalog before pushing.');
+  }
+}
+
 // The manifest signs existing compiled JSON. Its revision advances only when
 // these bytes change. An unchanged push can reuse the exact existing signature.
 async function publishAds(args) {
@@ -138,6 +162,7 @@ async function publishAds(args) {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'create-key') createKey(args);
   else if (command === 'set-source') setSource(args);
+  else if (command === 'verify-ad-base' || command === 'verify-threat-base') await verifyBase(command, args);
   else if (command === 'publish-ads') await publishAds(args);
   else if (command === 'publish-threats') await publishThreats(args);
   else throw new Error('Use create-key, set-source publish-threats or publish-ads. See the comment at the top of this file.');

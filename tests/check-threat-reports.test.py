@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -294,14 +295,21 @@ class LocalPublication(unittest.TestCase):
             git("init", "-q")
             git("config", "hook.other.event", "pre-push")
             git("config", "hook.other.command", "true")
-            reports.install_push_hook(root, sys.executable)
-            git("config", "hook.module-engine-threat-reports.enabled", "false")
-            reports.install_push_hook(root, sys.executable)
-            self.assertEqual(git("hook", "list", "pre-push").splitlines(), ["other", "module-engine-threat-reports"])
+            for name in reports.HOOK_FILES:
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, target)
             script = root / "scripts/check-threat-reports.py"
-            script.parent.mkdir()
             script.write_text("import json, pathlib, sys\npathlib.Path('called.json').write_text("
                               "json.dumps([sys.argv[1:],sys.stdin.read()]))\n")
+            reports.install_push_hook(root, sys.executable)
+            first = git("config", "hook.module-engine-threat-reports.command")
+            git("config", "hook.module-engine-threat-reports.enabled", "false")
+            reports.install_push_hook(root, sys.executable)
+            self.assertEqual(git("config", "hook.module-engine-threat-reports.command"), first)
+            self.assertTrue(Path(shlex.split(first)[3]).is_relative_to(root / ".git"))
+            self.assertEqual(git("hook", "list", "pre-push").splitlines(), ["other", "module-engine-threat-reports"])
+            script.write_text("raise SystemExit('The checkout copy must not run')\n")
             ref = "refs/heads/main " + "a"*40 + " refs/heads/main " + "0"*40 + "\n"
             refs = root / "outgoing"
             refs.write_bytes(ref.encode())
@@ -328,7 +336,12 @@ class LocalPublication(unittest.TestCase):
                                                 *args], cwd=root, text=True).strip()
             git("init", "-q")
             git("config", "core.autocrlf", "false")
-            git("commit", "--allow-empty", "-qm", "Fixture baseline")
+            for name in reports.AD_INPUTS:
+                reports.replace(root / name, b"fixture\n")
+            key_config = "src/shared/update-config.js"
+            reports.replace(root / key_config, (ROOT / key_config).read_bytes())
+            git("add", "--", *reports.AD_INPUTS, key_config)
+            git("commit", "-qm", "Fixture baseline")
             base_commit = git("rev-parse", "HEAD")
             remote = "https://github.com/JasXTD/Module-Engine.git"
             def ref(commit=base_commit, branch="refs/heads/main"):
@@ -339,6 +352,8 @@ class LocalPublication(unittest.TestCase):
                     self.assertEqual(reports.check_push(root, other, [ref()], TODAY, "node"), 0)
                 for lines in ([], [ref("0"*40)], [ref(branch="refs/tags/v1")]):
                     self.assertEqual(reports.check_push(root, remote, lines, TODAY, "node"), 0)
+                with self.assertRaisesRegex(ValueError, "Invalid Git object"):
+                    reports.check_push(root, remote, [ref("invalid")], TODAY, "node")
                 run.assert_not_called()
                 ads.assert_not_called()
                 for name in (*reports.OUTPUTS, *reports.AD_OUTPUTS, *reports.AD_INPUTS):
@@ -352,14 +367,76 @@ class LocalPublication(unittest.TestCase):
                 commit = git("rev-parse", "HEAD")
                 self.assertEqual(reports.check_push(root, remote, [ref(commit)], TODAY, "node"), 0)
                 reports.replace(root / reports.AD_OUTPUTS[-1], b"changed ad signature\n")
+                git("update-index", "--assume-unchanged", "--", reports.AD_OUTPUTS[-1])
                 with self.assertRaisesRegex(ValueError, "prepared ad lists"):
                     reports.check_push(root, remote, [ref(commit)], TODAY, "node")
+                git("update-index", "--no-assume-unchanged", "--", reports.AD_OUTPUTS[-1])
                 reports.replace(root / reports.AD_OUTPUTS[-1], b"fixture\n")
                 reports.replace(root / reports.OUTPUTS[0], b"new fixture\n")
                 with self.assertRaisesRegex(ValueError, "outgoing main"):
                     reports.check_push(root, remote, [ref(commit)], TODAY, "node")
                 run.return_value = {"retry": {"publisher": "offline"}}
                 self.assertEqual(reports.check_push(root, remote, [ref(commit)], TODAY, "node"), 1)
+
+    def test_linked_output_and_tracked_checkpoint_stop_before_refresh(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            root.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            elsewhere = Path(temp) / "other"
+            elsewhere.mkdir()
+            linked = root / "rules"
+            if os.name == "nt":
+                from _winapi import CreateJunction
+                CreateJunction(str(elsewhere), str(linked))
+            else:
+                linked.symlink_to(elsewhere, target_is_directory=True)
+            remote = "git@github.com:JasXTD/Module-Engine.git"
+            refs = ["HEAD " + "a"*40 + " refs/heads/main " + "0"*40]
+            with patch.object(reports, "refresh", side_effect=AssertionError("Unexpected publisher request")):
+                with self.assertRaisesRegex(ValueError, "link or file type"):
+                    reports.check_push(root, remote, refs, TODAY, "node")
+                self.assertEqual(list(elsewhere.iterdir()), [])
+                if os.name == "nt":
+                    linked.rmdir()
+                else:
+                    linked.unlink()
+                journal = ".artifacts/ad-lists/publication.json"
+                reports.replace(root / journal, b"{}")
+                subprocess.run(["git", "add", "-f", "--", journal], cwd=root, check=True)
+                with self.assertRaisesRegex(ValueError, "untracked"):
+                    reports.check_push(root, remote, refs, TODAY, "node")
+
+    def test_signed_threat_baseline_before_discovery(self):
+        node = os.environ.get("REPORT_TEST_NODE", "node")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in reports.OUTPUTS:
+                reports.replace(root / name, (ROOT / name).read_bytes())
+            def verify():
+                return subprocess.run([node, str(ROOT / "scripts/update-signing.cjs"), "verify-threat-base",
+                                       "--checkout", str(root)], capture_output=True)
+            self.assertEqual(verify().returncode, 0)
+            evidence = json.loads((root / "updates/threats/threat-evidence.json").read_bytes())
+            for reviewed in (evidence["catalog"]["reviewedOn"], "2099-01-01"):
+                previous = {**evidence, "catalog": {**evidence["catalog"], "reviewedOn": reviewed, "domains": []}}
+                with self.assertRaisesRegex(ValueError, "published revision"):
+                    reports.refresh(root, TODAY, lambda *_: self.fail("Network ran on a replay or conflict"),
+                                    True, node, runtime=ROOT, deployed=previous)
+            for name in ("lists/reported-threats.json", "rules/threats.json", "updates/threats/threat-evidence.sig"):
+                with self.subTest(name=name):
+                    path = root / name
+                    original = path.read_bytes()
+                    if name == "lists/reported-threats.json":
+                        catalog = json.loads(original)
+                        catalog["domains"].pop()
+                        path.write_bytes(reports.json_bytes(catalog))
+                    else:
+                        path.write_bytes(b"invalid")
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        reports.refresh(root, TODAY, lambda *_: self.fail("Network ran before verification"),
+                                        True, node, runtime=ROOT)
+                    path.write_bytes(original)
 
     def test_interrupted_publication_recovers_before_network_and_preserves_concurrent_edits(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -425,6 +502,15 @@ class LocalPublication(unittest.TestCase):
             self.assertEqual(reports.refresh(root, today, fetch, True, node, key)["result"], "waiting-for-next-UTC-review-day")
             self.assertFalse(checkpoint.exists())
             catalog_path.write_bytes(before)
+            output = root / "rules/threats.json"
+            def edit_during_scan(*args):
+                output.write_bytes(b"concurrent local edit")
+                return fetch(*args)
+            with self.assertRaisesRegex(ValueError, "Threat files changed"):
+                reports.refresh(root, today, edit_during_scan, True, node, key)
+            self.assertEqual(output.read_bytes(), b"concurrent local edit")
+            self.assertFalse(checkpoint.exists())
+            output.unlink()
             result = reports.refresh(root, today, fetch, True, node, key)
             self.assertEqual(result["result"], "updated")
             self.assertTrue(checkpoint.is_file())

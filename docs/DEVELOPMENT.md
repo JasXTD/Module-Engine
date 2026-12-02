@@ -343,11 +343,15 @@ The maintainer check discovers new and revised articles through two publisher si
 The maintainer's Git hook runs one check before an outgoing branch push to `JasXTD/Module-Engine` on GitHub. It uses the local signing key. Empty pushes, branch deletions, tag-only pushes and other remotes skip discovery. To enable it in a fresh maintainer checkout with Python 3.10+, PowerShell 7+, Node 22+ and Git supporting configured hooks, run these commands once.
 
 ```bash
-python -B scripts/check-threat-reports.py --install-push-hook
+python -I -B scripts/check-threat-reports.py --install-push-hook
 git hook list pre-push
 ```
 
-On a push, qualifying evidence updates the catalog, rules and signed feed in the working tree. Git has already selected the outgoing commit at that point. If `main` lacks the prepared files, the hook stops the push so you can review and commit them together before retrying. A publisher or signing failure also stops the push. The hook leaves other Git hooks in place. To disable this one locally, run `git config --local hook.module-engine-threat-reports.enabled false`. [Git hook configuration](https://git-scm.com/docs/git-hook)
+Run the installer from a reviewed checkout. It copies the checker, compilers, verifier, public key configuration and public-suffix data into Git’s private directory and records absolute paths to the installed tools. Switching branches cannot replace the code the hook runs. Run the same installation command after reviewing changes to these tools or rotating the signing key.
+
+Before preparing new signatures, the hook checks the existing threat evidence and the signed publisher metadata behind the ad snapshots. On pushes to `main`, it also checks the advertised GitHub revision for a rollback or conflicting update. Commit intended changes to the maintained ad inputs before pushing. The hook rejects linked output paths and tracked checkpoints or recovery files.
+
+On a push, qualifying evidence updates the catalog, rules and signed feed in the working tree. Git has already selected the outgoing commit at that point. If `main` lacks the prepared files, the hook stops the push so you can review and commit them together before retrying. It compares the actual outgoing Git blobs to the prepared files. A publisher or signing failure also stops the push. The hook leaves other Git hooks in place. To disable this one locally, run `git config --local hook.module-engine-threat-reports.enabled false`. [Git hook configuration](https://git-scm.com/docs/git-hook)
 
 On its first run, the checker uses the catalog's last UTC review as its starting point. Later pushes pick up newly listed URLs even if the publisher dates them earlier. Up to 20 reports are read per check. Reports without revision timestamps are compared by content. For an explicit preview run `python -B scripts/check-threat-reports.py`. Use `--apply` to prepare a signed list manually.
 
