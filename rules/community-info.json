@@ -4,42 +4,42 @@
     {
       "id": "easylist",
       "title": "EasyList",
-      "version": "202612012333",
-      "lastModified": "01 Dec 2026 23:33 UTC",
+      "version": "202612020122",
+      "lastModified": "02 Dec 2026 01:22 UTC",
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "file": "community/easylist.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-01T23:38:33Z",
-      "sha256": "4f7b25ae700df4f2f8a0e562e06dc8e061e0cdc9e39a0ac0c33d2f4bbc64c5db"
+      "downloadedAtUtc": "2026-12-02T01:28:41Z",
+      "sha256": "348401ab9c661c2bdab417176c5a3da8765dd74c8ef5d21ba773b59b30a5f711"
     },
     {
       "id": "easylist-china",
       "title": "EasyList China",
-      "version": "202612012332",
-      "lastModified": "01 Dec 2026 23:32 UTC",
+      "version": "202612020122",
+      "lastModified": "02 Dec 2026 01:22 UTC",
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "file": "community/easylistchina.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-01T23:37:09Z",
-      "sha256": "4001cd2c9f3ec30c116275a7966252ea47219c8c5164391ab6dc14dbd838aeab"
+      "downloadedAtUtc": "2026-12-02T01:28:41Z",
+      "sha256": "4329bf2362a08fca5599f22751259c98ae0dbb1d16265982dd841c4cc7725366"
     },
     {
       "id": "ublock-filters",
       "title": "uBlock filters",
       "version": null,
-      "lastModified": "01 Dec 2026 20:40 UTC",
-      "source": "https://github.com/uBlockOrigin/uAssets/tree/22b8794d2c305506f5c6061c7e710d0cc6ec298f/filters",
+      "lastModified": "02 Dec 2026 01:03 UTC",
+      "source": "https://github.com/uBlockOrigin/uAssets/tree/00e7663ed6f149b50e6acb8e46c474de88c04155/filters",
       "updates": "release",
       "file": "community/ublock-filters.txt",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-01T23:17:39Z",
-      "sha256": "45b5eb2bab40298747bf10982fd7984c6222764f0413c0232c2b80379f555013"
+      "downloadedAtUtc": "2026-12-02T01:28:41Z",
+      "sha256": "aaf30c9fb17598a9aba298cb96f01af024191d581054f22dc5a0a2aa724071ab"
     }
   ],
-  "networkRules": 11882,
-  "groupedDomains": 57113,
+  "networkRules": 11883,
+  "groupedDomains": 57148,
   "cosmeticSites": 12941,
   "cosmeticSelectors": 29904,
   "exceptionsLimitedForBlockAdsRules": 422,
@@ -50,7 +50,7 @@
   "genericExceptedSites": 814,
   "genericPerFrameSelectors": 0,
   "proceduralCosmeticRules": 584,
-  "scriptletRules": 7159,
+  "scriptletRules": 7158,
   "cosmeticSiteExceptions": 1061,
   "skipped": {
     "conditional: block for some browsers only, or an unknown condition": 62,
