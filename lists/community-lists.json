@@ -9,8 +9,8 @@
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-02T01:28:41Z",
-      "sha256": "348401ab9c661c2bdab417176c5a3da8765dd74c8ef5d21ba773b59b30a5f711"
+      "downloadedAtUtc": "2026-12-02T01:59:49Z",
+      "sha256": "1671c1d830d76aebe5ed1448801a5fbd5d53baa2fe9b4e6092c4e482a85ca7a2"
     },
     {
       "id": "easylist-china",
@@ -19,8 +19,8 @@
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-02T01:28:41Z",
-      "sha256": "4329bf2362a08fca5599f22751259c98ae0dbb1d16265982dd841c4cc7725366"
+      "downloadedAtUtc": "2026-12-02T01:59:49Z",
+      "sha256": "40b800ae427cd338fc8e0a2d39370b6b42c8060947f935dc40e9ed378067f452"
     },
     {
       "id": "ublock-filters",
