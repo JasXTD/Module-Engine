@@ -6,9 +6,9 @@ import re
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
+from email.utils import collapse_rfc2231_value, parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 EASY = {
     "easylist": ("EasyList", "easylist.txt", "https://easylist.to/easylist/easylist.txt"),
@@ -37,10 +37,16 @@ def upstream(url):
         response = connection.getresponse()
         # HTTPConnection never follows redirects. Publisher headers cannot select a file.
         kind = response.headers.get_content_type()
-        disposition = response.headers.get_filename()
+        headers = response.headers
+        filename = target.path.rsplit("/", 1)[1]
+        named = [unquote(collapse_rfc2231_value(value)) for header in ("content-type", "content-disposition")
+                 for field, value in (headers.get_params(header=header, failobj=[]) or [])
+                 if field.casefold() in ("filename", "name")]
         if (response.status != 200 or kind not in types or
                 response.getheader("Content-Encoding", "identity").lower() != "identity" or
-                (disposition and disposition != target.path.rsplit("/", 1)[1])):
+                any(len(headers.get_all(header, [])) > 1 for header in ("content-type", "content-disposition", "content-location")) or
+                any(name != filename for name in named) or
+                any(urljoin(url, value) != url for value in headers.get_all("content-location", []))):
             raise ValueError(f"Unexpected response from {target.hostname} (HTTP {response.status}, {kind})")
         length_header = response.getheader("Content-Length")
         expected = int(length_header) if length_header is not None else None
@@ -70,10 +76,12 @@ def easy_version(data, title):
     for line in lines[:400]:
         match = re.fullmatch(r"!\s*(Title|Version):\s*(.+)", line.strip(), re.I)
         if match:
-            headers.setdefault(match[1].lower(), match[2].strip())
-    if headers.get("title") != title or not re.fullmatch(r"[0-9]{8,14}", headers.get("version", "")):
+            field, value = match[1].lower(), match[2].strip()
+            if headers.setdefault(field, value) != value:
+                raise ValueError("Conflicting publisher headers for " + title)
+    if headers.get("title") != title or not re.fullmatch(r"[0-9]{8}(?:[0-9]{2}){0,3}", headers.get("version", "")):
         raise ValueError("Unexpected title or version in " + title)
-    return headers["version"].ljust(14, "0")
+    return datetime.strptime(headers["version"].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
 
 
 def stage_sources(root, stage, node, originals, fetch=None):
@@ -87,8 +95,10 @@ def stage_sources(root, stage, node, originals, fetch=None):
     (stage / "lists/community").mkdir(parents=True)
     for entry, name in zip(entries, SNAPSHOTS):
         previous = originals[name]
-        if "lists/" + entry["file"] != name or hashlib.sha256(previous).hexdigest() != entry["sha256"]:
-            raise ValueError("Local catalog does not match the snapshot " + name)
+        signed = next((item for item in info["lists"] if item["id"] == entry["id"]), {})
+        if ("lists/" + entry["file"] != name or hashlib.sha256(previous).hexdigest() != entry["sha256"] or
+                any(signed.get(field) != entry.get(field) for field in ("file", "source", "sha256"))):
+            raise ValueError("Local catalog or snapshot differs from signed publisher metadata: " + name)
         source = entry["source"]
         if entry["id"] in EASY:
             title, _, url = EASY[entry["id"]]
@@ -96,6 +106,8 @@ def stage_sources(root, stage, node, originals, fetch=None):
                 raise ValueError("Unexpected official EasyList source")
             data = fetch(url)
             new, old = easy_version(data, title), easy_version(previous, title)
+            if new > now + timedelta(minutes=5):
+                raise ValueError(title + " has a future publisher version")
             if new < old or (new == old and data != previous):
                 raise ValueError(title + " moved backwards or changed at the same version")
         else:
@@ -132,7 +144,7 @@ def stage_sources(root, stage, node, originals, fetch=None):
                         raise ValueError("Oversized uBlock snapshot")
                     (parts / part).write_bytes(content)
                 subprocess.run([node, str(root / "scripts/make-ublock-snapshot.cjs"), str(parts), commit, committed,
-                                str(stage / name)], check=True, stdout=subprocess.DEVNULL)
+                                str(stage / name)], cwd=root, check=True, stdout=subprocess.DEVNULL)
                 data = (stage / name).read_bytes()
         if not data or len(data) > LIMIT or len(data) * 2 < len(previous):
             raise ValueError("Truncated or oversized ad-list snapshot: " + name)

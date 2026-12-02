@@ -9,11 +9,12 @@ import re
 import runpy
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from email.utils import collapse_rfc2231_value
 from html.parser import HTMLParser
@@ -22,6 +23,20 @@ from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+GIT = "git"
+PWSH = "pwsh"
+# Everything the installed hook executes or uses as trust policy. The checkout
+# supplies list data; it cannot replace this runtime by switching branches.
+HOOK_FILES = (
+    "scripts/check-threat-reports.py", "scripts/ad_list_sources.py", "scripts/ublock-filter-files.json",
+    "scripts/make-ublock-snapshot.cjs", "scripts/update-signing.cjs", "scripts/build-rules.ps1",
+    "scripts/rule-tools.ps1", "scripts/reviewed-domain-tools.ps1", "scripts/requested-ad-host-tools.ps1",
+    "scripts/threat-report-tools.ps1", "scripts/community-list-tools.ps1", "scripts/compile-generic-css.cjs",
+    "scripts/compile-procedural.cjs", "scripts/compile-scriptlets.cjs", "src/shared/shared.js",
+    "src/shared/update-config.js", "src/blocking/evidence.js", "src/blocking/cosmetic.js",
+    "src/blocking/scriptlets.js", "src/blocking/community-lists.js", "src/background/threat-updates.js",
+    "src/background/community-updates.js", "vendor/publicsuffix/public_suffix_list.dat",
+)
 SITES = {
     "Proofpoint": ("www.proofpoint.com", "/us/sitemap.xml", r"/us/blog/threat-insight/[A-Za-z0-9-]+"),
     "Volexity": ("www.volexity.com", "/post-sitemap.xml", r"/blog/20\d\d/\d\d/\d\d/[A-Za-z0-9-]+/"),
@@ -32,6 +47,9 @@ WINDOW = timedelta(days=180)
 FILES = ("threats.json", "threat-policy.json", "threat-evidence.json")
 OUTPUTS = (*("rules/" + name for name in FILES), *("updates/threats/" + name for name in FILES),
            "updates/threats/threat-evidence.sig", "lists/reported-threats.json")
+THREAT_STATE = (".artifacts/reported-threats/scan.lock", ".artifacts/reported-threats/discovery.json",
+                ".artifacts/reported-threats/publication.json", "rules/.build.lock")
+AD_STATE = (".artifacts/ad-lists/scan.lock", ".artifacts/ad-lists/publication.json", "rules/.build.lock")
 BLOCKED = {"github.com", "github.io", "api.github.com", "gist.github.com", "raw.githubusercontent.com",
            "gist.githubusercontent.com", "objects.githubusercontent.com", "gmail.com", "outlook.com", "workers.dev",
            "cloudflarestorage.com", "storage.googleapis.com", "docs.google.com", "drive.google.com", "s3.amazonaws.com",
@@ -491,6 +509,26 @@ def json_bytes(obj):
     return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def regular_paths(root, names):
+    """Reject checkout-controlled links, junctions and special files, including linked parents."""
+    checked = set()
+    for name in names:
+        path = root
+        parts = Path(name).parts
+        for index, part in enumerate(parts):
+            path = path / part
+            if path in checked:
+                continue
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                break  # Some state and publication files are created on first use.
+            regular = stat.S_ISREG if index == len(parts) - 1 else stat.S_ISDIR
+            if not regular(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError(f"Unexpected link or file type in hook path: {path.relative_to(root)}")
+            checked.add(path)
+
+
 def replace(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".report-", suffix=".tmp", delete=False) as tmp:
@@ -573,43 +611,60 @@ def install_outputs(root, journal, outputs, limit):
     journal.unlink()
 
 
-def publish(root, candidate, baseline, workspace, node, key=None):
-    catalog_path = root / "lists/reported-threats.json"
-    with tempfile.TemporaryDirectory(dir=workspace) as temporary:
+def threat_files(root):
+    files = {}
+    for name in OUTPUTS:
+        path = root / name
+        files[name] = path.read_bytes() if path.exists() else None
+    return files
+
+
+def publish(root, candidate, originals, workspace, node, key=None, *, runtime=None):
+    runtime = runtime or root
+    with tempfile.TemporaryDirectory(prefix="module-engine-threats-") as temporary:
         stage = Path(temporary)
         draft = stage / "reported-threats.json"
         draft.write_bytes(json_bytes(candidate))
         rules, feed = stage / "rules", stage / "feed"
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(root / "scripts/build-rules.ps1"), "-ThreatsOnly",
-                        "-ThreatCatalogPath", str(draft), "-OutputDirectory", str(rules)], check=True, stdout=sys.stderr)
-        sign = [node, str(root / "scripts/update-signing.cjs"), "publish-threats", "--rules", str(rules), "--out", str(feed)]
-        subprocess.run(sign + (["--key", str(key)] if key else []), check=True, stdout=sys.stderr)
+        subprocess.run([PWSH, "-NoProfile", "-File", str(runtime / "scripts/build-rules.ps1"), "-ThreatsOnly",
+                        "-ThreatCatalogPath", str(draft), "-OutputDirectory", str(rules)], cwd=runtime, check=True, stdout=sys.stderr)
+        sign = [node, str(runtime / "scripts/update-signing.cjs"), "publish-threats", "--rules", str(rules), "--out", str(feed)]
+        subprocess.run(sign + (["--key", str(key)] if key else []), cwd=runtime, check=True, stdout=sys.stderr)
         outputs = {"rules/" + name: (rules / name).read_bytes() for name in FILES}
         outputs.update({"updates/threats/" + name: (feed / name).read_bytes() for name in (*FILES, "threat-evidence.sig")})
         outputs["lists/reported-threats.json"] = draft.read_bytes()
+        regular_paths(root, (*OUTPUTS, *THREAT_STATE))
         with lock(root / "rules/.build.lock"):
-            if catalog_path.read_bytes() != baseline:
-                raise ValueError("Catalog changed while checking reports. Retry against the latest copy")
+            if threat_files(root) != originals:
+                raise ValueError("Threat files changed while checking reports. Retry against the latest copy")
             install_outputs(root, workspace / "publication.json", outputs, 2 * 1024 * 1024)
 
 
-def refresh(root, today, fetch, apply, node, key=None):
+def refresh(root, today, fetch, apply, node, key=None, *, runtime=None, deployed=None):
     workspace = root / ".artifacts/reported-threats"
     checkpoint = workspace / "discovery.json"
     catalog_path = root / "lists/reported-threats.json"
+    regular_paths(root, (*OUTPUTS, *THREAT_STATE))
     with lock(workspace / "scan.lock"):
         journal = workspace / "publication.json"
-        if journal.exists():
-            if not apply:
-                raise ValueError("Pending local publication requires --apply to recover")
-            with lock(root / "rules/.build.lock"):
+        with lock(root / "rules/.build.lock") if apply else nullcontext():
+            if journal.exists():
+                if not apply:
+                    raise ValueError("Pending local publication requires --apply to recover")
                 recover(root, journal)
-        baseline = catalog_path.read_bytes()
+            originals = threat_files(root) if apply else {}
+            baseline = catalog_path.read_bytes()
+            if runtime is not None:
+                subprocess.run([node, str(runtime / "scripts/update-signing.cjs"), "verify-threat-base",
+                                "--checkout", str(root)], check=True, cwd=runtime)
+            if deployed is not None:
+                evidence = json.loads(originals["updates/threats/threat-evidence.json"])
+                check_revision(evidence, deployed, evidence["catalog"]["reviewedOn"], deployed["catalog"]["reviewedOn"], "threat evidence")
         catalog = json.loads(baseline)
         if catalog["maxAgeDays"] != WINDOW.days or today < floor_date(catalog["reviewedOn"]):
             raise ValueError("Unexpected evidence window or catalog from the future")
         state = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else None
-        suffix_file = root / "vendor/publicsuffix/public_suffix_list.dat"
+        suffix_file = (runtime or root) / "vendor/publicsuffix/public_suffix_list.dat"
         suffixes = {line.strip() for line in suffix_file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("//")}
         candidate, next_state, summary = scan(catalog, state, today, suffixes, fetch)
         if candidate is not None and candidate["reviewedOn"] == catalog["reviewedOn"]:
@@ -619,10 +674,11 @@ def refresh(root, today, fetch, apply, node, key=None):
         if not apply:
             return {**summary, "result": "preview"}
         if candidate is not None:
-            publish(root, candidate, baseline, workspace, node, key)
-        elif catalog_path.read_bytes() != baseline:
-            raise ValueError("Catalog changed during discovery; retry")
+            publish(root, candidate, originals, workspace, node, key, runtime=runtime)
+        elif threat_files(root) != originals:
+            raise ValueError("Threat files changed during discovery; retry")
         if state != next_state:
+            regular_paths(root, THREAT_STATE)
             replace(checkpoint, json_bytes(next_state))
         return {**summary, "result": "updated" if candidate is not None else "unchanged"}
 
@@ -630,16 +686,41 @@ def refresh(root, today, fetch, apply, node, key=None):
 def install_push_hook(root, node):
     # Configured Git hooks coexist with hooks from other tools. Git runs the
     # command in the checkout root and appends the remote name and push URL.
-    hooks = subprocess.run(["git", "hook", "list", "pre-push"], cwd=root, capture_output=True)
+    executables = []
+    for program in (sys.executable, node, PWSH, GIT):
+        executable = shutil.which(program)
+        if not executable or Path(executable).resolve().is_relative_to(root.resolve()):
+            raise ValueError("Use an installed executable outside the checkout: " + program)
+        executables.append(Path(executable).resolve().as_posix())
+    python, node, pwsh, git = executables
+    hooks = subprocess.run([git, "hook", "list", "pre-push"], cwd=root, capture_output=True)
     if hooks.returncode not in (0, 1):  # An empty hook list exits with 1.
         raise ValueError("This Git must support configuring a pre-push hook with git hook list")
-    executable = shutil.which(node)
-    if not executable:
-        raise ValueError("Pass an installed Node executable with --node")
-    command = shlex.join([Path(sys.executable).as_posix(), "-I", "-B", "scripts/check-threat-reports.py",
-                          "--node", Path(executable).as_posix(), "--pre-push"])
+    git_dir = Path(subprocess.check_output([git, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                           cwd=root, text=True).strip())
+    regular_paths(root, HOOK_FILES)
+    files = {name: (root / name).read_bytes() for name in HOOK_FILES}
+    # Keep Node's module scope independent of any package.json in the worktree.
+    files["package.json"] = b'{"private":true,"type":"commonjs"}\n'
+    version = hashlib.sha256(json_bytes({n: hashlib.sha256(b).hexdigest() for n, b in files.items()})).hexdigest()
+    installs = git_dir / "module-engine-list-hook"
+    runtime = installs / version
+    with lock(installs / "install.lock"):
+        if not runtime.exists():
+            with tempfile.TemporaryDirectory(dir=installs) as temp:
+                staged = Path(temp) / "runtime"
+                for name, data in files.items():
+                    target = staged / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                staged.rename(runtime)
+        regular_paths(runtime, files)
+        if any((runtime / name).read_bytes() != data for name, data in files.items()):
+            raise ValueError("Installed hook runtime differs from the reviewed files")
+    command = shlex.join([python, "-I", "-B", (runtime / "scripts/check-threat-reports.py").as_posix(),
+                          "--node", node, "--pwsh", pwsh, "--git", git, "--pre-push"])
     for field, value in (("command", command), ("enabled", "true"), ("event", "pre-push")):
-        subprocess.run(["git", "config", "--local", "--replace-all", "hook.module-engine-threat-reports." + field, value],
+        subprocess.run([git, "config", "--local", "--replace-all", "hook.module-engine-threat-reports." + field, value],
                        cwd=root, check=True)
 
 
@@ -652,29 +733,45 @@ AD_INPUTS = ("lists/reviewed-domains.json", "lists/browser-patterns.json", "list
 AD_JOURNAL_LIMIT = 96 * 1024 * 1024
 
 
-def refresh_ads(root, node, fetch=None, key=None):
+def refresh_ads(root, node, fetch=None, key=None, *, runtime=None, deployed=None):
+    runtime = runtime or root
     workspace = root / ".artifacts/ad-lists"
     journal = workspace / "publication.json"
+    regular_paths(root, (*AD_OUTPUTS, *AD_INPUTS, *AD_STATE))
     with lock(workspace / "scan.lock"):
         with lock(root / "rules/.build.lock"):
             if journal.exists():
                 recover(root, journal, AD_OUTPUTS, AD_JOURNAL_LIMIT)
             originals = {name: (root / name).read_bytes() for name in AD_OUTPUTS}
             inputs = {name: (root / name).read_bytes() for name in AD_INPUTS}
-        with tempfile.TemporaryDirectory(dir=workspace) as temporary:
+            subprocess.run([node, str(runtime / "scripts/update-signing.cjs"), "verify-ad-base",
+                            "--checkout", str(root)], cwd=runtime, check=True)
+            if deployed is not None:
+                current = json.loads(originals["rules/ad-list-update.json"])["payload"]
+                previous = deployed["payload"]
+                check_revision(current, previous, current["revision"], previous["revision"], "ad manifest")
+        with tempfile.TemporaryDirectory(prefix="module-engine-ads-") as temporary:
             stage = Path(temporary)
-            ad_sources["stage_sources"](root, stage, node, originals, fetch)
+            ad_sources["stage_sources"](runtime, stage, node, originals, fetch)
             rules = stage / "rules"
             env = {**os.environ, "PATH": str(Path(shutil.which(node) or node).resolve().parent) + os.pathsep + os.environ["PATH"]}
-            subprocess.run(["pwsh", "-NoProfile", "-File", str(root / "scripts/build-rules.ps1"), "-CommunityListsPath",
-                            str(stage / "lists/community-lists.json"), "-OutputDirectory", str(rules)], check=True, env=env)
-            before, after = (json.loads((folder / "rules/community-info.json").read_bytes()) for folder in (root, stage))
+            subprocess.run([PWSH, "-NoProfile", "-File", str(runtime / "scripts/build-rules.ps1"),
+                            "-ProjectDirectory", str(root), "-CatalogPath", str(root / "lists/reviewed-domains.json"),
+                            "-ThreatCatalogPath", str(root / "lists/reported-threats.json"),
+                            "-SiteAdHostsPath", str(root / "lists/site-ad-hosts.json"),
+                            "-RequestedAdHostsPath", str(root / "lists/requested-ad-hosts.json"),
+                            "-CommunityListsPath", str(stage / "lists/community-lists.json"), "-OutputDirectory", str(rules)],
+                           check=True, cwd=runtime, env=env)
+            before = json.loads(originals["rules/community-info.json"])
+            after = json.loads((rules / "community-info.json").read_bytes())
             for name in ("networkRules", "cosmeticSelectors"):
                 if after[name] < before[name] / 2:
                     raise ValueError("Refusing ad lists that lost over half their " + name)
-            subprocess.run([node, str(root / "scripts/update-signing.cjs"), "publish-ads", "--rules", str(rules),
-                            "--previous", str(root / "rules/ad-list-update.json")] + (["--key", str(key)] if key else []), check=True)
+            subprocess.run([node, str(runtime / "scripts/update-signing.cjs"), "publish-ads", "--rules", str(rules),
+                            "--previous", str(root / "rules/ad-list-update.json")] + (["--key", str(key)] if key else []),
+                           cwd=runtime, check=True)
             outputs = {name: (stage / name).read_bytes() for name in AD_OUTPUTS}
+            regular_paths(root, (*AD_OUTPUTS, *AD_INPUTS, *AD_STATE))
             with lock(root / "rules/.build.lock"):
                 if any((root / name).read_bytes() != old for name, old in (originals | inputs).items()):
                     raise ValueError("Ad lists changed during preparation. Retry against the latest files")
@@ -684,35 +781,97 @@ def refresh_ads(root, node, fetch=None, key=None):
                 return "updated"
 
 
-def check_push(root, remote_url, refs, today, node, fetch=download):
+def tree_blobs(root, commit, names):
+    tree = subprocess.check_output([GIT, "--no-replace-objects", "ls-tree", "-rlz", "--full-tree", commit, "--", *names], cwd=root)
+    objects = {}
+    for record in tree.split(b"\0"):
+        if record:
+            meta, path = record.split(b"\t", 1)
+            mode, kind, oid, size = meta.split()
+            if path.decode("utf-8") not in names or mode not in (b"100644", b"100755") or kind != b"blob":
+                raise ValueError("Expected regular Git file for " + path.decode("utf-8"))
+            objects[path.decode("utf-8")] = (oid.decode("ascii"), int(size))
+    return objects
+
+
+def deployed_feeds(root, commit):
+    # The remote's advertised main tip is already a Git object on a fast-forward
+    # push. Read only its two bounded metadata files, without Git filters or network.
+    limits = {"rules/ad-list-update.json": 4096, "updates/threats/threat-evidence.json": 128 * 1024}
+    result = {}
+    for name, (oid, size) in tree_blobs(root, commit, limits).items():
+        if size > limits[name]:
+            raise ValueError("Oversized published metadata: " + name)
+        data = subprocess.check_output([GIT, "--no-replace-objects", "cat-file", "blob", oid], cwd=root)
+        result[name] = json.loads(data)
+    return result
+
+
+def check_revision(current, previous, version, last_version, label):
+    if version < last_version or (version == last_version and current != previous):
+        raise ValueError("The local " + label + " is older than or conflicts with the published revision. "
+                         "Restore the published baseline before signing another update.")
+
+
+def require_tree(root, commit, names, label, branch="main", *, files_root=None):
+    # An index flag, a clean filter or a checkout symlink must not satisfy this check.
+    objects = tree_blobs(root, commit, names)
+    text_inputs = {*AD_INPUTS, "lists/community-lists.json", "lists/reported-threats.json", "src/shared/update-config.js"}
+    for name in names:
+        oid = objects[name][0] if name in objects else None
+        path = (files_root or root) / name
+        if oid and path.is_file():
+            data = path.read_bytes()
+            algorithm = hashlib.sha1 if len(oid) == 40 else hashlib.sha256
+            # Only unsigned JSON inputs and JS may have a platform checkout's CRLF.
+            variants = (data, data.replace(b"\r\n", b"\n")) if name in text_inputs and b"\r\n" in data else (data,)
+            if any(algorithm(f"blob {len(blob)}\0".encode("ascii") + blob).hexdigest() == oid for blob in variants):
+                continue
+        action = "Review the key configuration and reinstall the hook" if files_root else "Review and commit the intended files"
+        raise ValueError(f"The outgoing {branch} commit does not contain the prepared {label} ({name}). {action}, then retry the push.")
+
+
+def check_push(root, remote_url, refs, today, node, fetch=download, *, runtime=None, ad_fetch=None, key=None):
     repository = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com(?::22)?/)"
                               r"jasxtd/module-engine(?:\.git)?/?", remote_url, re.ASCII | re.I)
     if not repository:
         return 0
     outgoing = {}
+    remote_main = None
     for line in refs:
-        _, commit, remote_ref, _ = line.split()
-        if remote_ref.startswith("refs/heads/") and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) and commit.strip("0"):
+        _, commit, remote_ref, remote_oid = line.split()
+        if not remote_ref.startswith("refs/heads/"):
+            continue
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) or not re.fullmatch(r"[0-9a-f]{%d}" % len(commit), remote_oid):
+            raise ValueError("Invalid Git object ID for outgoing branch")
+        if commit.strip("0"):
             outgoing[remote_ref] = commit
+            if remote_ref == "refs/heads/main" and remote_oid.strip("0"):
+                remote_main = remote_oid
     if not outgoing:
         return 0
-    result = refresh(root, today, fetch, True, node)
+    regular_paths(root, (*OUTPUTS, *AD_OUTPUTS, *AD_INPUTS, *THREAT_STATE, *AD_STATE, "src/shared/update-config.js"))
+    if subprocess.check_output([GIT, "ls-files", "-z", "--", ".artifacts/reported-threats", ".artifacts/ad-lists",
+                                "rules/.build.lock"], cwd=root):
+        raise ValueError("Hook checkpoints, locks and recovery records must remain private, untracked files")
+    main = outgoing.get("refs/heads/main")
+    runtime = runtime or ROOT
+    selected = main or next(iter(outgoing.values()))
+    branch = "main" if main else "branch"
+    require_tree(root, selected, AD_INPUTS, "maintainer ad inputs", branch)
+    require_tree(root, selected, ("src/shared/update-config.js",), "installed verification key", branch, files_root=runtime)
+    deployed = deployed_feeds(root, remote_main) if remote_main else {}
+    result = refresh(root, today, fetch, True, node, key, runtime=runtime,
+                     deployed=deployed.get("updates/threats/threat-evidence.json"))
     print(json.dumps(result, indent=2))
-    print("Ad lists:", refresh_ads(root, node))
+    print("Ad lists:", refresh_ads(root, node, ad_fetch, key, runtime=runtime, deployed=deployed.get("rules/ad-list-update.json")))
     if result["retry"]:
         return 1
     # The outgoing commit was selected before pre-push. Compare the actual
     # tree to the prepared files, including files that have yet to be tracked.
-    if main := outgoing.get("refs/heads/main"):
+    if main:
         for label, outputs in (("threat list", OUTPUTS), ("ad lists", (*AD_OUTPUTS, *AD_INPUTS))):
-            diff = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", main, "--", *outputs], cwd=root)
-            committed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", main, "--", *outputs],
-                                                cwd=root, text=True).splitlines()
-            if diff.returncode > 1:
-                diff.check_returncode()
-            if diff.returncode or set(committed) != set(outputs):
-                raise ValueError(f"The outgoing main commit does not contain the prepared {label}. "
-                                 "Review and commit the catalog, rules and signed feed, then retry the push.")
+            require_tree(root, main, outputs, label)
     return 0
 
 
@@ -723,6 +882,8 @@ if __name__ == "__main__":
     modes.add_argument("--install-push-hook", action="store_true", help="enable the pre-push check in this Git checkout")
     modes.add_argument("--pre-push", nargs=2, metavar=("REMOTE", "URL"), help=argparse.SUPPRESS)
     parser.add_argument("--node", default="node", help="installed Node 22+ executable used for signing")
+    parser.add_argument("--pwsh", default=PWSH, help=argparse.SUPPRESS)
+    parser.add_argument("--git", default=GIT, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if args.install_push_hook:
@@ -730,7 +891,12 @@ if __name__ == "__main__":
             sys.exit(0)
         today = datetime.now(timezone.utc).date()
         if args.pre_push:
-            sys.exit(check_push(ROOT, args.pre_push[1], sys.stdin, today, args.node))
+            GIT, PWSH = args.git, args.pwsh
+            # A hook uses the installed helpers and the explicitly selected Node.
+            # Inherited preload options could execute code before the verifier.
+            for name in ("NODE_OPTIONS", "NODE_PATH", "NODE_COMPILE_CACHE"):
+                os.environ.pop(name, None)
+            sys.exit(check_push(Path.cwd().resolve(), args.pre_push[1], sys.stdin, today, args.node, runtime=ROOT))
         result = refresh(ROOT, today, download, args.apply, args.node)
         print(json.dumps(result, indent=2))
         if result["retry"]:
