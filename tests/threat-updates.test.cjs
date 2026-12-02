@@ -170,8 +170,25 @@ test('the signing script makes a key outside the repository, sets the source and
     const script = path.join(copy, 'scripts/update-signing.cjs'), key = path.join(keys, 'signing.pem');
     const run = (...args) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: 'pipe' });
     const fails = (...args) => { try { run(...args); } catch (error) { return error.stderr; } throw new Error('expected a failure: ' + args.join(' ')); };
-    assert.match(fails('create-key', '--key', path.join(copy, 'inside.pem')), /outside the repository/);
-    run('create-key', '--key', key);
+    const configPath = path.join(copy, 'src/shared/update-config.js');
+    const before = fs.readFileSync(configPath);
+    for (const dir of [copy, path.join(copy, '..archive')]) {
+      const destination = path.join(dir, 'inside.pem');
+      assert.match(fails('create-key', '--key', destination), /outside the repository/);
+      assert.equal(fs.existsSync(destination), false);
+    }
+    const alias = path.join(keys, 'checkout');
+    fs.symlinkSync(copy, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.match(fails('create-key', '--key', path.join(alias, 'nested', 'key.pem')), /outside the repository/);
+    assert.equal(fs.existsSync(path.join(copy, 'nested')), false, 'rejection precedes directory creation');
+    const sentinel = path.join(copy, 'sentinel'), linked = path.join(keys, 'linked.pem');
+    fs.writeFileSync(sentinel, 'original');
+    fs.linkSync(sentinel, linked);
+    assert.match(fails('create-key', '--key', linked, '--replace'), /regular file with no other links/);
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'original');
+    assert.deepEqual(fs.readFileSync(configPath), before, 'rejected destinations preserve the trust configuration');
+    const created = run('create-key', '--key', key);
+    assert.doesNotMatch(created, /BEGIN [A-Z ]*PRIVATE KEY|"d"\s*:/);
     assert.match(fails('create-key', '--key', key), /already exists/, 'an existing key is never overwritten silently');
     assert.match(fails('set-source', 'http://example.com/updates/'), /https/);
     run('set-source', 'https://raw.githubusercontent.com/owner/Module-Engine/main/updates/threats');
