@@ -67,17 +67,17 @@ git archive --format=zip --output="dist/module-engine-$version-source.zip" HEAD 
 
 Extract the source, then run `node scripts/package-extension.cjs build` from its root to reproduce the upload. No npm packages, downloads or bundler are required; Node 22+ is used. JavaScript is shipped readable. Included prebuilt rule files are also reproducible offline with PowerShell 7+: `pwsh -NoProfile -File scripts/build-rules.ps1`, followed by the same packaging command. The list inputs, catalogs, compiler scripts and third-party provenance/licences are included. See [Development](DEVELOPMENT.md#reviewed-catalog-and-rule-builds) and [Mozilla's source-submission guide](https://extensionworkshop.com/documentation/publish/source-code-submission/).
 
-## AMO version notes for 1.9.3
+## AMO version notes for 1.9.4
 
-Use these notes for the 1.9.3 submission.
+Use these notes for the 1.9.4 submission.
 
 ```text
-Module Engine 1.9.3 updates EasyList, EasyList China and uBlock filters. Ad lists and the optional Reported Threats layer now check signed project feeds once when the browser starts or the extension reloads. My lists lets you check manually. A failed update keeps the last verified rules.
+Module Engine 1.9.4 refreshes the bundled EasyList, EasyList China and uBlock filters. The publishing tools now verify the previous signed lists before preparing an update and protect the private signing key when selecting a custom file location.
 
 Reported Threats includes 26 exact hosts with dated public evidence. The layer is off by default.
 ```
 
-## AMO notes to reviewer for 1.9.3
+## AMO notes to reviewer for 1.9.4
 
 Copy the following into Notes to Reviewer. Upload the matching source ZIP in the source-code step.
 
@@ -90,5 +90,5 @@ To test Backup & restore, download a backup, change a saved setting, select the 
 
 The extension has no project telemetry or required data collection. Enabled filter updates fetch signed data from the project’s GitHub repository on browser launch, extension reload or a manual check in My lists. User-installed scripts may access their matched pages and transmit data according to their source and granted access. Optional MCP debugging connects only after in-page approval and Firefox's optional data-consent prompt. It sends the selected status, script information and diagnostic/request metadata to the user's local MCP client, which may forward it to its configured AI service. No AI account is required for the blocker or userscript manager. MCP is off unless explicitly paired; source ZIP docs/MCP.md explains the optional Node-based server and client setup.
 
-The matching source ZIP contains readable JavaScript, bundled rule inputs, compiler scripts and third-party licences/provenance. From its extracted root, run node scripts/package-extension.cjs build using Node 22+. To regenerate the bundled rules first, run pwsh -NoProfile -File scripts/build-rules.ps1 with PowerShell 7+, then the packaging command. The Firefox upload is dist/module-engine-1.9.3-firefox.zip. Build and testing details are in docs/RELEASING.md, docs/DEVELOPMENT.md and docs/VERIFICATION.md.
+The matching source ZIP contains readable JavaScript, bundled rule inputs, compiler scripts and third-party licences/provenance. From its extracted root, run node scripts/package-extension.cjs build using Node 22+. To regenerate the bundled rules first, run pwsh -NoProfile -File scripts/build-rules.ps1 with PowerShell 7+, then the packaging command. The Firefox upload is dist/module-engine-1.9.4-firefox.zip. Build and testing details are in docs/RELEASING.md, docs/DEVELOPMENT.md and docs/VERIFICATION.md.
 ```
