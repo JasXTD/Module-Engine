@@ -1,6 +1,6 @@
 # Module Engine privacy policy
 
-Reviewed 1 December 2026 UTC for Module Engine 1.9.3 and its optional local helpers.
+Reviewed 2 December 2026 UTC for Module Engine 1.9.4 and its optional local helpers.
 
 Module Engine requires no account and has no project telemetry or analytics. Its core features work without sending your settings, scripts or browsing activity to the developer. The optional connections described below have separate controls.
 
