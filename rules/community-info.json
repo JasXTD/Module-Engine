@@ -4,26 +4,26 @@
     {
       "id": "easylist",
       "title": "EasyList",
-      "version": "202612020150",
-      "lastModified": "02 Dec 2026 01:50 UTC",
+      "version": "202612020257",
+      "lastModified": "02 Dec 2026 02:57 UTC",
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "file": "community/easylist.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-02T01:59:49Z",
-      "sha256": "1671c1d830d76aebe5ed1448801a5fbd5d53baa2fe9b4e6092c4e482a85ca7a2"
+      "downloadedAtUtc": "2026-12-02T03:02:07Z",
+      "sha256": "b9f27ffe37a5bdf59d8446241f7e787028c3aa63026ed874d2f7e2b1260300bd"
     },
     {
       "id": "easylist-china",
       "title": "EasyList China",
-      "version": "202612020152",
-      "lastModified": "02 Dec 2026 01:52 UTC",
+      "version": "202612020252",
+      "lastModified": "02 Dec 2026 02:52 UTC",
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "file": "community/easylistchina.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-02T01:59:49Z",
-      "sha256": "40b800ae427cd338fc8e0a2d39370b6b42c8060947f935dc40e9ed378067f452"
+      "downloadedAtUtc": "2026-12-02T03:02:07Z",
+      "sha256": "07853278b7e5fa00666b456b90cea154465d30a300b34878fa3aad8aed3e11ee"
     },
     {
       "id": "ublock-filters",
@@ -39,7 +39,7 @@
     }
   ],
   "networkRules": 11883,
-  "groupedDomains": 57151,
+  "groupedDomains": 57169,
   "cosmeticSites": 12941,
   "cosmeticSelectors": 29904,
   "exceptionsLimitedForBlockAdsRules": 422,
