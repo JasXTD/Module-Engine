@@ -25,6 +25,16 @@
 
 Module Engine uses the browser's Manifest V3 APIs and bundled filter data. Ad blocking and userscripts run entirely in the extension. An optional local MCP server provides explicitly approved debugging that is read-only by default; it needs an installed Node runtime but no packages.
 
+## Getting started
+
+Install Module Engine from the official store for your browser.
+
+- [Chrome Web Store](https://chromewebstore.google.com/detail/module-engine/nenkcgabkannbbenodjfgpigjfbdblhj)
+- [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/module-engine/)
+- [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf)
+
+To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module Engine's extension details. In versions without that switch, including Chrome before 138, turn on **Developer mode**.
+
 ## Screenshots
 
 ![Modules & scripts with ad blocking and userscripts both active, two sample scripts in the library and one open in the editor](docs/screenshots/modules.png)
@@ -51,24 +61,24 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 
 See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibility details.
 
-## Getting started
+## Install from source for development
 
-Store availability is pending. You can install from source using the [GitHub release packages](https://github.com/JasXTD/Module-Engine/releases/latest). It requires Chrome/Edge **121+** or Firefox **142+**; the optional userscript module also needs the browser's native `userScripts` API and permission controls.
+Use a local checkout or extract the [GitHub release package for your browser](https://github.com/JasXTD/Module-Engine/releases/latest).
 
 ### Chrome and Edge
 
 1. Open `chrome://extensions` or `edge://extensions`.
 2. Enable **Developer mode**.
-3. Select **Load unpacked** and choose the repository folder containing `manifest.json`.
+3. Select **Load unpacked** and choose the folder containing `manifest.json`.
 4. Open **Module Engine** from the extensions menu.
 
-To run userscripts, also turn on **Allow User Scripts** on Module Engine's extension-details page (Chrome 138 and later; earlier versions use Developer mode). After pulling or editing source files, select **Reload** on the extension's browser page, then reload affected website tabs.
+After pulling or editing source files, select **Reload** on the extension's browser page, then reload affected website tabs.
 
 ### Firefox
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Select **Load Temporary Add-on**.
-3. Choose this repository's `manifest.json`.
+3. Choose the folder's `manifest.json`.
 
 Use **Reload** on that page after source changes. A temporary add-on must be loaded again after Firefox restarts; permanent distribution requires Mozilla signing.
 
