@@ -1,8 +1,8 @@
 [Adblock Plus 2.0]
-! Checksum: okzTxcEfPi9IB56XgWjmrQ
-! Version: 202612020252
+! Checksum: xrYJLtaCt6y/p6y76qIZ+A
+! Version: 202612060112
 ! Title: EasyList China
-! Last modified: 02 Dec 2026 02:52 UTC
+! Last modified: 06 Dec 2026 01:12 UTC
 ! Expires: 1 days (update frequency)
 ! Homepage: https://github.com/easylist/easylistchina/
 !
@@ -1320,11 +1320,53 @@ newduba.cn###jq_youxi
 ||hash.trafficmanager.net^
 ||trafficmanager.net/o.js
 !
+||fu9v9kac4f.com^
+||hw8jjyemv9.com^
+||bimbahnsgd.icu^
+||traveling76.com^
+||ywasssvozjbewl.com^
+||trouble54.com^
+||t2at47l6r.com^
+||jixgylusaz.icu^
+||igidx20u6.com^
+||atuxgizstgpwkl.com^
+||3fqhf6ti2.com^
+||g5by4yd5y.com^
+||lxrc3jul4.com^
+||3n8jw0lox.com^
+||7v53dxikm.com^
+||djtrwjhlz.com^
+||wsbjknoa.com^
+||elbbpqdwh2.com^
+||gv0c5bmz8u.com^
+||gp3p62y644.com^
+||volleyball32.com^
+||udyfuqdqndbwef.com^
+||67pu1g7bix.com^
+||t77uhajw5f.com^
+||aar2axdd3.com^
+||of224usrpq.com^
+||riilowasuc.icu^
+||o1k24yedr3.com^
+||qfc8iw6zn.com^
+||45myi5mxf.com^
+||wondering12.com^
+||wackighuqaposf.com^
+||p6kw8oizo.com^
+||slprwfs5k.com^
+||mi2zs39i1.com^
+||mhw00qjpn.com^
+||4z6d2u4uu.com^
 ||a2qdbb2eoa.com^
 ||5fth4fidc4.com^
 ||5pziu06m3k.com^
 ||yxgpywaskxbogz.com^
 ||multinomial25.com^
+||jp3a3a6nzf.com^
+||s038i8oe9r.com^
+||kiuys812v6.com^
+||te4k34oqgm.com^
+||28fszdygm6.com^
 ||9gq160veo.com^
 ||multiply06.com^
 ||aqu61vxb4.com^
