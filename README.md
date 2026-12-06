@@ -10,6 +10,13 @@
 </p>
 
 <p align="center">
+  <strong><a href="https://jasxtd.github.io/Module-Engine/#install">Install Module Engine</a></strong><br>
+  <a href="https://chromewebstore.google.com/detail/module-engine/nenkcgabkannbbenodjfgpigjfbdblhj"><img src="docs/store-badges/chrome-web-store.png" alt="Install Module Engine from the Chrome Web Store" width="159"></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/module-engine/"><img src="docs/store-badges/firefox-add-ons.png" alt="Install Module Engine from Firefox Add-ons" width="129"></a>
+  <a href="https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf"><img src="docs/store-badges/microsoft-edge-add-ons.png" alt="Install Module Engine from Microsoft Edge Add-ons" width="171"></a>
+</p>
+
+<p align="center">
   <a href="https://jasxtd.github.io/Module-Engine/">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="#getting-started">Install</a> ·
@@ -187,5 +194,7 @@ Module Engine's own source is released under the [MIT License](LICENSE). The bun
 - **uBlock filters**, by the uBlock Origin authors ([uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets)): the snapshot `lists/community/ublock-filters.txt`, which the package includes, and its part of the generated rules, site hiding data, scriptlet rules and generic stylesheets. It is under the [GNU GPL version 3](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE). The snapshot catalog records the commit it came from and its hash.
 - **Public Suffix List data**, in `vendor/publicsuffix/`: MPL-2.0, with its [licence](vendor/publicsuffix/LICENSE) and provenance beside it.
 - **Acorn**, in `vendor/acorn/`: MIT, with its [licence](vendor/acorn/LICENSE).
+
+The browser store badges come from [Google](https://developer.chrome.com/docs/webstore/branding), [Mozilla](https://extensionworkshop.com/documentation/publish/promoting-your-extension/), and [Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/add-ons-badge).
 
 The preserved [project overview](docs/history/PROJECT-NOTES-2026-11-08.md#previous-project-overview) records the earlier references and attribution notes.
