@@ -31,7 +31,14 @@ async function runLayout(context) {
   const changesBefore = evidence.checks.length; await require('./mcp-changes-browser.cjs').runChanges({ ...context, transport: 'stdio' });
   evidence.layoutPhases.push({ name: 'MCP change proposals', checks: evidence.checks.length-changesBefore });
   const errors = b.consoleErrors ? await b.consoleErrors() : b.events.filter(event=>event.method==='Runtime.exceptionThrown').map(event=>event.params.exceptionDetails);
-  const expected = error => /Owned page failure|Owned offline debug error/.test(JSON.stringify(error));
+  // runCompatibility fills Chromium's ten isolated worlds on purpose. A second
+  // overflow fixture in the shared fallback world must stop on isolatedFooter's
+  // duplicate binding before any statement runs (user guide, world limit), and
+  // runCompatibility checks that no overflow body ran. Only that exact error
+  // from those fixtures is exempt; any other duplicate binding still fails.
+  const worldGuard = error => error?.exception?.description === "SyntaxError: Identifier '__moduleEngineIsolatedWorld' has already been declared" &&
+    /^blockads-userscript-Offline-(?:world-overflow|fallback-isolation)-1[01]\.[0-9a-f]+\.user\.js$/.test(error.url || '');
+  const expected = error => /Owned page failure|Owned offline debug error/.test(JSON.stringify(error)) || worldGuard(error);
   // As in the blocker suite, Firefox logs replies discarded after the test
   // closes a fixture tab. Preserve these browser-generated lifecycle reports;
   // only the exact messages from our two content scripts are exempt from failure.

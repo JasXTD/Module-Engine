@@ -6,6 +6,13 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Userscript layout suite and the world guard — 13 December 2026
+
+After the shared-world guard arrived in 1625880, the `--layout-only` userscript suite stopped at its final runtime-error check in Chrome and Edge. Its compatibility phase fills Chromium's ten isolated script worlds on purpose. The second script in the shared fallback world then stops on the guard's duplicate `__moduleEngineIsolatedWorld` binding before any statement runs, as the [user guide](USER_GUIDE.md) describes under the world limit. The suite now exempts that exact error from the two overflow fixtures. Any other runtime error still fails it. The extension is unchanged.
+
+- **Checks:** the layout suite passed in Chrome 159 (**777** checks), Edge 159 (**777**) and Firefox 162 (**735**). Chrome and Edge each exempted exactly two guard errors, from *Offline world overflow 11* and *Offline fallback isolation 11*, and recorded no unexpected errors. The overflow checks still confirm that no overflow body runs and that a reused world refuses the second body without GM grants.
+- **Filter:** applied to the errors recorded by the two earlier failing runs, the filter matched both. It matched none of these near misses: another script, another binding, another fixture number, or no script URL.
+
 ## Popup tabs by scope — 13 December 2026
 
 The popup now has three tabs. **This site** has the pause button, the element picker (now *Hide an element*), Translator, userscript commands and the site's own switches, grouped as *Site settings*. **All sites** has the filter layers from the former *Filters* tab, and **Domains** is unchanged. The popup opens on This site on a website and on All sites elsewhere, and keeps a tab once you choose one. It stays 600 px tall, so changing tabs does not resize it. The telemetry note moved from the footer to the end of All sites, and the site switches no longer repeat the reload reminder that the note under them gives. Stored settings, background messages and permissions are unchanged. [User guide](USER_GUIDE.md#controls-and-scope)
