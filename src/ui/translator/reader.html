@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Private translation · Module Engine</title>
+  <link rel="stylesheet" href="../shared/ui.css" />
+  <link rel="stylesheet" href="reader.css" />
+  <script src="../../shared/appearance-settings.js"></script>
+  <script src="../shared/theme.js"></script>
+</head>
+<body>
+  <header>
+    <img src="../../../icons/icon48.png" alt="" width="30" height="30" />
+    <strong>Module Engine</strong>
+    <button id="stop" type="button" hidden>Stop</button>
+    <button id="close" type="button">Close</button>
+  </header>
+  <main>
+    <p id="model">Local LLM server</p>
+    <h1>Private translation</h1>
+    <p id="language"></p>
+    <p id="status" role="status">Preparing your translation…</p>
+    <article id="result" dir="auto" aria-label="Translation" hidden></article>
+    <p id="privacy">The source website cannot read this tab. Module Engine keeps no translation history.</p>
+  </main>
+  <script src="../../shared/shared.js"></script>
+  <script src="../../shared/translator-server.js"></script>
+  <script src="../../translator/translation.js"></script>
+  <script src="reader.js"></script>
+</body>
+</html>

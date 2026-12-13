@@ -466,6 +466,7 @@ class LocalPublication(unittest.TestCase):
             self.assertFalse(journal.exists())
             self.assertFalse((workspace / "discovery.json").exists())
 
+    @patch.dict(os.environ, MODULE_ENGINE_SIGNING_PASSPHRASE="offline-fixture-passphrase")
     def test_new_report_through_real_compiler_signer_retry_and_noop(self):
         today = datetime.now(timezone.utc).date()
         node = os.environ.get("REPORT_TEST_NODE", "node")

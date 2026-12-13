@@ -70,6 +70,27 @@ test('JSON.parse removes ad schedules from bare, wrapped and batched player data
   assert.deepEqual(plain(vm.runInContext(`JSON.parse('{"a":1}', (k, v) => typeof v === 'number' ? v + 1 : v)`, context)), { a: 2 });
 });
 
+test('ordinary JSON skips the player walk but escaped keys, revivers and coercion still get filtered', async () => {
+  const context = page('var walks = 0; const keys = Object.keys; Object.keys = value => { walks++; return keys(value); };');
+  context.input = JSON.stringify({ items: Array.from({ length: 200 }, (_, id) => ({ id, title: 'Recommendation' })) });
+  assert.equal(vm.runInContext('JSON.parse(input).items.length', context), 200);
+  assert.equal(context.walks, 0);
+  for (const key of ['adSlots', 'adPlacements', 'playerAds']) {
+    context.input = JSON.stringify({ playerResponse: { [key]: [1], keep: true } }).replace(key, key.slice(0, -1) + '\\u0073');
+    assert.deepEqual(plain(vm.runInContext('JSON.parse(input).playerResponse', context)), { keep: true });
+    const text = await vm.runInContext('new Response(input).text()', context);
+    assert.deepEqual(JSON.parse(text).playerResponse, { keep: true });
+  }
+  context.record = ads();
+  const revived = vm.runInContext("JSON.parse('{}', () => record)", context);
+  assert.deepEqual(Object.keys(revived).sort(), ['streamingData', 'videoDetails']);
+  context.input = JSON.stringify(ads());
+  const parsed = vm.runInContext('var reads = 0; JSON.parse({ toString() { reads++; return input; } })', context);
+  assert.equal(context.reads, 1);
+  assert.deepEqual(Object.keys(parsed).sort(), ['streamingData', 'videoDetails']);
+  assert.ok(context.walks > 0);
+});
+
 test('fetch Response.json removes ad schedules and keeps video data', async () => {
   const context = page();
   const data = await vm.runInContext(`new Response(${JSON.stringify(JSON.stringify(ads()))}).json()`, context);

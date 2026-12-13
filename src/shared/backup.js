@@ -27,9 +27,11 @@
         typeof backup.extensionVersion !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(backup.extensionVersion)) fail('Invalid backup version or date.');
     const data = backup.data;
     fields(data, ['settings', 'appearance', 'updates', 'userscripts'], 'backup data');
-    fields(data.settings, settingKeys, 'protection settings');
-    fields(data.settings.rulesets, ['ads_ruleset', 'trackers_ruleset', 'threats_ruleset', 'community_ruleset'], 'filter layers');
-    const settings = validateSettings(data.settings);
+    // Version 1 backups created before Strict mode have no strict site entries.
+    const savedSettings = settingKeys.includes('strictGuardDomains') ? { strictGuardDomains: [], ...data.settings } : data.settings;
+    fields(savedSettings, settingKeys, 'protection settings');
+    fields(savedSettings.rulesets, ['ads_ruleset', 'trackers_ruleset', 'threats_ruleset', 'community_ruleset'], 'filter layers');
+    const settings = validateSettings(savedSettings);
     fields(data.appearance, ['mode', 'accent', 'websites', 'websiteExceptions'], 'appearance');
     const appearance = ModuleEngineAppearance.normalize(data.appearance);
     if (canonical(appearance) !== canonical(data.appearance)) fail('Invalid appearance settings in the backup.');
@@ -55,6 +57,9 @@
     return validate(parsed, options);
   }
   function serialize(data, extensionVersion) {
+    // Older readers can still import a setup that uses only the standard guard.
+    const { strictGuardDomains, ...standardSettings } = data.settings;
+    if (Array.isArray(strictGuardDomains) && !strictGuardDomains.length) data = { ...data, settings: standardSettings };
     // Compact JSON keeps deeply nested, valid GM values inside the file budget.
     const text = JSON.stringify({ format: FORMAT, version: VERSION, createdAt: new Date().toISOString(), extensionVersion, data }) + '\n';
     if (core.bytes(text) > MAX_BYTES) fail('The backup exceeds the 8 MiB file limit.');

@@ -8,6 +8,11 @@
      src/shared/update-config.js, which ships with the extension. --replace
      makes a new key and drops the old ones from the config.
 
+   node scripts/update-signing.cjs protect-key [--key <file>]
+     Encrypts an existing PKCS#8 key without rotating it. Back it up first.
+     Windows uses current-user DPAPI by default. For portable encrypted PEM
+     provide MODULE_ENGINE_SIGNING_PASSPHRASE at creation and signing time.
+
    node scripts/update-signing.cjs set-source <url>
      Sets the folder the extension checks, for example
      https://raw.githubusercontent.com/<owner>/Module-Engine/main/updates/threats/.
@@ -25,6 +30,88 @@ const root = path.resolve(__dirname, '..');
 const CONFIG_FILE = path.join(root, 'src/shared/update-config.js');
 const DEFAULT_KEY = path.join(os.homedir(), '.module-engine', 'update-signing-key.pem');
 const THREAT_FILES = ['threats.json', 'threat-policy.json', 'threat-evidence.json'];
+const DPAPI = 'MODULE-ENGINE-DPAPI-1\n';
+const pkcs8 = { type: 'pkcs8', format: 'pem' };
+
+// Keep key material off the command line and out of process diagnostics. Use
+// the Windows system executable, no profile, and a fixed operation on stdin.
+function windowsProtect(data, decrypt) {
+  if (process.platform !== 'win32') throw new Error('This signing key needs its original Windows account.');
+  const shell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
+    '$data=[Convert]::FromBase64String([Console]::In.ReadToEnd()); ' +
+    '$bytes=[Security.Cryptography.ProtectedData]::' + (decrypt ? 'Unprotect' : 'Protect') +
+    '($data,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Write([Convert]::ToBase64String($bytes))';
+  try {
+    const result = require('node:child_process').execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { input: data.toString('base64'), stdio: 'pipe', windowsHide: true, timeout: 15000 });
+    if (!result.length) throw new Error();
+    return Buffer.from(result.toString(), 'base64');
+  } catch {
+    throw new Error('Windows could not protect or unlock the signing key. Use the original Windows profile.');
+  }
+}
+
+function unlock(bytes) {
+  if (bytes.subarray(0, DPAPI.length).toString() === DPAPI) {
+    const plain = windowsProtect(Buffer.from(bytes.subarray(DPAPI.length).toString(), 'base64'), true);
+    try { return crypto.createPrivateKey(plain); } finally { plain.fill(0); }
+  }
+  if (!bytes.toString().startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----')) {
+    // Preserve unattended publishing until the maintainer migrates this key.
+    console.warn('The signing key is unencrypted. Back it up securely and run protect-key.');
+    return crypto.createPrivateKey(bytes);
+  }
+  const passphrase = process.env.MODULE_ENGINE_SIGNING_PASSPHRASE;
+  if (!passphrase) throw new Error('Set MODULE_ENGINE_SIGNING_PASSPHRASE to unlock this signing key.');
+  return crypto.createPrivateKey({ key: bytes, passphrase });
+}
+
+function protect(key) {
+  const passphrase = process.env.MODULE_ENGINE_SIGNING_PASSPHRASE;
+  let encrypted;
+  if (passphrase !== undefined || process.platform !== 'win32') {
+    if (!passphrase || passphrase.length < 16 || Buffer.byteLength(passphrase) > 1024)
+      throw new Error('Set MODULE_ENGINE_SIGNING_PASSPHRASE to a strong secret of at least 16 characters and at most 1024 bytes.');
+    encrypted = Buffer.from(key.export({ ...pkcs8, cipher: 'aes-256-cbc', passphrase }));
+  } else {
+    const plain = Buffer.from(key.export(pkcs8));
+    try { encrypted = Buffer.from(DPAPI + windowsProtect(plain, false).toString('base64') + '\n'); }
+    finally { plain.fill(0); }
+  }
+  if (!unlock(encrypted).equals(key)) throw new Error('The encrypted key failed verification.');
+  return encrypted;
+}
+
+function protectExisting(args) {
+  if (args.length && (args.length !== 2 || args[0] !== '--key')) throw new Error('Use protect-key [--key <file>].');
+  const target = option(args, '--key', DEFAULT_KEY);
+  requireOutsideRepository(target, root);
+  const file = path.join(fs.realpathSync.native(path.dirname(target)), path.basename(target));
+  requireOutsideRepository(file, fs.realpathSync.native(root));
+  const stat = fs.lstatSync(file, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n) throw new Error('The private key must be a regular file with no other links.');
+  const previous = fs.readFileSync(file);
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  let staged = false;
+  try {
+    const header = '-----BEGIN PRIVATE KEY-----';
+    if (previous.subarray(0, header.length).toString() !== header) throw new Error('Expected an unencrypted PKCS#8 key. No files were changed.');
+    const protectedBytes = protect(crypto.createPrivateKey(previous));
+    fs.writeFileSync(temp, protectedBytes, { flag: 'wx', mode: 0o600, flush: true });
+    staged = true;
+    if (!fs.readFileSync(temp).equals(protectedBytes)) throw new Error('The encrypted key could not be verified on disk.');
+    const now = fs.lstatSync(file, { bigint: true });
+    if (now.dev !== stat.dev || now.ino !== stat.ino || now.nlink !== 1n || !fs.readFileSync(file).equals(previous))
+      throw new Error('The private key changed before replacement.');
+    fs.renameSync(temp, file);
+    staged = false;
+  } finally {
+    previous.fill(0);
+    if (staged) fs.rmSync(temp, { force: true });
+  }
+  console.log('Protected the existing signing key. The public key and update feeds are unchanged.');
+}
 
 function option(args, name, fallback) {
   const index = args.indexOf(name);
@@ -89,6 +176,7 @@ function createKey(args) {
   if (existing && (!existing.isFile() || existing.nlink !== 1n)) throw new Error('The private key destination must be a regular file with no other links.');
   const config = readConfig();
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const encrypted = protect(privateKey);
   fs.mkdirSync(path.dirname(keyFile), { recursive: true, mode: 0o700 });
   // Exclusive creation prevents a concurrent overwrite. Replace through the checked
   // file handle to preserve the existing key's permissions, including Windows ACLs.
@@ -99,9 +187,8 @@ function createKey(args) {
       throw new Error('The private key destination changed before writing.');
     }
     requireOutsideRepository(fs.realpathSync.native(keyFile), repository);
-    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
-    fs.writeFileSync(fd, pem);
-    if (existing) fs.ftruncateSync(fd, Buffer.byteLength(pem));
+    fs.writeFileSync(fd, encrypted);
+    if (existing) fs.ftruncateSync(fd, encrypted.length);
   } finally { fs.closeSync(fd); }
   const jwk = publicKey.export({ format: 'jwk' }), kid = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
   writeConfig({ ...config, keys: [...(replace ? [] : config.keys), { kid, x: jwk.x, y: jwk.y }] });
@@ -118,7 +205,7 @@ function setSource(args) {
 async function publishThreats(args) {
   const keyFile = option(args, '--key', DEFAULT_KEY), out = option(args, '--out', path.join(root, 'updates', 'threats'));
   if (!fs.existsSync(keyFile)) throw new Error(`No private key at ${keyFile}. Run create-key first, or pass --key.`);
-  const privateKey = crypto.createPrivateKey(fs.readFileSync(keyFile));
+  const privateKey = unlock(fs.readFileSync(keyFile));
   const input = option(args, '--rules', path.join(root, 'rules'));
   const payload = Object.fromEntries(THREAT_FILES.map(name => [name, fs.readFileSync(path.join(input, name))]));
   const evidence = payload['threat-evidence.json'];
@@ -182,7 +269,7 @@ async function publishAds(args) {
     revision = last.revision + 1;
   }
   const payload = { format: 'module-engine-ad-lists-v1', revision, files };
-  const key = crypto.createPrivateKey(fs.readFileSync(option(args, '--key', DEFAULT_KEY)));
+  const key = unlock(fs.readFileSync(option(args, '--key', DEFAULT_KEY)));
   const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(payload)), { key, dsaEncoding: 'ieee-p1363' }).toString('base64');
   const envelope = { payload, signature };
   await ads.verifyManifest(envelope, config.keys);
@@ -193,9 +280,10 @@ async function publishAds(args) {
 (async () => {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'create-key') createKey(args);
+  else if (command === 'protect-key') protectExisting(args);
   else if (command === 'set-source') setSource(args);
   else if (command === 'verify-ad-base' || command === 'verify-threat-base') await verifyBase(command, args);
   else if (command === 'publish-ads') await publishAds(args);
   else if (command === 'publish-threats') await publishThreats(args);
-  else throw new Error('Use create-key, set-source publish-threats or publish-ads. See the comment at the top of this file.');
+  else throw new Error('Use create-key, protect-key, set-source, publish-threats or publish-ads. See the comment at the top of this file.');
 })().catch(error => { console.error(error.message); process.exit(1); });

@@ -106,7 +106,7 @@
       }
     } catch (error) { if (session === current) disconnect(error.message, true); }
   }
-  const STATUS = { applied: 'Applied', rejected: 'Rejected', stale: 'Out of date', superseded: 'Replaced by a newer proposal', failed: 'Failed', reverted: 'Reverted', expired: 'Expired' };
+  const STATUS = { applied: 'Applied', rejected: 'Rejected', stale: 'Out of date', failed: 'Failed', reverted: 'Reverted', expired: 'Expired' };
   function heading(proposal) {
     if (proposal.kind === 'enabled') return (proposal.requestedEnabled ? 'Turn on: ' : 'Turn off: ') + proposal.name;
     return (proposal.created ? 'New script: ' : 'Edit: ') + proposal.name;

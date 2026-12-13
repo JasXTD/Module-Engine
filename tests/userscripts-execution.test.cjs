@@ -22,15 +22,39 @@ test('unsafeWindow follows the selected world and page GM grants use an isolated
   assert.ok(metadata.warnings.some(warning => warning.includes('invoke its granted helpers')));
 });
 
-test('top-level await preserves synchronous prefixes and reports rejections', async () => {
-  const metadata = '// @top-level-await\n// @grant GM_info\n';
-  assert.deepEqual(BlockAdsLint.inspect(source(metadata, 'await Promise.resolve(); return;')).diagnostics, []);
-  const errors = [], scope = context({ console: { error: (...args) => errors.push(args.join(' ')) } });
-  vm.runInContext(compile(metadata, 'globalThis.before=1;await Promise.resolve();globalThis.after=GM_info.script.topLevelAwait;'), scope);
-  assert.equal(scope.before, 1); assert.equal(scope.after, undefined);
-  await new Promise(setImmediate); assert.equal(scope.after, true);
-  vm.runInContext(compile(metadata, 'await Promise.reject(new Error("owned rejection"));'), scope);
-  await new Promise(setImmediate); assert.equal(errors.length, 1); assert.match(errors[0], /owned rejection/);
+const awaitMetadata = '// @top-level-await\n// @grant GM_info\n';
+function startAsyncScript(body) {
+  // Each isolated runner needs its own global. Reuse is deliberately blocked
+  // before the second script can reach its await.
+  const errors = [];
+  const scope = context({ console: { error: (...args) => errors.push(args.join(' ')) } });
+  vm.runInContext(compile(awaitMetadata, body), scope);
+  return { scope, errors };
+}
+
+test('top-level await preserves synchronous prefixes before yielding', async () => {
+  const { scope, errors } = startAsyncScript(
+    'globalThis.before=1;await Promise.resolve();globalThis.after=GM_info.script.topLevelAwait;');
+  assert.equal(scope.before, 1);
+  assert.equal(scope.after, undefined);
+  await new Promise(setImmediate);
+  assert.equal(scope.after, true);
+  assert.deepEqual(errors, []);
+});
+
+test('top-level await reports a rejection once and stops the script', async () => {
+  const { scope, errors } = startAsyncScript(
+    'globalThis.started=true;await Promise.reject(new Error("owned rejection"));globalThis.resumed=true;');
+  assert.equal(scope.started, true);
+  assert.deepEqual(errors, []);
+  await new Promise(setImmediate);
+  assert.equal(scope.resumed, undefined);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /owned rejection/);
+});
+
+test('await requires opt-in and execution flags reject values and duplicates', () => {
+  assert.deepEqual(BlockAdsLint.inspect(source(awaitMetadata, 'await Promise.resolve(); return;')).diagnostics, []);
   assert.equal(BlockAdsLint.inspect(source('', 'await Promise.resolve();')).diagnostics[0].kind, 'syntax');
   for (const key of ['top-level-await', 'unwrap']) {
     assert.throws(() => core.parse(source('// @' + key + ' true\n')), /takes no value/);

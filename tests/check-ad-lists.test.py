@@ -144,6 +144,7 @@ class Ads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "signed publisher metadata"):
             sources["stage_sources"](ROOT, Path(tmp), NODE, old, data.__getitem__)
 
+    @patch.dict(os.environ, MODULE_ENGINE_SIGNING_PASSPHRASE="offline-fixture-passphrase")
     def test_real_compiler_signer_noop_and_failure_preserve_originals(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "checkout"

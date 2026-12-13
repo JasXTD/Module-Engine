@@ -4,6 +4,26 @@ Reviewed 2 December 2026 UTC for Module Engine 1.9.4 and its optional local help
 
 Module Engine requires no account and has no project telemetry or analytics. Its core features work without sending your settings, scripts or browsing activity to the developer. The optional connections described below have separate controls.
 
+## Translation
+
+Translator is off by default. The two browser engines process text on device. The browser may download language files. Module Engine asks before requesting a download for the browser's built-in LLM.
+
+If you choose **Local LLM server**, **Test & save** sends the sample “Hola” to your local app. The extension saves its loopback address, model ID and a random connection identifier in local browser storage. Translation sends selected text or page passages, language instructions and the model ID to that app. Automatic translation includes new passages on the authorized site. Requests exclude cookies, browsing metadata such as page URLs, and API keys. The passages themselves may contain sensitive details or links. This option is unavailable in private tabs. Firefox requests website content permission where supported.
+
+Only use a local server and model you trust. Other software on the computer could listen on the same port, and the server may retain text or forward it to a cloud provider. Replacing or forgetting the server stops active server translations and removes their saved site and tab choices. It cannot retract previously sent text.
+
+Module Engine does not save translation history. In **Local LLM server** mode, **Translate page once** takes a snapshot of readable text and places the results on the page. The site and its scripts can read those results, just as they can read in-page translations from the browser engines. Module Engine keeps originals in memory for restoration. A single pass does not monitor changes or authorize future pages.
+
+**Private translation**, **Translate selection** and **Select A to B** send the requested text to the same local app and display the result in a separate extension tab that the source website cannot read. Reloading that tab does not repeat the request. Highlighting text alone sends nothing to the server.
+
+**Auto-translate this site with local LLM** is off by default. Enabling it lets the site supply new text for translation while its tab is visible. To limit in-page server requests across tabs, the extension stores request times and input lengths in browser session storage. These records contain no text or site names.
+
+For faster updates within the same document, page translation briefly reuses the model session and up to 256 short translations in memory. The cache clears after 30 seconds of inactivity, when page translation stops or when you leave the document. It is never shared with other pages or saved to browser storage.
+
+For tab-specific translation, extension session storage keeps the tab ID, site origin (protocol, hostname and port), engine, languages and whether to translate subsequent pages automatically. Leaving the origin, closing the tab or disabling Translator clears the tab's choices.
+
+If you choose **Always translate this site** or **Auto-translate this site with local LLM**, the extension saves that exact origin, engine and language pair in local browser storage for future visits. Server approvals also identify the saved connection. Private tabs neither save nor use these site defaults. **Restore original** pauses automatic translation in the current tab. Turn off the site switch or **Translator** to remove the saved site. The browser also stores your **Show translation notifications** preference locally. These settings exclude page paths, query strings and page text.
+
 ## Data kept in your browser
 
 Settings, custom filters, userscript source, cached dependencies, script values and activity records are stored locally in the browser. Both the activity log and network capture exclude private-tab observations. Optional network capture is off by default and records bounded request metadata, such as URLs, timing and errors. It does not capture request headers or bodies.

@@ -25,6 +25,8 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
   });
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  // The one-second clip contains 20 locally generated blue and green VP8 keyframes.
+  const clip = await fs.readFile(path.join(root, 'tests/fixtures/guard-player.webm'));
   let port;
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -34,26 +36,25 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
     }
     report.requests.push(req.url); res.setHeader('Content-Type', 'text/html'); res.setHeader('Cache-Control', 'no-store');
     const test = url.searchParams.get('test') || 'player';
+    if (url.pathname === '/sample.webm') { res.setHeader('Content-Type', 'video/webm'); return res.end(clip); }
     if (url.pathname === '/strict') { res.setHeader('Content-Security-Policy', 'sandbox'); return res.end('<p>Strict site CSP</p><script>window.siteScriptRan=true</script>'); }
     if (url.pathname === '/destination') return res.end('<title>Local destination</title><p>Local destination</p>');
     if (url.pathname === '/hop') { res.writeHead(302, { Location: 'http://localhost:' + port + '/destination?test=' + test }); return res.end(); }
     if (url.pathname === '/frame-hop') { res.writeHead(302, { Location: 'http://127.0.0.1:' + port + '/frame-final?test=' + test }); return res.end(); }
     if (url.pathname === '/frame-final') return res.end(`<p>Frame navigated locally</p><script>navigator.sendBeacon('/report',JSON.stringify({test:${JSON.stringify(test)},action:'frame-loaded'}))</script>`);
     if (url.pathname === '/nested') return res.end(`<style>body{margin:0}iframe{border:0;width:610px;height:240px}</style><iframe allow="autoplay; fullscreen; picture-in-picture" allowfullscreen src="http://127.0.0.1:${port}/frame?test=${test}"></iframe>`);
-    if (url.pathname === '/frame') return res.end(`<!doctype html><style>body{margin:0}button{position:absolute;top:0;width:120px;height:40px;margin:0}canvas,video{position:absolute;top:50px;width:160px;height:90px}video{left:170px}</style>
+    if (url.pathname === '/frame') return res.end(`<!doctype html><style>body{margin:0}button{position:absolute;top:0;width:120px;height:40px;margin:0}video{position:absolute;top:50px;left:170px;width:160px;height:90px}</style>
       <button id="play" style="left:0">Play</button><button id="pause" style="left:120px">Pause</button><button id="seek" style="left:240px">Seek</button><button id="full" style="left:360px">Fullscreen</button><button id="next" style="left:480px">Frame page</button>
-      <canvas id="canvas" width="160" height="90"></canvas><video id="video" muted playsinline loop controls preload="auto"></video>
+      <video id="video" muted playsinline loop controls preload="auto"></video>
       <script>
-      const test=${JSON.stringify(test)},video=document.getElementById('video'),canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d');
+      const test=${JSON.stringify(test)},video=document.getElementById('video');
       const post=(action,extra={})=>navigator.sendBeacon('/report',JSON.stringify({test,action,paused:video.paused,time:video.currentTime,...extra}));
       post('initializing');video.onerror=()=>post('media-error',{code:video.error?.code,message:video.error?.message});
       window.addEventListener('error',event=>{post('error',{name:event.error?.name,message:event.message});if(event.error?.name==='SecurityError')event.preventDefault()});
-      const stream=canvas.captureStream(20),recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'}),chunks=[];
-      recorder.ondataavailable=event=>chunks.push(event.data);
-      recorder.onstop=()=>{const blob=new Blob(chunks,{type:'video/webm'});post('recorded',{bytes:blob.size});video.src=URL.createObjectURL(blob);video.load();stream.getTracks().forEach(track=>track.stop());};
       video.onloadedmetadata=()=>post('metadata');
       video.onloadeddata=()=>{let storage=false;try{localStorage.setItem('fixture','ok');storage=localStorage.getItem('fixture')==='ok';localStorage.removeItem('fixture')}catch{}post('ready',{storage});};
-      let frame=0;recorder.start();const clock=setInterval(()=>{ctx.fillStyle=frame%2?'green':'blue';ctx.fillRect(0,0,160,90);if(++frame===20){clearInterval(clock);recorder.stop()}},50);
+      fetch('/sample.webm').then(response=>response.blob()).then(blob=>{video.src=URL.createObjectURL(blob)})
+        .catch(error=>post('media-error',{message:error.message}));
       video.ontimeupdate=()=>post('time');
       // Independent ad and player listeners: an ad's blocked navigation must not
       // prevent the normal player listener from receiving the same trusted click.
@@ -64,11 +65,11 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
       document.getElementById('full').onclick=async()=>{try{await video.requestFullscreen();post('fullscreen',{full:document.fullscreenElement===video});await document.exitFullscreen();post('exit-fullscreen')}catch(error){post('fullscreen',{error:error.message})}};
       document.getElementById('next').onclick=()=>location.assign('/frame-hop?test='+test);
       </script>`);
-    res.end(`<!doctype html><title>Protected local player</title><style>iframe{display:block;border:0;width:610px;height:240px}button,a{padding:8px;margin:4px}video,canvas{width:140px;height:80px}</style>
+    res.end(`<!doctype html><title>Protected local player</title><style>iframe{display:block;border:0;width:610px;height:240px}button,a{padding:8px;margin:4px}video{width:140px;height:80px}</style>
       <button id="play">Play and redirect</button><button id="reload">Script reload</button><a id="link" href="/hop?test=link">Intentional navigation</a>
-      <canvas id="canvas" width="140" height="80"></canvas><video id="video" muted playsinline></video>
+      <video id="video" src="/sample.webm" muted playsinline loop></video>
       <iframe id="frame" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen src="http://localhost:${port}/frame?test=${test}"></iframe>
-      <script>window.marker=crypto.randomUUID();const test=${JSON.stringify(test)},video=document.getElementById('video'),canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d');ctx.fillStyle='green';ctx.fillRect(0,0,140,80);video.srcObject=canvas.captureStream(10);setInterval(()=>ctx.fillRect(0,0,140,80),100);
+      <script>window.marker=crypto.randomUUID();const test=${JSON.stringify(test)},video=document.getElementById('video');
       document.getElementById('play').onclick=event=>{window.trusted=event.isTrusted;window.played=video.play();location.assign('/hop?test='+test)};
       document.getElementById('reload').onclick=()=>location.reload();window.ready=true;</script>`);
   });
@@ -77,10 +78,14 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
   const messages = (test, action) => report.messages.filter(item => item.test === test && item.action === action);
   const requested = test => report.requests.includes('/destination?test=' + test);
   try {
-    browser = await chromium(extension, path.join(temp, 'profile'), proxy.address().port, { headless: name !== 'chrome' }); report.version = browser.version;
+    browser = await chromium(extension, path.join(temp, 'profile'), proxy.address().port, { headless: !process.argv.includes('--headed') }); report.version = browser.version;
     const api = '(globalThis.browser||chrome)';
     const send = async message => { const result = await browser.evaluate(api + '.runtime.sendMessage(' + JSON.stringify(message) + ')'); assert.equal(result.ok, true); return result; };
-    const open = async test => { if (page) await browser.closePage(page); page = await browser.open('http://127.0.0.1:' + port + '/player?test=' + test); };
+    const open = async test => {
+      if (page) await browser.closePage(page);
+      page = await browser.open('http://127.0.0.1:' + port + '/player?test=' + test);
+      await browser.front(page);
+    };
     const click = async (id, frameX) => {
       await browser.send('Target.activateTarget', { targetId: page.id });
       const point = await browser.evaluate(`(async()=>{const el=document.getElementById(${JSON.stringify(id)});el.scrollIntoView({block:'center',behavior:'instant'});await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const r=el.getBoundingClientRect();return{x:r.x+el.clientLeft,y:r.y+el.clientTop,width:r.width,height:r.height}})()`, page);
@@ -105,7 +110,7 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
     await until(() => messages('protected', 'time').some(item => item.time > .15 && !item.paused), 'decoded video clock advances');
     check(!requested('protected') && await browser.evaluate('window.marker===' + JSON.stringify(marker), page), 'frame takeover is blocked and the exact player document survives');
     check(messages('protected', 'error').some(item => item.name === 'SecurityError'), 'the browser enforces the frame navigation restriction');
-    check(true, 'the locally recorded WebM decodes and advances after the blocked takeover');
+    check(true, 'the local WebM decodes and advances after the blocked takeover');
     await click('frame', 180); await until(() => messages('protected', 'pause').length, 'pause'); check(messages('protected', 'pause')[0].paused, 'embedded video can pause');
     await click('frame', 300); await until(() => messages('protected', 'seek').length, 'seek'); check(Math.abs(messages('protected', 'seek')[0].time - .35) < .1, 'embedded video can seek');
     await click('frame', 60); await until(() => messages('protected', 'play').length === 2, 'resume'); check(!messages('protected', 'play')[1].paused, 'embedded video can resume');
@@ -113,11 +118,13 @@ if (!['chrome', 'edge'].includes(name)) throw new Error('Choose chrome or edge')
     check(messages('protected', 'fullscreen').some(item => item.full), 'embedded video can enter and exit fullscreen');
     await click('frame', 540); await until(() => messages('protected', 'frame-loaded').length, 'iframe-local HTTP redirect');
     check(await browser.evaluate('window.marker===' + JSON.stringify(marker), page), 'a player frame can follow its own HTTP redirect without replacing the top page');
+    await send({ type: 'SET_SITE_STRICT', domain: '127.0.0.1', enabled: true });
     await open('nested');
     await browser.evaluate(`document.getElementById('frame').src='http://localhost:${port}/nested?test=nested-child'`, page);
     await until(() => messages('nested-child', 'ready').length, 'nested media ready'); await click('frame', 60);
     await until(() => messages('nested-child', 'play').length, 'nested playback');
-    check(!requested('nested-child') && messages('nested-child', 'error').some(item => item.name === 'SecurityError'), 'nested frames inherit the restriction and still play');
+    await until(() => messages('nested-child', 'time').some(item => item.time > .15 && !item.paused), 'nested video clock advances in Strict mode');
+    check(!requested('nested-child') && messages('nested-child', 'error').some(item => item.name === 'SecurityError'), 'nested frames inherit Strict mode and their video still plays');
     await open('server'); const serverMarker = await browser.evaluate('window.marker', page); await click('play');
     await browser.evaluate('window.played', page);
     check(!report.requests.includes('/hop?test=server') && !requested('server'), 'the scripted HTTP redirect is stopped before its first request');

@@ -2,6 +2,8 @@
 "use strict";
 
 if (!globalThis.BlockAds && typeof importScripts === "function") importScripts("../shared/shared.js");
+if (!globalThis.ModuleEngineTranslationServer && typeof importScripts === "function") importScripts("../shared/translator-server.js");
+if (!globalThis.ModuleEngineTranslation && typeof importScripts === "function") importScripts("../translator/translation.js");
 if (!globalThis.BlockAdsFlags && typeof importScripts === "function") importScripts("../blocking/flags.js");
 if (!globalThis.BlockAdsScriptlets && typeof importScripts === "function") importScripts("../blocking/scriptlets.js");
 if (!globalThis.BlockAdsCosmetic && typeof importScripts === "function") importScripts("../blocking/cosmetic.js");
@@ -21,6 +23,12 @@ if (!globalThis.ModuleEngineThreatUpdates && typeof importScripts === "function"
 if (!globalThis.ModuleEngineCommunityUpdates && typeof importScripts === "function") importScripts("community-updates.js");
 if (!globalThis.ModuleEngineBackupRuntime && typeof importScripts === "function") importScripts("../shared/appearance-settings.js", "../shared/backup.js", "backup-runtime.js");
 const api = typeof browser !== "undefined" ? browser : chrome;
+// Request the restriction immediately on each worker start. Some browsers
+// do not offer access levels for local storage.
+if (api.storage.local.setAccessLevel) {
+  api.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(error =>
+    console.error("[Module Engine] Could not restrict local storage to trusted extension contexts:", error));
+}
 const networkLog = ModuleEngineNetworkLog.create(api, { regularTransfer: BlockAdsUserScriptNetwork.regularTransfer });
 // Automatic userscript updates are recorded in the activity log.
 const userscriptHost = BlockAdsUserScripts.create(api, { log: entry => addLog(entry) });
@@ -45,7 +53,7 @@ BlockAdsDebug.create(api, {
   // Records the user's decisions on agent proposals, never the proposals themselves.
   log: entry => addLog(entry)
 });
-const { normalizeDomain, normalizeRequestHost, normalizeDomains, domainMatches, sameSite } = BlockAds;
+const { normalizeDomain, normalizeRequestHost, normalizeDomains, domainMatches, whitelistScope, sameSite } = BlockAds;
 const RULESET_IDS = ["ads_ruleset", "trackers_ruleset", "threats_ruleset", "community_ruleset"];
 const THREAT_CHECK_ALARM = "reported-threats-check";
 const THREAT_EXPIRY_ALARM = "reported-threats-expiry";
@@ -91,9 +99,10 @@ const DEFAULT_SETTINGS = {
   whitelistedDomains: [],
   customBlockedDomains: [],
   popupBlockedDomains: [],
+  strictGuardDomains: [],
   allowedDomains: []
 };
-const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains"];
+const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains"];
 const domainNormalizer = key => key === "customBlockedDomains" || key === "allowedDomains" ? normalizeRequestHost : normalizeDomain;
 // Always-allowed domains override every list rule (1-3, including community
 // $important) but not reported threats (5) or custom blocks (50).
@@ -102,9 +111,9 @@ const ALLOWED_DOMAIN_PRIORITY = 4;
 // Preserve player APIs and ordinary page capabilities while withholding frame
 // permission to navigate the top tab, including after a genuine play click.
 // Append this policy: never replace the site's own CSP or iframe restrictions.
-const PAGE_GUARD_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-modals " +
-  "allow-orientation-lock allow-pointer-lock allow-popups allow-popups-to-escape-sandbox " +
-  "allow-presentation allow-downloads allow-storage-access-by-user-activation";
+const STRICT_GUARD_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-modals " +
+  "allow-orientation-lock allow-pointer-lock allow-presentation allow-storage-access-by-user-activation";
+const PAGE_GUARD_SANDBOX = STRICT_GUARD_SANDBOX + " allow-popups allow-popups-to-escape-sandbox allow-downloads";
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
 const ALL_RESOURCE_TYPES = [
   "main_frame", "sub_frame", "stylesheet", "script", "image", "font", "object",
@@ -200,7 +209,8 @@ let flagSettings = null;
 // overwrite the saved flags. Fail (callers report it) and retry next time.
 function loadFlags() {
   flagLoad ??= api.storage.local.get([FLAG_KEY])
-    .then(stored => stored[FLAG_KEY] && typeof stored[FLAG_KEY] === "object" && !Array.isArray(stored[FLAG_KEY]) ? stored[FLAG_KEY] : {})
+    .then(stored => Object.assign(Object.create(null),
+      stored[FLAG_KEY] && typeof stored[FLAG_KEY] === "object" && !Array.isArray(stored[FLAG_KEY]) ? stored[FLAG_KEY] : {}))
     .catch(error => { flagLoad = null; throw error; });
   return flagLoad;
 }
@@ -224,6 +234,7 @@ function flagContext() {
 }
 
 async function recordFlag({ host, pageHost, frameHost = pageHost, reasons, path, tabId }) {
+  if (!host || Object.hasOwn(Object.prototype, host)) return;
   const context = await flagContext();
   if (!context.enabled || context.paused.some(domain => domainMatches(pageHost, domain) || domainMatches(frameHost, domain)) ||
       context.allowed.some(domain => domainMatches(host, domain))) return;
@@ -237,10 +248,12 @@ async function recordFlag({ host, pageHost, frameHost = pageHost, reasons, path,
   if (entry?.status === "ignored") return;
   const isNew = !entry;
   if (isNew) {
-    // Keep the newest flags when full: drop the one seen longest ago.
+    // A page can generate candidates but cannot retire the user's decisions.
     const sites = Object.keys(flags);
     if (sites.length >= FLAG_LIMIT) {
-      delete flags[sites.reduce((oldest, key) => flags[key].lastSeen < flags[oldest].lastSeen ? key : oldest)];
+      const candidates = sites.filter(key => flags[key].status !== "ignored");
+      if (!candidates.length) return;
+      delete flags[candidates.reduce((oldest, key) => flags[key].lastSeen < flags[oldest].lastSeen ? key : oldest)];
     }
     entry = flags[site] = { site, status: "new", hosts: [], reasons: [], pages: [], samples: [], count: 0, firstSeen: now, lastSeen: now };
   }
@@ -317,11 +330,10 @@ function loadCommunityCosmetic() {
     });
     if (!update) return data;
     const saved = (await api.storage.local.get([COMMUNITY_COSMETIC_KEY]))[COMMUNITY_COSMETIC_KEY];
-    if (saved?.id !== update.id || !siteHidingShape(saved)) return data;
+    if (saved?.id !== update.id || !validSiteHiding(saved)) return data;
     const { hide, allow, scoped, procedural, disableGeneric, disableAll } = saved;
-    // An update installed by an earlier version has no scriptlets; the bundled ones stay.
     return { ...data, ...(saved.generic ? { generic: saved.generic, genericStatic: null } : {}), bundledGlobalExceptions: data.allow["*"] || [], hide, allow, scoped, procedural, disableGeneric, disableAll,
-      scriptlets: Array.isArray(saved.scriptlets) ? saved.scriptlets : data.scriptlets };
+      scriptlets: saved.scriptlets };
   })().catch(error => {
     communityCosmetic = null;
     console.warn("[Module Engine] Site hiding rules unavailable:", error);
@@ -330,13 +342,35 @@ function loadCommunityCosmetic() {
   return communityCosmetic;
 }
 
-const stringList = value => Array.isArray(value) && value.every(item => typeof item === "string");
-const selectorMap = value => Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(stringList);
-function siteHidingShape(saved) {
-  const scopedRules = rules => Array.isArray(rules) && rules.every(rule => typeof rule?.selector === "string" &&
-    typeof rule.exception === "boolean" && stringList(rule.include) && stringList(rule.exclude));
-  return Boolean(saved) && selectorMap(saved.hide) && selectorMap(saved.allow) && scopedRules(saved.scoped) && scopedRules(saved.procedural) &&
-    stringList(saved.disableGeneric) && stringList(saved.disableAll);
+// Check both incoming and cached data. Only run procedures compiled here
+// from the selector, never an operation supplied by a feed or storage.
+function validSiteHiding(data) {
+  const domain = host => typeof host === "string" && host.length <= 253 &&
+    host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  const domains = list => Array.isArray(list) && list.every(domain);
+  const scoped = rule => typeof rule?.exception === "boolean" && domains(rule.include) && domains(rule.exclude);
+  const selectors = list => Array.isArray(list) && list.every(selector => BlockAdsCosmetic.safeSelector(selector));
+  const map = (value, wildcard) => value && typeof value === "object" && !Array.isArray(value) &&
+    Object.entries(value).every(([host, list]) => (domain(host) || wildcard && host === "*") && selectors(list));
+  try {
+    if (!data || !map(data.hide, false) || !map(data.allow, true) || !domains(data.disableGeneric) || !domains(data.disableAll) ||
+        (data.generic !== undefined && !selectors(data.generic)) ||
+        !Array.isArray(data.scoped) || !data.scoped.every(rule => scoped(rule) && !rule.procedure && !rule.scriptlet && BlockAdsCosmetic.safeSelector(rule.selector)) ||
+        !Array.isArray(data.procedural) || data.procedural.length > 5000 ||
+        !Array.isArray(data.scriptlets) || data.scriptlets.length > 20000) return false;
+    for (const rule of data.procedural) {
+      if (!scoped(rule) || rule.scriptlet || (!rule.include.length && !rule.exception)) return false;
+      rule.procedure = BlockAdsCosmetic.compileSelector(rule.selector);
+    }
+    for (const rule of data.scriptlets) {
+      if (!scoped(rule) || (!rule.exception && (!rule.include.length || !rule.name))) return false;
+      BlockAdsScriptlets.validateCall(rule.name, rule.args);
+    }
+    return true;
+  } catch {
+    // A parser rejection invalidates the entire update before it can be used.
+    return false;
+  }
 }
 
 // The bundled lists' description (versions, sources, counts), read once per worker.
@@ -377,12 +411,10 @@ async function loadCommunityUpdate() {
   if (!saved) return null;
   const info = await loadBundledCommunityInfo();
   const { isListRule, validRules, verifyManifest, CORE_BASE } = ModuleEngineCommunityUpdates;
-  if (![1, 2].includes(saved.schemaVersion) || typeof saved.id !== "string" || saved.baseline !== communityBaseline(info) || !Array.isArray(saved.lists) ||
+  if (saved.schemaVersion !== 2 || typeof saved.id !== "string" || saved.baseline !== communityBaseline(info) || !Array.isArray(saved.lists) ||
       !Array.isArray(saved.disable) || !saved.disable.every(id => Number.isInteger(id) && id > 0) ||
       !Array.isArray(saved.add) || !saved.add.every(rule => rule && isListRule(rule)) ||
       (saved.add.length && !validRules(saved.add))) return null;
-  // Previously installed publisher updates remain usable for their own package.
-  if (saved.schemaVersion === 1) return saved.core || saved.signedManifest ? null : saved;
   if (saved.baselineRevision !== (await bundledAdManifest()).revision ||
       typeof saved.signedManifest !== "string" || saved.signedManifest.length > 4096 ||
       (saved.core && (!validRules(saved.core, true) || !saved.core.every((r, i) => r.id === CORE_BASE + i + 1)))) return null;
@@ -536,7 +568,9 @@ function scriptletRegistrations(plan) {
     const hosts = [...new Set(grouped.filter(rule => !rule.exception && rule.name).flatMap(rule => rule.include))];
     if (!hosts.length) continue;
     const script = { id: `${SCRIPTLET_SCRIPT_ID}-${index}`, matches: patterns(hosts), excludeMatches,
-      runAt: "document_start", allFrames: true, world: "MAIN", js: [{ code: BlockAdsScriptlets.code(grouped, plan.paused) }] };
+      // Native exclusions only match the frame itself. When top-page pauses
+      // exist, check subframes in GET_COSMETIC_STATE using the browser's tab.
+      runAt: "document_start", allFrames: !plan.paused.length, world: "MAIN", js: [{ code: BlockAdsScriptlets.code(grouped) }] };
     plan.registrations.push({ script, text: userScriptText(script) });
   }
   return plan.registrations;
@@ -609,12 +643,12 @@ async function syncScriptlets(settings, loaded = null) {
 // Whether the document-start registration for a frame's host is in place. The
 // browser is asked each time: Allow User Scripts can be switched off without
 // telling the worker. Only the frame's own group is read, not every group's code.
-async function scriptletsRegistered(hostname) {
+async function scriptletsRegistered(hostname, frameId) {
   const native = await scriptletAccess();
   if (!native) return false;
   const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
   const ids = scriptletPlan && host ? [`${SCRIPTLET_SCRIPT_ID}-${scriptletGroup(scriptletSite(host, scriptletPlan.singles))}`] : SCRIPTLET_SCRIPT_IDS;
-  try { return (await native.getScripts({ ids })).length > 0; } catch { return false; }
+  try { return (await native.getScripts({ ids })).some(script => frameId === 0 || script.allFrames); } catch { return false; }
 }
 
 // Starts a frame's scriptlets without the registration, in the frame's own
@@ -673,8 +707,8 @@ const BLOCKED_POPUP_TTL = 10000;
 const BLOCKED_POPUP_LIMIT = 64;
 // Firefox has no native match event. Its ordinary DNR read APIs do not require
 // the debugging-only extensions.dnr.feedback preference.
-const firefoxPopupCleanup = !api.declarativeNetRequest.onRuleMatchedDebug &&
-  typeof api.runtime.getBrowserInfo === "function";
+const isFirefox = typeof api.runtime.getBrowserInfo === "function";
+const firefoxPopupCleanup = isFirefox && !api.declarativeNetRequest.onRuleMatchedDebug;
 let networkRuleUpdates = 0;
 const blankTabUrl = url => !url || /^about:blank(?:#|$)/.test(url);
 function navigationUrl(url) {
@@ -966,17 +1000,31 @@ function describeChanges(before, after, includeFilterCounts = true) {
   if (before.flagSuspects !== after.flagSuspects) changes.push(`Flagging suspected ads turned ${onOff(after.flagSuspects)}`);
   if (before.communityListUpdates !== after.communityListUpdates) changes.push(`Automatic filter-list updates turned ${onOff(after.communityListUpdates)}`);
   if (before.retireExpiredThreats !== after.retireExpiredThreats) changes.push(`Stopping reported threats when their evidence expires turned ${onOff(after.retireExpiredThreats)}`);
+  const pauses = new Set(after.whitelistedDomains);
+  const guardChange = name => (domain, adding, remaining) => {
+    // A saved guard entry can be inactive or covered by another entry.
+    const owner = whitelistScope(domain, remaining);
+    const paused = whitelistScope(domain, pauses);
+    const reason = !after.enabled ? "protection paused" : paused ? `paused on ${paused}`
+      : owner && owner !== domain ? `covered by ${owner}` : "";
+    if (reason) return `${name} ${adding ? "saved" : "entry removed"} for ${domain} (${reason})`;
+    return `${name} turned ${onOff(adding)} for ${domain}`;
+  };
+  const changesFor = (key, describe) => {
+    const oldDomains = new Set(before[key]), newDomains = new Set(after[key]);
+    for (const domain of newDomains) if (!oldDomains.has(domain)) changes.push(describe(domain, true, newDomains));
+    for (const domain of oldDomains) if (!newDomains.has(domain)) changes.push(describe(domain, false, newDomains));
+  };
   const lists = [["customBlockedDomains", "Custom block added", "Custom block removed"],
     ["cosmeticPausedDomains", "Hiding disabled on", "Hiding enabled on"],
     ["promptAllowedDomains", "Prompts and buttons allowed on", "Prompt and button protection restored on"],
     ["whitelistedDomains", "Paused on", "Resumed on"],
-    ["popupBlockedDomains", "Pop-up blocking turned on for", "Pop-up blocking turned off for"],
     ["allowedDomains", "Always allowed", "No longer always allowed"]];
   for (const [key, added, removed] of lists) {
-    const oldDomains = new Set(before[key]), newDomains = new Set(after[key]);
-    for (const domain of newDomains) if (!oldDomains.has(domain)) changes.push(`${added} ${domain}`);
-    for (const domain of oldDomains) if (!newDomains.has(domain)) changes.push(`${removed} ${domain}`);
+    changesFor(key, (domain, adding) => `${adding ? added : removed} ${domain}`);
   }
+  changesFor("popupBlockedDomains", guardChange("Pop-up blocking"));
+  changesFor("strictGuardDomains", guardChange("Strict mode"));
   return changes;
 }
 
@@ -1249,7 +1297,7 @@ async function installCommunityUpdate(bundled, converted, envelope, baseline) {
         (item.id === "ublock-filters" ? typeof item.lastModified === "string" : /^\d{8,14}$/.test(item.version))) ||
       !Number.isSafeInteger(cosmeticSelectors) || cosmeticSelectors < 0 || networkRules !== converted.rules?.length ||
       !validRules(converted.rules) || (converted.core && !validRules(converted.core, true)) ||
-      !siteHidingShape(converted.cosmetic) || !stringList(converted.cosmetic.generic) || !Array.isArray(converted.cosmetic.scriptlets)) {
+      !Array.isArray(converted.cosmetic?.generic) || !validSiteHiding(converted.cosmetic)) {
     throw new Error("The signed ad-list data has an unsupported format.");
   }
   compareVersions(current?.lists || bundled.info.lists, versions.filter(item => item.version));
@@ -1296,7 +1344,7 @@ function enqueue(operation) {
   return result;
 }
 
-function validateSettings(settings) {
+function validateSettings(settings, { pruneRemovedGuardSites = false } = {}) {
   for (const key of ["enabled", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "flagSuspects", "communityListUpdates", "retireExpiredThreats"]) {
     if (typeof settings[key] !== "boolean") throw new Error(`${key} must be true or false.`);
   }
@@ -1322,6 +1370,12 @@ function validateSettings(settings) {
     retireExpiredThreats: settings.retireExpiredThreats,
     ...Object.fromEntries(DOMAIN_LIST_KEYS.map(key => [key, normalizeDomains(settings[key], domainNormalizer(key))]))
   };
+  const guarded = new Set(valid.popupBlockedDomains);
+  const retainedStrict = valid.strictGuardDomains.filter(domain => guarded.has(domain));
+  if (!pruneRemovedGuardSites && retainedStrict.length !== valid.strictGuardDomains.length) {
+    throw new Error("Each Strict mode site must also be listed under pop-up and redirect blocking.");
+  }
+  valid.strictGuardDomains = retainedStrict;
   // A custom block always wins, so allowing a domain it covers would have no effect.
   for (const domain of valid.allowedDomains) {
     const blocker = valid.customBlockedDomains.find(blocked => domainMatches(domain, blocked));
@@ -1356,12 +1410,17 @@ async function loadSettings() {
       }
     }
   }
-  return { settings: validateSettings(settings), quarantined };
+  // A previous extension version can remove a guarded site without knowing its mode.
+  return { settings: validateSettings(settings, { pruneRemovedGuardSites: true }), quarantined };
 }
 
 // Chrome allows 30,000 dynamic rules, Firefox 5,000.
 const dynamicRuleLimit = () => api.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES ??
   api.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES ?? 5000;
+
+// Firefox keeps a DNS root dot when matching network rules and scripts.
+// Register both spellings inside the same rule, including for site pauses.
+const siteHostnames = domain => isFirefox && !/^[0-9.]+$/.test(domain) ? [domain, domain + "."] : [domain];
 
 // `reserved` counts dynamic rules added beside these: an installed threat update.
 function makeDynamicRules(settings, reserved = 0) {
@@ -1372,13 +1431,13 @@ function makeDynamicRules(settings, reserved = 0) {
     add({
       priority: 10000, action: { type: "allow" },
       condition: {
-        initiatorDomains: [domain],
+        initiatorDomains: siteHostnames(domain),
         resourceTypes: ALL_RESOURCE_TYPES.filter(type => type !== "main_frame")
       }
     });
     add({
       priority: 10000, action: { type: "allowAllRequests" },
-      condition: { requestDomains: [domain], resourceTypes: ["main_frame", "sub_frame"] }
+      condition: { requestDomains: siteHostnames(domain), resourceTypes: ["main_frame", "sub_frame"] }
     });
   }
   for (const domain of settings.customBlockedDomains) {
@@ -1394,18 +1453,25 @@ function makeDynamicRules(settings, reserved = 0) {
     });
   }
   for (const rule of customNetworkRules(settings.customNetworkFilters)) add(rule);
-  if (settings.popupBlockedDomains.length) {
+  const addGuard = (domains, policy, excluded) => {
+    if (!domains.length) return;
     add({
       // Above request-level allows (4), below site pauses (10000). This changes
       // navigation privileges, not whether an ad/media request is blocked.
       priority: 100,
       action: { type: "modifyHeaders", responseHeaders: [
-        { header: "content-security-policy", operation: "append", value: PAGE_GUARD_SANDBOX }
+        { header: "content-security-policy", operation: "append", value: policy }
       ] },
-      condition: { requestDomains: settings.popupBlockedDomains, resourceTypes: ["main_frame"],
-        ...(settings.whitelistedDomains.length ? { excludedRequestDomains: settings.whitelistedDomains } : {}) }
+      condition: { requestDomains: domains.flatMap(siteHostnames), resourceTypes: ["main_frame"],
+        ...(excluded.length ? { excludedRequestDomains: excluded.flatMap(siteHostnames) } : {}) }
     });
-  }
+  };
+  // Keep saved child entries for later, but don't spend a rule on standard
+  // sites already protected by a Strict parent. Strict children also win.
+  const strict = new Set(settings.strictGuardDomains);
+  addGuard(settings.popupBlockedDomains.filter(domain => !whitelistScope(domain, strict)), PAGE_GUARD_SANDBOX,
+    [...new Set([...settings.whitelistedDomains, ...strict])]);
+  addGuard(settings.strictGuardDomains, STRICT_GUARD_SANDBOX, settings.whitelistedDomains);
   const limit = dynamicRuleLimit();
   if (rules.length + reserved > limit) {
     throw new Error(`Too many custom network and domain rules for this browser (limit ${limit}${reserved ? `, including ${reserved} reported-threat rules` : ""}).`);
@@ -1414,17 +1480,18 @@ function makeDynamicRules(settings, reserved = 0) {
 }
 
 // Match patterns cannot put a wildcard before an IPv4 address or bare name.
-const sitePatterns = domain => /^[0-9.]+$/.test(domain) || !domain.includes(".")
-  ? [`*://${domain}/*`] : [`*://*.${domain}/*`];
+const coversSubdomains = domain => !/^[0-9.]+$/.test(domain) && domain.replace(/\.$/, "").includes(".");
+const sitePattern = domain => coversSubdomains(domain) ? `*://*.${domain}/*` : `*://${domain}/*`;
+const guardPatterns = domain => siteHostnames(domain).map(sitePattern);
 // One pattern per site, leaving out sites whose listed parent already has a
 // subdomain wildcard pattern.
 const sitesPatterns = domains => {
   const listed = new Set(domains);
   const covered = domain => domain.split(".").some((_, i, labels) => {
     const parent = labels.slice(i).join(".");
-    return i > 0 && listed.has(parent) && sitePatterns(parent)[0].startsWith("*://*.");
+    return i > 0 && listed.has(parent) && coversSubdomains(parent);
   });
-  return [...new Set([...listed].filter(domain => !covered(domain)).flatMap(sitePatterns))].sort();
+  return [...listed].filter(domain => !covered(domain)).map(sitePattern).sort();
 };
 
 // Sites where the bundled generic stylesheets are not injected, or null when they
@@ -1460,8 +1527,8 @@ function makePageScripts(settings, data) {
   if (settings.rulesets.ads_ruleset) {
     scripts.push({
       id: YOUTUBE_SCRIPT_ID,
-      matches: YOUTUBE_DOMAINS.flatMap(sitePatterns),
-      excludeMatches: pausedWithin(YOUTUBE_DOMAINS).flatMap(sitePatterns),
+      matches: YOUTUBE_DOMAINS.map(sitePattern),
+      excludeMatches: pausedWithin(YOUTUBE_DOMAINS).flatMap(guardPatterns),
       js: ["src/blocking/youtube.js"],
       css: [],
       runAt: "document_start",
@@ -1472,8 +1539,8 @@ function makePageScripts(settings, data) {
   if (settings.popupBlockedDomains.length) {
     scripts.push({
       id: POPUP_SCRIPT_ID,
-      matches: settings.popupBlockedDomains.flatMap(sitePatterns),
-      excludeMatches: pausedWithin(settings.popupBlockedDomains).flatMap(sitePatterns),
+      matches: settings.popupBlockedDomains.flatMap(guardPatterns),
+      excludeMatches: pausedWithin(settings.popupBlockedDomains).flatMap(guardPatterns),
       js: ["src/blocking/popups.js"],
       css: [],
       runAt: "document_start",
@@ -1485,7 +1552,7 @@ function makePageScripts(settings, data) {
     scripts.push({
       id: "notification-guard",
       matches: ["http://*/*", "https://*/*"],
-      excludeMatches: [...new Set([...settings.whitelistedDomains, ...settings.promptAllowedDomains])].flatMap(sitePatterns),
+      excludeMatches: [...new Set([...settings.whitelistedDomains, ...settings.promptAllowedDomains])].flatMap(guardPatterns),
       js: ["src/blocking/notification-guard.js"],
       css: [],
       runAt: "document_start",
@@ -1667,6 +1734,18 @@ function editSettings(current, message) {
   } else if (message.type === "REMOVE_ALLOWED_DOMAIN") {
     const domain = normalizeRequestHost(message.domain);
     next.allowedDomains = current.allowedDomains.filter(item => item !== domain);
+  } else if (message.type === "SET_SITE_STRICT") {
+    const domain = normalizeDomain(message.domain);
+    if (typeof message.enabled !== "boolean") throw new Error("Invalid Strict mode setting.");
+    if (message.enabled) {
+      next.popupBlockedDomains = [...current.popupBlockedDomains, domain];
+      next.strictGuardDomains = [...current.strictGuardDomains, domain];
+    } else {
+      next.strictGuardDomains = current.strictGuardDomains.filter(item => !domainMatches(domain, item));
+    }
+  } else if (message.type === "REMOVE_STRICT_SITE") {
+    const domain = normalizeDomain(message.domain);
+    next.strictGuardDomains = current.strictGuardDomains.filter(item => item !== domain);
   } else if (message.type === "SET_SITE_POPUPS") {
     const domain = normalizeDomain(message.domain);
     if (typeof message.blocked !== "boolean") throw new Error("Invalid pop-up blocking setting.");
@@ -1681,7 +1760,9 @@ function editSettings(current, message) {
       ? [...current.whitelistedDomains, domain]
       : current.whitelistedDomains.filter(item => !domainMatches(domain, item));
   }
-  return validateSettings(next);
+  return validateSettings(next, {
+    pruneRemovedGuardSites: next.popupBlockedDomains !== current.popupBlockedDomains && next.strictGuardDomains === current.strictGuardDomains
+  });
 }
 
 async function processRequest(message, transaction) {
@@ -1819,10 +1900,403 @@ if ((api.declarativeNetRequest.onRuleMatchedDebug || firefoxPopupCleanup) && api
   api.webRequest.onErrorOccurred.addListener(popupNavigationFailed, { urls: ["<all_urls>"], types: ["main_frame"] });
 }
 api.webRequest?.onResponseStarted.addListener(details => { popupResponseStarted(details); void flagRequest(details); }, { urls: ["<all_urls>"] });
+function websiteTheme(value, url) {
+  const { mode, websites, websiteExceptions } = ModuleEngineAppearance.normalize(value);
+  return { mode, websites, excluded: ModuleEngineAppearance.excluded(urlParts(url).host, websiteExceptions) };
+}
+
+// Content scripts get invalidations or a tab-specific decision. Never forward
+// raw storage changes, full exception lists, server settings or credentials.
+const PAGE_KEYS = ["enabled", "rulesets", "cosmeticFiltering", "flagSuspects", "whitelistedDomains", "popupBlockedDomains",
+  "genericCosmeticFiltering", "proceduralFiltering", "customCosmeticFilters", "cosmeticPausedDomains",
+  "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"];
+let pageTabQuery;
+async function notifyPages(changes) {
+  const status = changes.communityStatus;
+  const cosmetic = status?.oldValue?.id !== status?.newValue?.id || PAGE_KEYS.some(key => key in changes);
+  const { appearance, translatorSites, translatorServer, showTranslationNotifications } = changes;
+  const translation = translatorSites || translatorServer || showTranslationNotifications;
+  if (!cosmetic && !appearance && !translation) return;
+  // Concurrent change events share a tab snapshot so a slow earlier query
+  // cannot broadcast old settings after a later change.
+  pageTabQuery ??= api.tabs.query({}).finally(() => { pageTabQuery = null; });
+  for (const tab of await pageTabQuery) {
+    if (!Number.isInteger(tab.id) || !/^https?:\/\//i.test(tab.url || "")) continue;
+    // A tab may have navigated or have no receiving content script.
+    if (cosmetic || appearance) void api.tabs.sendMessage(tab.id, { type: "PAGE_SETTINGS_CHANGED", cosmetic,
+      ...(appearance && { theme: websiteTheme(appearance.newValue, tab.url) }) }).catch(() => {});
+    if (translation) {
+      const origin = translatorOrigin(tab.url);
+      void api.tabs.sendMessage(tab.id, { type: "TRANSLATOR_SETTINGS_CHANGED",
+        ...(translatorSites && { sitesChanged: true, wasAutomatic: !tab.incognito && translatorSites.oldValue?.[origin]?.serverAuto === true }),
+        ...(translatorServer && { serverChanged: true }),
+        ...(showTranslationNotifications && { notifications: showTranslationNotifications.newValue !== false })
+      }, { frameId: 0 }).catch(() => {});
+    }
+  }
+}
 api.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && SETTING_KEYS.some(key => key in changes)) flagSettings = null;
+  if (area !== "local") return;
+  if (SETTING_KEYS.some(key => key in changes)) flagSettings = null;
+  void notifyPages(changes).catch(error => console.warn("[Module Engine] Could not notify open pages of a settings change:", error));
 });
 const fromExtensionPage = sender => sender.id === api.runtime.id && Boolean(sender.url?.startsWith(api.runtime.getURL("")));
+
+// The popup alone can opt in. A manual choice in a tab takes precedence over
+// an exact-origin default until that tab closes or leaves the origin.
+const translatorKey = 'translatorTabs';
+let translatorTabs, translatorSites, translatorServer, translatorWrites = Promise.resolve();
+function queueTranslator(work) {
+  const next = translatorWrites.then(async () => {
+    translatorTabs ??= (await api.storage.session.get(translatorKey))[translatorKey] || {};
+    if (!translatorSites) {
+      const local = await api.storage.local.get(['translatorSites', 'translatorServer']);
+      translatorSites = local.translatorSites || {};
+      translatorServer = local.translatorServer;
+    }
+    return work();
+  });
+  translatorWrites = next.catch(() => { translatorTabs = translatorSites = translatorServer = undefined; });
+  return next;
+}
+
+function updateTranslatorTab(id, change) {
+  return queueTranslator(async () => {
+    const current = translatorTabs[id], value = await change(current);
+    if (current === value) return current;
+    const tabs = { ...translatorTabs };
+    if (value) tabs[id] = value;
+    else delete tabs[id];
+    await api.storage.session.set({ [translatorKey]: tabs });
+    translatorTabs = tabs;
+    return value;
+  });
+}
+
+function translatorOrigin(url) {
+  try {
+    const parsed = new URL(url);
+    return ['https:', 'http:'].includes(parsed.protocol) ? parsed.origin : '';
+  } catch { return ''; }
+}
+
+function validTranslationOptions({ engine, from, to, serverId }) {
+  return (['browser', 'llm'].includes(engine) || (engine === 'server' && typeof serverId === 'string' &&
+    serverId && serverId === translatorServer?.id)) && to !== 'auto' &&
+    [from, to].every(code => typeof code === 'string' && /^(?:[a-z]{2}|zh-Hant|auto)$/.test(code));
+}
+
+function siteTranslation(origin, tab) {
+  const rule = !tab.incognito && origin && translatorSites?.[origin];
+  if (!rule || !validTranslationOptions(rule) || rule.from === rule.to) return;
+  // Older site choices could inherit follow mode from the browser engine.
+  // Only the dedicated server switch can authorize ongoing requests.
+  if (rule.engine === 'server' && rule.serverAuto !== true) return;
+  return { origin, engine:rule.engine, from:rule.from, to:rule.to, follow:true,
+    ...(rule.engine === 'server' && { serverId:rule.serverId, serverAuto:true }) };
+}
+
+const serverRequests = new Map();
+const serverConcurrency = 8, serverRequestLimit = 120;
+function abortServerRequests(origin) {
+  for (const [controller, site] of serverRequests) {
+    if (!origin || origin === site) controller.abort();
+  }
+}
+api.permissions?.onRemoved?.addListener(removed => {
+  if (removed.data_collection?.includes('websiteContent')) abortServerRequests();
+});
+
+function translatorPopup(sender) {
+  return sender.id === api.runtime.id && sender.url === api.runtime.getURL('src/ui/popup/popup.html') &&
+    (sender.frameId === undefined || sender.frameId === 0);
+}
+
+// Replacing a server must not silently redirect an old tab or saved site's
+// text. Keep the connection ID on each grant, including across worker restarts.
+async function saveTranslatorServer({ server, tabId, origin }, sender) {
+  if (!translatorPopup(sender) || !Number.isInteger(tabId) || tabId < 0 || !origin) return { ok:false };
+  return queueTranslator(async () => {
+    const tab = await api.tabs.get(tabId);
+    if (tab.incognito || translatorOrigin(tab.url) !== origin) return { ok:false };
+    const config = server === null ? null : ModuleEngineTranslationServer.settings(server.address, server.model);
+    if (config && config.address === translatorServer?.address && config.model === translatorServer.model) {
+      return { ok:true, server:translatorServer };
+    }
+    const next = config && { ...config, id:crypto.randomUUID() };
+    const keep = entries => Object.fromEntries(Object.entries(entries).filter(([, item]) => item.engine !== 'server'));
+    const sites = keep(translatorSites), tabs = keep(translatorTabs);
+    abortServerRequests();
+    await api.storage.local.set({ translatorSites:sites, translatorServer:next });
+    await api.storage.session.set({ [translatorKey]:tabs });
+    translatorTabs = tabs;
+    translatorSites = sites;
+    translatorServer = next;
+    return { ok:true, server:next };
+  });
+}
+
+function translatorSender(sender) {
+  const id = sender?.tab?.id, origin = translatorOrigin(sender?.url);
+  return sender?.id === api.runtime.id && Number.isInteger(id) && id >= 0 && sender.frameId === 0 &&
+    origin && origin === translatorOrigin(sender.tab.url) && (!sender.origin || sender.origin === origin) &&
+    (!sender.documentLifecycle || sender.documentLifecycle === 'active');
+}
+
+// The popup chooses one document and one destination. A private reader
+// claims its instructions once. No text or tokens go into a tab URL.
+const readerURL = api.runtime.getURL('src/ui/translator/reader.html');
+const readerJobs = new Map();
+async function snapshotRequest(message, sender) {
+  if (sender.id !== api.runtime.id) return { ok:false };
+  return queueTranslator(async () => {
+    if (message.type === 'TRANSLATOR_READER' && sender.url === readerURL &&
+        sender.tab && !sender.tab.incognito && sender.frameId === 0) {
+      const job = readerJobs.get(sender.tab.id);
+      readerJobs.delete(sender.tab.id);
+      if (!job || job.expires <= Date.now() || job.serverId !== translatorServer?.id) return { ok:false };
+      return { ok:true, job, server:translatorServer };
+    }
+    const { tabId, documentId, origin, mode, serverId, from, to } = message;
+    if (!translatorPopup(sender) ||
+        !Number.isInteger(tabId) || tabId < 0 || typeof documentId !== 'string' || !documentId ||
+        !['page','selection','range'].includes(mode) || !origin || from === to) return { ok:false };
+    const tab = await api.tabs.get(tabId);
+    const choice = translatorTabs[tabId] || siteTranslation(origin, tab);
+    if (tab.incognito || translatorOrigin(tab.url) !== origin || choice?.origin !== origin ||
+        choice.engine !== 'server' || !validTranslationOptions(choice) || choice.serverId !== serverId ||
+        choice.from !== from || choice.to !== to) return { ok:false };
+    if (message.type === 'TRANSLATOR_ONCE') {
+      if (mode !== 'page' || choice.follow || serverRequests.size >= serverConcurrency) return { ok:false };
+      connectPageOnce(tabId, documentId, choice);
+      return { ok:true };
+    }
+    const reader = await api.tabs.create({ url:readerURL, active:false });
+    readerJobs.set(reader.id, { tabId, documentId, origin, mode, serverId, from, to, expires:Date.now() + 30000 });
+    return { ok:true };
+  });
+}
+
+// Bound in-place use across all tabs, including after worker suspension.
+// The sliding window stores only times and character counts.
+async function allowInPlaceText(length) {
+  const now = Date.now();
+  const { translatorUsage = [] } = await api.storage.session.get('translatorUsage');
+  const recent = translatorUsage.filter(entry => entry.time > now - 60000);
+  if (recent.length >= serverRequestLimit || recent.reduce((total, entry) => total + entry.length, length) > 60000) return false;
+  recent.push({ time:now, length });
+  await api.storage.session.set({ translatorUsage:recent });
+  return true;
+}
+
+const serverDenied = { error:'Local LLM access changed. Reopen Translator and check the server settings.' };
+async function translateInPlace(id, origin, { serverId, from, to, text }, controller, manualChoice) {
+  if (typeof text !== 'string' || !text.trim() || text.length > ModuleEngineTranslation.maxInput || !serverId) return serverDenied;
+  const approved = await queueTranslator(async () => {
+    const tab = await api.tabs.get(id);
+    // A manual choice is the exact object captured by the popup's port.
+    // A page-initiated request can only ever use a saved automatic grant.
+    if (!tab.active || tab.incognito || translatorOrigin(tab.url) !== origin || translatorTabs[id] !== manualChoice) return;
+    const grant = manualChoice || siteTranslation(origin, tab);
+    if (grant?.engine !== 'server' || grant.serverId !== serverId || translatorServer?.id !== serverId ||
+        grant.from !== from || grant.to !== to) return;
+    if (isFirefox) {
+      const { data_collection: consent } = await api.permissions.getAll();
+      if (Array.isArray(consent) && !consent.includes('websiteContent')) return;
+    }
+    if (controller.signal.aborted) return;
+    if (!await allowInPlaceText(text.length)) {
+      return { rateLimited:true, error:'Translation paused. The local LLM reached its one-minute limit. Try again in a minute.' };
+    }
+    return { server:translatorServer };
+  });
+  if (!approved || controller.signal.aborted) return serverDenied;
+  if (approved.error) return approved;
+  return { text:await ModuleEngineTranslationServer.translate(approved.server, { from, to, text, page:true }, controller) };
+}
+
+async function translateOnServer(sender, request, controller) {
+  if (!translatorSender(sender) || sender.tab.incognito || request?.page !== true) return serverDenied;
+  return translateInPlace(sender.tab.id, translatorOrigin(sender.url), request, controller);
+}
+
+function validPageSnapshot(groups) {
+  if (!Array.isArray(groups) || !groups.length || groups.length > 5000) return false;
+  let nodes = 0, length = 0;
+  for (const texts of groups) {
+    if (!Array.isArray(texts) || !texts.length || texts.length > 16) return false;
+    for (const text of texts) {
+      if (typeof text !== 'string' || ++nodes > 5000 || (length += text.length) > 300000 || !text.trim()) return false;
+    }
+  }
+  return true;
+}
+
+// Only the worker opens this port. Consume one bounded snapshot before any
+// model call. All splitting, deduplication and formatting retries use that
+// same input, so a page cannot feed the model new text through the replies.
+function connectPageOnce(tabId, documentId, choice) {
+  const { origin, serverId, from, to } = choice;
+  const port = api.tabs.connect(tabId, { documentId, name:'ME_TRANSLATE_ONCE' });
+  const controller = new AbortController();
+  const expires = Date.now() + 30000;
+  port.onDisconnect.addListener(() => { void api.runtime.lastError; controller.abort(); });
+  async function receive(groups) {
+    port.onMessage.removeListener(receive);
+    if (controller.signal.aborted) return;
+    if (Date.now() >= expires || serverRequests.size >= serverConcurrency || !validPageSnapshot(groups)) {
+      port.postMessage({ error:'Could not translate this snapshot. Open Module Engine and try again.' });
+      return;
+    }
+    serverRequests.set(controller, origin);
+    let remaining = serverRequestLimit;
+    const { translatePassage, TranslationError } = ModuleEngineTranslation;
+    const session = {
+      async translate(text) {
+        if (remaining-- <= 0) throw Object.assign(new TranslationError(
+          'Page request limit reached. Select a smaller passage to translate more.'), { rateLimited:true });
+        const result = await translateInPlace(tabId, origin, { serverId, from, to, text }, controller, choice);
+        if (result.error) throw Object.assign(new TranslationError(result.error), { rateLimited:result.rateLimited });
+        return result.text;
+      }
+    };
+    const model = { session };
+    try {
+      for (const texts of groups) {
+        const values = await translatePassage(model, texts, controller.signal);
+        controller.signal.throwIfAborted();
+        port.postMessage({ values });
+      }
+    } catch (error) {
+      const message = error instanceof TranslationError ? error.message : ModuleEngineTranslationServer.describe(error);
+      try { port.postMessage({ error:message, rateLimited:error?.rateLimited }); } catch { /* Document closed. */ }
+    } finally { serverRequests.delete(controller); }
+  }
+  port.onMessage.addListener(receive);
+  port.postMessage({ origin, serverId, from, to });
+}
+
+// A one-shot port makes closing a document or cancelling a translation abort
+// its HTTP request. Never hold the settings queue open during model inference.
+api.runtime.onConnect?.addListener(port => {
+  if (port.name !== 'ME_TRANSLATE') return;
+  if (!translatorSender(port.sender) || port.sender.tab.incognito) { port.disconnect(); return; }
+  let controller;
+  port.onDisconnect.addListener(() => controller?.abort());
+  port.onMessage.addListener(async request => {
+    if (controller || serverRequests.size >= serverConcurrency) { controller?.abort(); port.disconnect(); return; }
+    controller = new AbortController();
+    serverRequests.set(controller, translatorOrigin(port.sender.url));
+    let response;
+    try { response = await translateOnServer(port.sender, request, controller); }
+    catch (error) { response = { error:ModuleEngineTranslationServer.describe(error) }; }
+    finally { serverRequests.delete(controller); }
+    try { port.postMessage(response); } catch { /* Caller already left. */ }
+  });
+});
+
+async function rememberTranslator(message, sender) {
+  if (sender.id !== api.runtime.id) return false;
+  if (message.type === 'TRANSLATOR_STOP') {
+    // The on-page Restore button can stop automatic translation for its own
+    // top document. It cannot opt in, select a tab or set model options.
+    const id = sender.tab?.id, origin = translatorOrigin(sender.url);
+    if (!translatorSender(sender)) return false;
+    await updateTranslatorTab(id, current => {
+      const active = current || siteTranslation(origin, sender.tab);
+      return active?.origin === origin && active.follow ? { ...active, follow:false } : current;
+    });
+    return true;
+  }
+  const { tabId, origin, enabled, engine, from, to, follow, always } = message;
+  if (!translatorPopup(sender) || !Number.isInteger(tabId) || tabId < 0 ||
+      !origin || origin !== translatorOrigin(origin) || typeof enabled !== 'boolean' || typeof follow !== 'boolean' ||
+      (always !== undefined && typeof always !== 'boolean') ||
+      (always && (!enabled || !follow || from === to)) ||
+      (engine === 'server' && follow && (always !== true || message.serverAuto !== true))) return false;
+  // Order the tab check with navigation and Restore events, including when
+  // the browser is still waking the service worker.
+  await updateTranslatorTab(tabId, async () => {
+    const tab = await api.tabs.get(tabId);
+    if (translatorOrigin(tab.url) !== origin) throw new Error('The tab changed sites.');
+    const configuring = engine === 'server' && !message.serverId && !follow;
+    if ((!configuring && !validTranslationOptions(message)) || (engine === 'server' && tab.incognito)) {
+      throw new Error('Invalid translation options.');
+    }
+    // A popup left open before another tab opted out cannot restore consent
+    // with "Translate in place". Only the site switch grants new access.
+    if (message.resumeSite && siteTranslation(origin, tab)?.engine !== 'server') {
+      throw new Error('Automatic translation is no longer enabled for this site.');
+    }
+    const choice = { engine, from, to, ...(engine === 'server' && { serverId:message.serverId }) };
+    if (always !== undefined) {
+      if (tab.incognito) throw new Error('Private tabs cannot change translation defaults.');
+      const sites = { ...translatorSites };
+      if (always) sites[origin] = engine === 'server' ? { ...choice, serverAuto:true } : choice;
+      else delete sites[origin];
+      await api.storage.local.set({ translatorSites:sites });
+      const old = translatorSites[origin];
+      if (old?.engine === 'server' && (!always || old.serverId !== choice.serverId ||
+          old.from !== from || old.to !== to)) abortServerRequests(origin);
+      translatorSites = sites;
+      if (always) return undefined;
+    }
+    return enabled && !configuring ? { origin, ...choice, follow } : undefined;
+  });
+  return true;
+}
+
+async function resumeTranslator(tabId, change, tab) {
+  const origin = translatorOrigin(change.url ?? tab.url);
+  const manual = await updateTranslatorTab(tabId, current => {
+    if (current?.origin !== origin) return;
+    // A previous version persisted tab-wide server follow after a single click.
+    if (current.engine === 'server' && current.follow) return { ...current, follow:false };
+    return current;
+  });
+  if (change.status !== 'loading' && change.status !== 'complete') return;
+  const rule = translatorSites?.[origin];
+  const saved = manual || siteTranslation(origin, tab);
+  if (!saved || !validTranslationOptions(saved) || (saved.engine === 'server' && tab.incognito)) return;
+  const stillCurrent = () => translatorTabs?.[tabId] === manual && (Boolean(manual) || translatorSites?.[origin] === rule);
+  // Start when the DOM is ready, without waiting for images and subframes.
+  // A loading event can race a navigation, so keep the complete event as a
+  // fallback and pin both subsequent calls to the verified top document.
+  const [probe] = await api.scripting.executeScript({
+    target: { tabId, frameIds:[0] }, injectImmediately:true,
+    func: async expected => {
+      if (!isSecureContext || location.origin !== expected) return false;
+      if (document.readyState === 'loading') {
+        await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once:true }));
+      }
+      return !globalThis.ModuleEngineTranslator?.run('status').enabled;
+    },
+    args: [origin]
+  });
+  if (!probe?.result || !probe.documentId || !stillCurrent()) return;
+  const target = { tabId, documentIds:[probe.documentId] };
+  await api.scripting.executeScript({ target, injectImmediately:true, files:['src/translator/translation.js', 'src/translator/page.js'] });
+  if (!stillCurrent()) return;
+  await api.scripting.executeScript({
+    target, injectImmediately:true, func: ({ origin, ...options }) => {
+      if (location.origin === origin) globalThis.ModuleEngineTranslator.run('resume', options);
+    }, args:[saved]
+  });
+}
+
+api.tabs.onUpdated?.addListener((id, change, tab) => {
+  if (!change.url && change.status !== 'loading' && change.status !== 'complete') return;
+  // A closed tab, replacement document or restricted browser page cannot resume.
+  void resumeTranslator(id, change, tab).catch(error => {
+    if (!/No tab with id|No document with id|Frame with ID|Cannot access|frame was removed/i.test(error.message)) {
+      console.warn('[Module Engine] Could not resume translation in this document.');
+    }
+  });
+});
+api.tabs.onRemoved?.addListener(id => {
+  readerJobs.delete(id);
+  void updateTranslatorTab(id, () => undefined);
+});
 const backupHost = ModuleEngineBackupRuntime.create(api, { userscripts: userscriptHost, loadSettings, validateSettings, describeChanges,
   settingKeys: SETTING_KEYS, restoreSettings: transaction => processRequest({ type: 'RESTORE_BACKUP' }, transaction) });
 let backupPending = 0;
@@ -1917,6 +2391,18 @@ async function pickerRequest(message, sender) {
   return { ok: result.ok, error: result.error, rule };
 }
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'TRANSLATOR_READER' || message?.type === 'TRANSLATOR_ONCE') {
+    snapshotRequest(message, sender).then(sendResponse, () => sendResponse({ ok:false }));
+    return true;
+  }
+  if (message?.type === 'TRANSLATOR_SERVER') {
+    saveTranslatorServer(message, sender).then(sendResponse, () => sendResponse({ ok:false }));
+    return true;
+  }
+  if (message?.type === 'TRANSLATOR_TAB' || message?.type === 'TRANSLATOR_STOP') {
+    rememberTranslator(message, sender).then(ok => sendResponse({ok}), () => sendResponse({ok:false}));
+    return true;
+  }
   // Only the private offscreen document answers this worker-to-document call.
   if (message?.type === 'ME_CLIPBOARD_WRITE') return false;
   if (['BACKUP_EXPORT', 'BACKUP_PREVIEW', 'BACKUP_RESTORE'].includes(message?.type)) {
@@ -2019,12 +2505,22 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     return false;
   }
-  if (message?.type === "WEBSITE_THEME_TOP") {
-    // Website theme exceptions follow the tab's site. A cross-origin frame cannot
-    // read it, so answer from the browser's tab record, never from page data.
-    const valid = sender.id === api.runtime.id && Number.isInteger(sender.tab?.id);
-    sendResponse(valid ? { ok: true, host: urlParts(sender.tab.url).host } : { ok: false, error: "A content-script context is required." });
-    return false;
+  if (message?.type === "GET_WEBSITE_THEME") {
+    if (sender.id !== api.runtime.id || !Number.isInteger(sender.tab?.id)) { sendResponse({ ok: false }); return false; }
+    api.storage.local.get("appearance").then(({ appearance }) => sendResponse({ ok: true, theme: websiteTheme(appearance, sender.tab.url) }),
+      () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message?.type === "GET_TRANSLATOR_SETTINGS") {
+    if (!translatorSender(sender)) { sendResponse({ ok: false }); return false; }
+    const keys = message.serverId ? ["showTranslationNotifications", "translatorSites", "translatorServer"] : ["showTranslationNotifications"];
+    api.storage.local.get(keys).then(saved => {
+      const site = !sender.tab.incognito && saved.translatorSites?.[translatorOrigin(sender.url)];
+      sendResponse({ ok: true, notifications: saved.showTranslationNotifications !== false,
+        serverValid: Boolean(message.serverId && saved.translatorServer?.id === message.serverId),
+        autoValid: Boolean(site?.serverAuto && site.serverId === message.serverId && site.from === message.from && site.to === message.to) });
+    }, () => sendResponse({ ok: false }));
+    return true;
   }
   if (message?.type === "GET_COSMETIC_STATE") {
     // A frame cannot read its cross-origin top page directly. Use browser-provided
@@ -2053,7 +2549,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ? scriptletPlanFor(settings, data) : null;
       let scriptletCalls = plan ? BlockAdsScriptlets.select(plan.rules, frameHost) : [];
       const earlyCalls = scriptletCalls.length ? BlockAdsScriptlets.select(plan.early, frameHost) : [];
-      if (earlyCalls.length && await scriptletsRegistered(frameHost)) {
+      if (earlyCalls.length && await scriptletsRegistered(frameHost, sender.frameId)) {
         const ran = new Set(earlyCalls.map(call => JSON.stringify([call.name, ...call.args])));
         scriptletCalls = scriptletCalls.filter(call => !ran.has(JSON.stringify([call.name, ...call.args])));
       }
@@ -2097,7 +2593,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (!message || !["GET_STATE", "UPDATE_SETTINGS", "ADD_CUSTOM_DOMAIN", "REMOVE_CUSTOM_DOMAIN",
     "ADD_ALLOWED_DOMAIN", "REMOVE_ALLOWED_DOMAIN", "SET_SITE_PAUSED", "SET_SITE_POPUPS",
-    "REMOVE_PAUSED_SITE", "REMOVE_POPUP_SITE", "SET_SITE_COSMETICS", "REMOVE_COSMETIC_SITE", "SET_SITE_PROMPTS", "REMOVE_PROMPT_SITE", "SAVE_COSMETIC_FILTERS", "SAVE_NETWORK_FILTERS"].includes(message.type)) return false;
+    "REMOVE_PAUSED_SITE", "REMOVE_POPUP_SITE", "SET_SITE_STRICT", "REMOVE_STRICT_SITE", "SET_SITE_COSMETICS", "REMOVE_COSMETIC_SITE", "SET_SITE_PROMPTS", "REMOVE_PROMPT_SITE", "SAVE_COSMETIC_FILTERS", "SAVE_NETWORK_FILTERS"].includes(message.type)) return false;
   if (!fromExtensionPage(sender)) {
     sendResponse({ ok: false, error: "Settings can only be changed from the extension interface." });
     return false;

@@ -9,7 +9,7 @@ async function aliasFixture(extension) {
   const changes = [
     ['src/background/background.js', [
       ['const YOUTUBE_DOMAINS = ["youtube.com", "youtube-nocookie.com"];', 'const YOUTUBE_DOMAINS = ["youtube.com", "youtube-nocookie.com", "127.0.0.1"];'],
-      ['matches: YOUTUBE_DOMAINS.flatMap(sitePatterns),', 'matches: YOUTUBE_DOMAINS.filter(domain => domain !== "127.0.0.1").flatMap(sitePatterns).concat("http://127.0.0.1/youtube-fixture*"),']
+      ['matches: YOUTUBE_DOMAINS.map(sitePattern),', 'matches: YOUTUBE_DOMAINS.filter(domain => domain !== "127.0.0.1").map(sitePattern).concat("http://127.0.0.1/youtube-fixture*"),']
     ]],
     ['src/blocking/content.js', [
       ['const onYouTube = onSite("youtube.com") || onSite("youtube-nocookie.com");', 'const onYouTube = onSite("youtube.com") || onSite("youtube-nocookie.com") || hostname === "127.0.0.1" && location.pathname === "/youtube-fixture";']

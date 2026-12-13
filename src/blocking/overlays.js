@@ -4,6 +4,9 @@
   const protectedContent = 'main,[role="main"],article,shreddit-post,shreddit-comment,form,textarea,[contenteditable="true"]';
   const modalSelector = 'dialog[open],[role="dialog"],[aria-modal="true"],[popover]';
   const overlaySelector = 'dialog,[role="dialog"],[aria-modal="true"],[popover]';
+  const mainSelector = 'main,[role="main"]';
+  const batchElements = 4096, batchRoots = 64, batchActions = 64;
+  const maxHidden = 64;
   const text = element => (element.textContent || '').slice(0, 4000).replace(/\s+/g, ' ').trim();
   const parentOf = element => element.parentElement || element.getRootNode().host;
   // Computed values that stop the page from scrolling or receiving input.
@@ -19,12 +22,22 @@
     // A site's permanent `overflow-x: hidden` or `touch-action: none` is not a
     // prompt lock and must survive the prompt.
     const baseline = new Map();
-    let enabled = false, timer = null, failed = false, watchedRoots = [doc], rules = [];
+    let enabled = false, timer = null, rules = [], scanJob = null, rescan = false;
     const css = `[${marker}] { display: none !important; pointer-events: none !important; }`;
-    const observer = new MutationObserver(() => schedule());
-    const observe = () => {
-      for (const root of watchedRoots) observer.observe(root, { subtree: true, childList: true, characterData: true,
-        attributes: true, attributeFilter: ['style', 'class', 'inert', 'open', 'hidden', 'popover', 'aria-modal', 'role', marker] });
+    const groups = new Map(), added = new Set(), changed = new Set();
+    const indexLimit = 256;
+    const indexAttributes = ['role', 'type', 'aria-label', 'value', 'aria-modal', 'popover'];
+    let rebuild = true, index = new WeakMap(), observed = new WeakSet();
+    const observer = new MutationObserver(records => {
+      if (records.length && !records.some(record => record.target.isConnected)) return;
+      if (!records.length) rebuild = true;
+      collect(records);
+      schedule();
+    });
+    const observe = root => {
+      observer.observe(root, { subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ['style', 'class', 'inert', 'open', 'hidden', ...indexAttributes, marker] });
+      observed.add(root);
     };
     const visible = element => {
       const style = win.getComputedStyle(element);
@@ -34,26 +47,109 @@
       for (let node = inner; node; node = parentOf(node)) if (node === outer) return true;
       return false;
     };
+    const promptOwner = (element, prompts) => {
+      for (let node = element; node; node = parentOf(node)) if (prompts.has(node)) return node;
+      return null;
+    };
     const safe = element => element !== doc.documentElement && element !== doc.body && element !== doc.head &&
       !element.matches(protectedContent) && !element.querySelector(protectedContent) && !element.shadowRoot?.querySelector(protectedContent);
 
-    function scopes() {
-      // Include open component roots without hooking attachShadow or page APIs.
-      // Stop on unusually large documents instead of creating an unbounded scan.
-      const result = [doc];
-      let count = 0;
-      for (let index = 0; index < result.length; index++) {
-        const walker = doc.createTreeWalker(result[index], 1);
-        let element;
-        while ((element = walker.nextNode())) {
-          if (++count > 20000) throw new Error('Prompt scan limit reached');
-          if (element.shadowRoot) {
-            if (result.length >= 64) throw new Error('Prompt root limit reached');
-            result.push(element.shadowRoot);
+    // The policies select controls by tag, role or type and read their labels.
+    // Re-index just new subtrees and the ancestors whose text could have changed.
+    // A burst beyond the queue budget gets a full scan, never a partial index.
+    function collect(records) {
+      if (rebuild) return;
+      if (records.length > indexLimit) { rebuild = true; return; }
+      for (const record of records) {
+        if (record.type === 'attributes' && !indexAttributes.includes(record.attributeName)) continue;
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (target) changed.add(target);
+        if (changed.size > indexLimit) { rebuild = true; return; }
+        if (record.type !== 'childList') continue;
+        if (record.addedNodes.length > indexLimit) { rebuild = true; return; }
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1) added.add(node);
+          if (added.size > indexLimit) { rebuild = true; return; }
+        }
+      }
+    }
+
+    function indexElement(node, selector) {
+      if (!node.matches(selector)) { index.delete(node); return; }
+      const policies = [];
+      for (const [actions, group] of groups) if (node.matches(actions)) {
+        // The live value of an input can change without any DOM mutation.
+        for (const rule of group) if (node.localName === 'input' || rule.anchor(node)) policies.push(rule);
+      }
+      const modal = node.matches(overlaySelector), main = node.matches(mainSelector);
+      if (policies.length || modal || main) index.set(node, { policies, modal, main });
+      else index.delete(node);
+    }
+
+    // Only commit repairs after the last batch. Mutations behind the cursor
+    // accumulate separately for a follow-up pass, without restarting this one.
+    function* discover() {
+      collect(observer.takeRecords());
+      // Expand once per batch. Set iteration visits each shared ancestor once.
+      if (!rebuild) for (const node of changed) {
+        if (node.parentElement) changed.add(node.parentElement);
+        if (changed.size > indexLimit) { rebuild = true; break; }
+      }
+      const inserted = new Set(added), dirty = new Set(changed);
+      const roots = new Map([[doc, rebuild]]);
+      if (rebuild) index = new WeakMap();
+      added.clear(); changed.clear(); rebuild = false;
+      const selector = [overlaySelector, mainSelector, ...groups.keys()].join(',');
+      const modals = [], mains = [], matches = new Map(), overlays = new Map();
+      let elements = 0, components = 0, actions = 0, yielded = false;
+      // A live iterator survives removal of its current node while suspended.
+      // Still look for open roots on unchanged hosts, since attaching a root
+      // does not necessarily generate a mutation in the host document.
+      for (const [root, reindex] of roots) {
+        if (components === batchRoots) {
+          yielded = true;
+          yield;
+          elements = components = actions = 0;
+          overlays.clear();
+        }
+        components++;
+        if (root !== doc && !root.host.isConnected) continue;
+        const fresh = !observed.has(root);
+        if (fresh) observe(root);
+        const full = fresh || reindex;
+        const walker = doc.createNodeIterator(root, 1);
+        let node, branch = null;
+        while ((node = walker.nextNode())) {
+          if (!full && inserted.size) {
+            if (branch && !branch.contains(node)) branch = null;
+            if (!branch && inserted.has(node)) branch = node;
+          }
+          const shadow = node.shadowRoot;
+          if (shadow && !roots.has(shadow)) roots.set(shadow, full || Boolean(branch));
+          if (full || branch || dirty.has(node)) indexElement(node, selector);
+          const entry = index.get(node);
+          if (entry) {
+            if (entry.modal) modals.push(node);
+            if (entry.main) mains.push(node);
+            let candidate = false;
+            for (const rule of entry.policies) {
+              if (!rule.anchor(node)) continue;
+              if (!candidate && !overlayAncestor(node, overlays)) break;
+              candidate = true;
+              const popup = popupFor(node, rule);
+              if (popup && matches.size < maxHidden) matches.set(popup, { rule, anchor: node });
+            }
+            if (candidate) actions++;
+          }
+          if (++elements >= batchElements || actions >= batchActions) {
+            yielded = true;
+            yield;
+            elements = components = actions = 0;
+            overlays.clear();
           }
         }
       }
-      return result;
+      return { modals, mains, matches, yielded };
     }
 
     // Cheap pre-check before the text policy: only an action inside a fixed or
@@ -85,10 +181,12 @@
 
     function hide(element, owner = null, rule = null) {
       let record = hidden.get(element);
-      if (!record && hidden.size >= 64) throw new Error('Prompt element limit reached');
+      // Ancillary scrims and nested dialogs share the same ownership budget.
+      // Leave excess elements alone and retry when a slot is freed.
+      if (!record && hidden.size >= maxHidden) return;
       if (!record) record = { modal: element.matches('dialog:modal'), open: element.localName === 'dialog' && element.open,
         popover: element.matches(':popover-open'), owner, rule };
-      if (rule) record.rule = rule;
+      if (rule) { record.rule = rule; record.owner = null; }
       // display:none alone leaves a modal dialog's native inertness active.
       if (element.localName === 'dialog' && element.open) element.close();
       if (element.matches(':popover-open')) element.hidePopover();
@@ -167,7 +265,7 @@
       }
     }
 
-    function unlock(roots) {
+    function unlock(mains) {
       for (const element of [doc.documentElement, doc.body].filter(Boolean)) {
         const style = win.getComputedStyle(element), resting = baseline.get(element);
         const locked = property => lockValue(property, style.getPropertyValue(property));
@@ -192,7 +290,8 @@
       // Only document roots and the main content's ancestors, never arbitrary
       // inert widgets. Some layouts have no semantic main element.
       const contentRoots = new Set([doc.documentElement, doc.body].filter(Boolean));
-      for (const scope of roots) for (const main of scope.querySelectorAll('main,[role="main"]')) {
+      for (const main of mains) {
+        if (!main.isConnected || !main.matches(mainSelector)) continue;
         for (let node = main; node; node = parentOf(node)) contentRoots.add(node);
       }
       for (const node of contentRoots) if (node.hasAttribute('inert')) { inert.set(node, node.getAttribute('inert')); node.removeAttribute('inert'); }
@@ -200,12 +299,18 @@
 
     function scan() {
       timer = null;
-      if (!enabled || failed) return;
+      if (!enabled) return;
       if (!isAlive()) { clear(); return; }
-      observer.disconnect();
       try {
-        const roots = scopes(), desired = new Set(), matched = new Map();
-        watchedRoots = roots;
+        scanJob ??= discover();
+        const step = scanJob.next();
+        if (!step.done) {
+          timer = setTimeout(scan, 0);
+          return;
+        }
+        scanJob = null;
+        const { modals, mains, matches, yielded } = step.value;
+        const desired = new Map();
         for (const [element, properties] of styles) if (!element.isConnected) {
           for (const [property, saved] of properties) if (element.style.getPropertyValue(property) === saved.value && element.style.getPropertyPriority(property) === 'important') {
             if (saved.before) element.style.setProperty(property, saved.before, saved.priority);
@@ -218,34 +323,41 @@
           inert.delete(element);
         }
         for (const [root, sheet] of sheets) if (root !== doc && !root.host.isConnected) { sheet.remove(); sheets.delete(root); }
-        let candidates = 0;
-        const overlays = new Map();
-        for (const rule of rules) for (const scope of roots) for (const anchor of scope.querySelectorAll(rule.selector)) {
-          if (!rule.anchor(anchor) || !overlayAncestor(anchor, overlays)) continue;
-          if (++candidates > 64) throw new Error('Prompt candidate limit reached');
-          const popup = popupFor(anchor, rule);
-          if (popup) { desired.add(popup); matched.set(popup, rule); }
-        }
         // Closed native modals have no rectangle. Keep ownership only while the
-        // same policy still matches; a reused dialog belongs to the page again.
+        // same policy still matches. Keep these slots ahead of new candidates.
         for (const [element, record] of hidden) if (record.rule && element.isConnected && safe(element) &&
           record.rule.matches(element.shadowRoot || element)) {
-          desired.add(element); matched.set(element, record.rule);
+          desired.set(element, record.rule);
         }
-        const otherModal = roots.some(scope => [...scope.querySelectorAll(modalSelector)].some(element =>
-          ![...desired].some(popup => contains(popup, element)) && visible(element) &&
-          (element.matches(':modal,:popover-open,[role="dialog"]') || element.getAttribute('aria-modal') === 'true')));
+        // A page can move a button or reuse a dialog between batches, even
+        // without a mutation event (for example, a scripted input value).
+        for (const [popup, { rule, anchor }] of matches) {
+          if (desired.size >= maxHidden) break;
+          if (desired.has(popup) || !popup.isConnected || !anchor.isConnected || popup.ownerDocument !== doc) continue;
+          if (yielded && (!anchor.matches(rule.selector) || !rule.anchor(anchor) || popupFor(anchor, rule) !== popup)) continue;
+          desired.set(popup, rule);
+        }
+        const isOtherModal = element => element.isConnected && element.matches(modalSelector) &&
+          !promptOwner(element, desired) && visible(element) &&
+          (element.matches(':modal,:popover-open,[role="dialog"]') || element.getAttribute('aria-modal') === 'true');
+        // A login or other legitimate dialog can open behind the cursor.
+        // Check direct changes now. Leave page locks alone until the queued
+        // pass can check any newly inserted subtrees and oversized bursts.
+        const otherModal = modals.some(isOtherModal) || rescan && ([...changed].some(isOtherModal) || [...added].some(isOtherModal));
+        const deferUnlock = rescan && (rebuild || [...added].some(node => node.isConnected && (node.childElementCount || node.shadowRoot)));
         // A separate adjacent scrim must be empty, explicitly decorative and
         // cover the viewport. Never sweep up generic overlays elsewhere.
-        if (!otherModal) for (const popup of [...desired]) for (const sibling of [popup.previousElementSibling, popup.nextElementSibling]) {
+        const scrims = new Map();
+        if (!otherModal) for (const popup of desired.keys()) for (const sibling of [popup.previousElementSibling, popup.nextElementSibling]) {
           if (!sibling || sibling.getAttribute('aria-hidden') !== 'true' || text(sibling) || sibling.children.length) continue;
           const box = sibling.getBoundingClientRect();
           if (win.getComputedStyle(sibling).position === 'fixed' && box.width >= win.innerWidth * 0.9 && box.height >= win.innerHeight * 0.9) {
-            hide(sibling, popup); desired.add(sibling);
+            scrims.set(sibling, popup);
           }
         }
-        for (const [element, record] of hidden) if (record.owner && desired.has(record.owner) && element.isConnected && !otherModal &&
-          (contains(record.owner, element) || element.getAttribute('aria-hidden') === 'true' && !text(element) && !element.children.length)) desired.add(element);
+        for (const [element, record] of hidden) if (desired.size < maxHidden && !desired.has(element) &&
+          record.owner && desired.has(record.owner) && element.isConnected && !otherModal &&
+          (contains(record.owner, element) || element.getAttribute('aria-hidden') === 'true' && !text(element) && !element.children.length)) desired.set(element, null);
         for (const element of hidden.keys()) if (!desired.has(element)) {
           // Reused dialogs belong to the page again; do not reopen old contents.
           element.removeAttribute(marker); hidden.delete(element);
@@ -257,27 +369,40 @@
           if (!otherModal && !styles.size && !hidden.size) recordBaseline();
           return;
         }
-        for (const popup of desired) {
-          // Close a nested native modal as well as hiding its fixed wrapper.
-          for (const scope of roots) for (const dialog of scope.querySelectorAll('dialog[open],[popover]')) {
-            if (contains(popup, dialog) && dialog !== popup) hide(dialog, popup);
-          }
-          hide(popup, null, matched.get(popup));
+        // Reserve space for confirmed prompts before closing nested native
+        // modals or hiding decorative siblings.
+        for (const [popup, rule] of desired) hide(popup, null, rule);
+        for (const dialog of modals) if (!hidden.has(dialog) && dialog.isConnected && dialog.matches('dialog[open],[popover]')) {
+          const owner = promptOwner(parentOf(dialog), desired);
+          if (owner) hide(dialog, owner);
         }
+        for (const [sibling, popup] of scrims) if (hidden.has(popup)) hide(sibling, popup);
         if (otherModal) restoreLocks();
-        else unlock(roots);
+        else if (!deferUnlock) unlock(mains);
       } catch (error) {
-        clear(); failed = true; onProblem(error);
-      } finally { if (enabled && !failed) observe(); }
+        clear(); onProblem(error);
+      } finally {
+        // Keep label changes caused synchronously by a repair for the next
+        // scan, without scheduling a loop from our own style/marker writes.
+        if (enabled && !scanJob) {
+          collect(observer.takeRecords());
+          if (rescan) { rescan = false; schedule(); }
+        }
+      }
     }
 
     function schedule() {
       // One scan per mutation burst; no page polling or synthetic input events.
-      if (enabled && !failed && timer === null) timer = setTimeout(scan, 50);
+      if (!enabled) return;
+      if (scanJob) rescan = true;
+      else if (timer === null) timer = setTimeout(scan, 50);
     }
     function clear() {
       enabled = false;
       rules = [];
+      groups.clear(); added.clear(); changed.clear(); rebuild = true;
+      scanJob = null; rescan = false;
+      index = new WeakMap(); observed = new WeakSet();
       observer.disconnect();
       if (timer !== null) clearTimeout(timer);
       timer = null;
@@ -286,14 +411,17 @@
       sheets.clear();
       for (const [element, record] of hidden) restoreHidden(element, record);
       hidden.clear();
-      watchedRoots = [doc];
     }
     function setRules(next) {
       if (rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
       // Restore removed policies before re-evaluating the survivors. One engine
       // owns scroll/inert repairs, so overlapping protections cannot race.
-      clear(); failed = false;
+      clear();
       rules = next.slice();
+      for (const rule of rules) {
+        if (!groups.has(rule.selector)) groups.set(rule.selector, []);
+        groups.get(rule.selector).push(rule);
+      }
       enabled = rules.length > 0;
       if (enabled) scan();
     }

@@ -50,7 +50,7 @@
   ${ON}:has(:fullscreen)::before { display: none !important; }
 }`;
   const systemDark = matchMedia('(prefers-color-scheme: dark)');
-  let value = null, topHost = null, topRequested = false, pageDark = false;
+  let value = null, generation = 0, pageDark = false;
   let frames = 0, pending = 0, observer = null, style = null, painter = null;
   let timer = 0, lastCheck = 0, overflow = false;
   const touched = new Set();
@@ -128,8 +128,7 @@
       style = document.getElementById(STYLE_ID) || Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: CSS });
       (document.head || root).append(style);
     }
-    const excluded = topHost !== null && settings.excluded(topHost, value.websiteExceptions);
-    const state = settings.websitesDark(value, systemDark.matches) && !pageDark && !excluded ? 'on' : 'off';
+    const state = settings.websitesDark(value, systemDark.matches) && !pageDark && !value.excluded ? 'on' : 'off';
     if (root.getAttribute(ATTRIBUTE) !== state) root.setAttribute(ATTRIBUTE, state);
     if (!observer) watch();
   }
@@ -200,36 +199,19 @@
     schedule();
   });
 
-  function readTopHost() {
-    if (window === top) return location.hostname;
-    try { return top.location.hostname; } catch { /* A cross-origin top page. */ }
-    const origins = location.ancestorOrigins;
-    if (origins?.length) try { return new URL(origins[origins.length - 1]).hostname; } catch { /* Not a URL. */ }
-    return null;
-  }
-  // Exceptions follow the tab's site. A cross-origin frame in Firefox cannot
-  // read it, so the background answers from the browser's own tab record.
-  function learnTopHost() {
-    if (topHost !== null || topRequested || !value?.websites || !value.websiteExceptions.length) return;
-    topRequested = true;
-    try {
-      api.runtime.sendMessage({ type: 'WEBSITE_THEME_TOP' }).then(reply => {
-        if (typeof reply?.host === 'string') { topHost = reply.host; render(); }
-      }, () => {});
-    } catch { /* The extension was reloaded; this page keeps its current colours. */ }
-  }
-  function receive(stored) { value = settings.normalize(stored); learnTopHost(); render(); schedule(); }
-  // A change that arrives first is newer than the initial read. A page restored
-  // from the back/forward cache missed changes made while it was stored.
-  function read(restored) {
-    try { api.storage.local.get(settings.KEY).then(saved => { if (restored || value === null) receive(saved[settings.KEY]); }, () => {}); }
-    catch { /* See learnTopHost. */ }
+  function receive(theme) { generation++; value = theme; render(); schedule(); }
+  async function read() {
+    const current = ++generation;
+    let result;
+    try { result = await api.runtime.sendMessage({ type: 'GET_WEBSITE_THEME' }); }
+    catch { return; } // An extension reload leaves the document's current colours intact.
+    if (current === generation && result?.ok) receive(result.theme);
   }
 
-  topHost = readTopHost();
   systemDark.addEventListener('change', () => { if (value?.websites) { render(); schedule(); } });
-  addEventListener('pageshow', event => { if (event.persisted) read(true); });
-  try { api.storage.onChanged.addListener((changes, area) => { if (area === 'local' && settings.KEY in changes) receive(changes[settings.KEY].newValue); }); }
-  catch { /* See learnTopHost. */ }
-  read(false);
+  addEventListener('pageshow', event => { if (event.persisted) void read(); });
+  api.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id === api.runtime.id && message?.type === 'PAGE_SETTINGS_CHANGED' && message.theme) receive(message.theme);
+  });
+  void read();
 })();

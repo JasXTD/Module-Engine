@@ -230,8 +230,19 @@
       fail(given.startsWith('trusted-') ? `"${given}" takes arbitrary values, so it is not supported.`
         : `Unknown or unsupported scriptlet "${given}". The user guide lists the supported ones.`);
     }
-    const spec = SCRIPTLETS[name];
+    return validateCall(name, args);
+  }
+
+  // Signed lists contain already-split arguments. Use the same canonical
+  // names and per-scriptlet constraints as local filters.
+  function validateCall(name, args) {
+    if (typeof name !== 'string' || !Array.isArray(args)) fail('Invalid scriptlet call.');
     if (args.length > LIMITS.args) fail(`A scriptlet takes at most ${LIMITS.args} arguments.`);
+    if (!args.every(arg => typeof arg === 'string' && !/[\u0000-\u001f\u007f]/.test(arg)) ||
+        name.length + args.reduce((n, arg) => n + arg.length + 1, 5) > LIMITS.body) fail('Invalid scriptlet call.');
+    if (!name && !args.length) return { name, args };
+    if (!Object.hasOwn(SCRIPTLETS, name)) fail('Unknown or unsupported scriptlet.');
+    const spec = SCRIPTLETS[name];
     const positional = args.slice(0, spec.params), named = args.slice(spec.params);
     if (positional.length < spec.required) fail(`${name} needs ${spec.required} argument${spec.required === 1 ? '' : 's'}.`);
     if (named.length % 2) fail(`${name} takes ${spec.params} argument${spec.params === 1 ? '' : 's'}, then options as name, value pairs.`);
@@ -739,25 +750,16 @@
     }
   }
 
-  // The document-start registration's entry point. A frame learns its top
-  // page's origin from location.ancestorOrigins where the browser provides it,
-  // so a frame of a paused page runs nothing.
-  function boot(select, run, rules, paused) {
+  // Pauses are enforced by native exclusions and by the background for
+  // subframes. Never serialize the person's pause list into page code.
+  function boot(select, run, rules) {
     'use strict';
     try {
-      const ancestors = location.ancestorOrigins;
-      if (ancestors && ancestors.length) {
-        let top = '';
-        try { top = new URL(ancestors[ancestors.length - 1]).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* Opaque origin. */ }
-        if (top && paused.some(domain => top === domain || top.endsWith('.' + domain))) return;
-      }
       run(select(rules, location.hostname));
     } catch { /* The page continues without scriptlets. */ }
   }
 
-  // Source text for a document-start registration: every rule, chosen per
-  // frame by its own hostname. `paused` is the sites whose frames run nothing.
-  const code = (rules, paused = []) => `(${boot})(${select}, ${run}, ${JSON.stringify(rules)}, ${JSON.stringify(paused)});\n`;
+  const code = rules => `(${boot})(${select}, ${run}, ${JSON.stringify(rules)});\n`;
 
-  globalThis.BlockAdsScriptlets = Object.freeze({ parseBody, splitArguments, select, run, boot, code, NAMES, LIMITS });
+  globalThis.BlockAdsScriptlets = Object.freeze({ parseBody, validateCall, splitArguments, select, run, boot, code, NAMES, LIMITS });
 })();

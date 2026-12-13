@@ -43,9 +43,9 @@ test('exceptions cover subdomains, and websites follow the theme only while swit
 // An offline frame: just enough DOM for the content script, with controllable
 // styles, boxes, hit testing, colour scheme, frames, timers and extension storage.
 function page({ host = 'news.example.com', userAgent = CHROME, frame = null, html = true, systemDark = false } = {}) {
-  const calls = [], storageListeners = [], frames = [], observers = new Set(), mediaListeners = [], timers = [];
+  const calls = [], messages = [], frames = [], observers = new Set(), mediaListeners = [], timers = [];
   const styles = new Map(), boxes = new Map();
-  let resolveGet, rejectGet, messageReply = null, clock = 0, timerIds = 0;
+  let resolveGet, rejectGet, clock = 0, timerIds = 0;
   class Node {
     constructor(tag) { this.tagName = tag; this.parentElement = null; this.children = []; this.attributes = new Map(); }
     get isConnected() { let node = this; while (node.parentElement) node = node.parentElement; return node === documentElement; }
@@ -94,9 +94,8 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
       observe(target, options) { this.targets.set(target, options); } disconnect() { this.targets.clear(); observers.delete(this); } },
     addEventListener() {},
     chrome: {
-      storage: { onChanged: { addListener: listener => storageListeners.push(listener) },
-        local: { get: key => { calls.push(['get', key]); return new Promise((resolve, reject) => { resolveGet = resolve; rejectGet = reject; }); } } },
-      runtime: { sendMessage: message => { calls.push(['message', message.type]); return new Promise(resolve => { messageReply = resolve; }); } }
+      runtime: { id: 'test', onMessage: { addListener: listener => messages.push(listener) },
+        sendMessage: message => { calls.push(message.type); return new Promise((resolve, reject) => { resolveGet = resolve; rejectGet = reject; }); } }
     }
   };
   const media = { matches: systemDark, addEventListener: (type, listener) => mediaListeners.push(listener) };
@@ -107,10 +106,9 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
   vm.runInContext(source, context, { filename: 'website-theme.js' });
   const view = {
     context, document, documentElement, calls,
-    answer: value => resolveGet(value === undefined ? {} : { appearance: value }),
+    answer: theme => resolveGet({ ok: true, theme: theme || Settings.DEFAULT }),
     refuse: () => rejectGet(new Error('Extension context invalidated.')),
-    change: (newValue, area = 'local') => storageListeners.forEach(listener => listener({ appearance: { newValue } }, area)),
-    reply: host => messageReply({ ok: true, host }),
+    change: theme => messages.forEach(listener => listener({ type: 'PAGE_SETTINGS_CHANGED', theme }, { id: 'test' })),
     setSystemDark(value) { media.matches = value; mediaListeners.forEach(listener => listener()); },
     // Runs queued animation frames, then delivers pending mutations, until both
     // settle; then time moves on to the next timer, and so on.
@@ -151,7 +149,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('nothing changes on a page while websites are off', async () => {
   const view = page();
-  assert.deepEqual(view.calls, [['get', 'appearance']], 'one storage read at document start');
+  assert.deepEqual(view.calls, ['GET_WEBSITE_THEME'], 'one scoped request at document start');
   view.answer(undefined); await settle(); view.flush();
   assert.equal(view.state(), null);
   assert.equal(view.style(), null);
@@ -219,23 +217,21 @@ test('the theme follows Light, Dark and System, including device changes', async
 
 test('exceptions follow the tab site, including cross-origin frames that ask the background', async () => {
   const top = page({ host: 'news.example.com' });
-  top.answer({ mode: 'dark', websites: true, websiteExceptions: ['example.com'] }); await settle(); top.flush();
+  top.answer({ mode: 'dark', websites: true, excluded: true }); await settle(); top.flush();
   assert.equal(top.state(), 'off');
-  top.change({ mode: 'dark', websites: true, websiteExceptions: [] }); top.flush();
+  top.change({ mode: 'dark', websites: true, excluded: false }); top.flush();
   assert.equal(top.state(), 'on');
   const crossOrigin = { get location() { throw new Error('SecurityError'); } };
   const frame = page({ host: 'widgets.example.net', frame: crossOrigin, userAgent: FIREFOX });
-  frame.answer({ mode: 'dark', websites: true, websiteExceptions: ['example.com'] }); await settle(); frame.flush();
-  assert.equal(frame.state(), 'on', 'not excluded by its own host while the tab site is unknown');
-  assert.deepEqual(frame.calls.at(-1), ['message', 'WEBSITE_THEME_TOP']);
-  frame.reply('shop.example.com'); await settle(); frame.flush();
+  frame.answer({ mode: 'dark', websites: true, excluded: true }); await settle(); frame.flush();
+  assert.deepEqual(frame.calls, ['GET_WEBSITE_THEME']);
   assert.equal(frame.state(), 'off', 'the excluded tab site keeps its frames in their own colours');
   const quiet = page({ host: 'widgets.example.net', frame: crossOrigin });
   quiet.answer({ mode: 'dark', websites: true }); await settle();
-  assert.ok(!quiet.calls.some(call => call[0] === 'message'), 'no question without exceptions');
+  assert.deepEqual(quiet.calls, ['GET_WEBSITE_THEME']);
   const sameOrigin = page({ host: '', frame: { location: { hostname: 'example.com' } } });
-  sameOrigin.answer({ mode: 'dark', websites: true, websiteExceptions: ['example.com'] }); await settle();
-  assert.equal(sameOrigin.state(), 'off', 'a same-origin frame reads the top site itself');
+  sameOrigin.answer({ mode: 'dark', websites: true, excluded: true }); await settle();
+  assert.equal(sameOrigin.state(), 'off', 'a same-origin frame follows the tab decision');
 });
 
 test('a change that arrives first wins, a removed attribute returns, and non-HTML documents are untouched', async () => {

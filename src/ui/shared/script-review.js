@@ -51,10 +51,10 @@
     let accepted = false;
     if (result.count) {
       const title = document.createElement('strong'), explanation = document.createElement('p'), list = document.createElement('ul');
-      title.textContent = result.count + ' hidden Unicode direction control' + (result.count === 1 ? '' : 's');
-      explanation.textContent = 'These characters can change the visual order of code and comments. Read-only previews show them as \\uXXXX; the saved code is unchanged. Positions below refer to the original source (UTF-16 columns).';
+      title.textContent = result.count + ' hidden Unicode character' + (result.count === 1 ? '' : 's');
+      explanation.textContent = 'These characters can change how code looks, end a comment or disguise a name. Previews escape them without changing the saved code. Positions below refer to the original source (UTF-16 columns).';
       for (const entry of result.locations) {
-        const item = document.createElement('li'); item.textContent = 'Line ' + entry.line + ', column ' + entry.column + ': U+' + entry.escape.slice(2) + ' (' + entry.escape + ')'; list.append(item);
+        const item = document.createElement('li'); item.textContent = 'Line ' + entry.line + ', column ' + entry.column + ': U+' + entry.code + ' (' + entry.escape + ')'; list.append(item);
       }
       node.append(title, explanation, list);
       if (result.count > result.locations.length) {
@@ -79,7 +79,7 @@
     const label = document.createElement('label'), preview = document.createElement('textarea'), actions = document.createElement('div');
     const cancel = document.createElement('button'), enable = document.createElement('button');
     const id = 'bidi-' + crypto.randomUUID();
-    dialog.className = 'bidi-dialog'; title.id = id; title.textContent = 'Review hidden direction controls'; dialog.setAttribute('aria-labelledby', id);
+    dialog.className = 'bidi-dialog'; title.id = id; title.textContent = 'Review hidden Unicode characters'; dialog.setAttribute('aria-labelledby', id);
     panes.className = 'review-code'; label.htmlFor = preview.id = id + '-source'; label.textContent = description + ' · escaped, read only';
     preview.value = core.escapeBidi(source); preview.readOnly = true; preview.spellcheck = false; preview.dir = 'ltr';
     const column = document.createElement('div'); column.append(label, preview); panes.append(column);

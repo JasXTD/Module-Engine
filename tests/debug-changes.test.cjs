@@ -178,24 +178,28 @@ test('a proposal being applied is never replaced mid-decision, so Revert keeps i
   let release; f.state.gate = new Promise(resolve => { release = resolve; });
   p.onMessage.fire({ type: 'decide', id: first.id, action: 'apply' }); await settle();
   const second = await f.call(p, 'propose_script', { source: source('Owned', 'void 2;'), id: script.id, revision: script.revision });
-  assert.equal(second.ok, true); assert.equal(f.latest(p, first.id).status, 'pending');
+  assert.match(second.error, /waiting/); assert.equal(f.latest(p, first.id).status, 'pending');
   f.state.gate = null; release(); await settle();
   assert.equal(f.latest(p, first.id).status, 'applied');
   assert.equal((await f.decide(p, first.id, 'revert')).status, 'reverted'); assert.equal(f.state.scripts[0].source, script.source);
-  assert.equal((await f.decide(p, second.proposal.id, 'apply')).status, 'stale');
+  assert.equal((await f.call(p, 'propose_script', { source: source('Owned', 'void 2;'), id: script.id, revision: script.revision })).ok, true);
 });
-test('pending proposals are bounded, newer ones replace older ones, and rejection changes nothing', async t => {
+test('pending proposals keep their source and slot until the user decides', async t => {
   const f = fixture(t), p = f.approve();
   const first = (await f.call(p, 'propose_script', { source: source('One') })).proposal;
-  const replacement = (await f.call(p, 'propose_script', { source: source('One', 'void 1;') })).proposal;
-  assert.equal(f.latest(p, first.id).status, 'superseded');
+  const replacement = { source: source('One', 'void 1;') };
+  assert.match((await f.call(p, 'propose_script', replacement)).error, /waiting/);
+  assert.equal(f.latest(p, first.id).status, 'pending');
+  assert.equal(f.latest(p, first.id).source, source('One'));
   for (const name of ['Two', 'Three', 'Four']) assert.equal((await f.call(p, 'propose_script', { source: source(name) })).ok, true);
   assert.match((await f.call(p, 'propose_script', { source: source('Five') })).error, /Four proposals/);
-  assert.equal((await f.call(p, 'propose_script', { source: source('Four', 'void 4;') })).ok, true);
-  const rejected = await f.decide(p, replacement.id, 'reject');
+  assert.match((await f.call(p, 'propose_script', { source: source('Four', 'void 4;') })).error, /waiting/);
+  const rejected = await f.decide(p, first.id, 'reject');
   assert.equal(rejected.status, 'rejected'); assert.match(f.logs.at(-1).message, /rejected .*"One"/);
   assert.equal(f.state.requests.length, 0);
-  assert.equal((await f.call(p, 'propose_script', { source: source('Five') })).ok, true);
+  const next = (await f.call(p, 'propose_script', replacement)).proposal;
+  assert.notEqual(next.id, first.id);
+  assert.equal(f.latest(p, next.id).source, replacement.source);
 });
 
 test('enable proposals defer to pending edits and respect unprepared dependencies', async t => {
@@ -208,6 +212,8 @@ test('enable proposals defer to pending edits and respect unprepared dependencie
   assert.equal((await f.decide(p, edit.id, 'reject')).status, 'rejected');
   const on = (await f.call(p, 'propose_enabled', { id: plain.id, revision: plain.revision, enabled: true, note: 'Needed for the fix.' })).proposal;
   const shown = f.latest(p, on.id);
+  assert.match((await f.call(p, 'propose_enabled', { id: plain.id, revision: plain.revision, enabled: true })).error, /waiting/);
+  assert.match((await f.call(p, 'propose_script', { source: source('Plain', 'void 2;'), id: plain.id, revision: plain.revision })).error, /waiting/);
   assert.equal(shown.requestedEnabled, true); assert.equal(shown.source, plain.source); assert.equal(shown.note, 'Needed for the fix.');
   const applied = await f.decide(p, on.id, 'apply');
   assert.equal(applied.status, 'applied'); assert.equal(applied.enabled, true); assert.match(f.logs.at(-1).message, /turned on "Plain"/);

@@ -170,9 +170,11 @@ compiler cannot rewrite safely. `allow["*"]` selectors are in neither sheet.
 Without `genericStatic`, the runtime sends generic selectors in frame state as
 before.
 
-Every selector in the sheets carries `:not(:where([data-me-generic-off] *))`, so
-a frame can revoke both sheets by setting that attribute on its root element,
-without changing any selector's specificity. A rule holds at most 256 selectors
+Every selector uses the zero-specificity condition `:not(:where([data-me-generic-off] *))`.
+Simple classes and IDs share it through CSS nesting (`&.ad` and `&#ad`) to
+reduce parsing work. Other selectors carry the same condition directly.
+A frame can revoke both sheets by setting the attribute on its root element.
+A rule holds at most 256 selectors
 and 8,000 selector characters, because Blink ignores selectors after the first
 8,192 simple selectors of one rule. Escaped or uncommon selectors get a rule of
 their own, so one that a browser rejects cannot void its neighbours.

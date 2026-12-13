@@ -149,6 +149,19 @@ async function verify({ browser, until, check, temporary, origin, url, popup }) 
     'websites carry no website-theme trace while it is off');
   const appearance = await open(url('src/ui/appearance/appearance.html'));
   await wait('!document.getElementById("websitesEnabled").disabled', appearance);
+  if (await browser.evaluate("typeof (globalThis.browser||chrome).storage.local.setAccessLevel==='function'", appearance)) {
+    const restricted = await browser.evaluate(`(async () => {
+      const api = globalThis.browser || chrome;
+      const tab = (await api.tabs.query({})).find(tab => tab.url === ${JSON.stringify(origin + '/website-theme/light')} );
+      const [probe] = await api.scripting.executeScript({ target: { tabId: tab.id }, world: 'ISOLATED', func: async () => {
+        const local = (globalThis.browser || chrome).storage.local;
+        const denied = async work => { try { await work(); return false; } catch { return true; } };
+        return [await denied(() => local.get('enabled')), await denied(() => local.set({ websiteThemeStorageProbe: true }))];
+      } });
+      return probe.result;
+    })()`, appearance);
+    check(restricted?.length === 2 && restricted.every(Boolean), 'content scripts cannot read or write local extension storage');
+  }
   const popupSite = await browser.evaluate('activeHostname', popup);
   try {
     await click(appearance, 'label:has(> input[name="mode"][value="dark"])');

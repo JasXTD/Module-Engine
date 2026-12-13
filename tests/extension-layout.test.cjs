@@ -17,6 +17,15 @@ test('the shared inventory includes runtime files and excludes local tooling and
   for(const file of files){assert.ok(fs.statSync(path.join(root,file)).isFile());assert.ok(!/^(tests|development|mcp|\.artifacts)\//.test(file));assert.ok(!/(^|\/)\./.test(file));}
   assert.deepEqual(fs.readdirSync(root).filter(name=>/\.(js|html|css)$/.test(name)),[]);
 });
+test('unlisted working files never enter the inventory and the bundled guide contains no home directory', () => {
+  const source = fs.readFileSync(path.join(root,'scripts/extension-files.cjs'),'utf8');
+  const extra = { ...fs, readdirSync(dir) { return [...fs.readdirSync(dir), 'private.js', 'private.json']; } };
+  const output = {};
+  require('node:vm').runInNewContext(source, { __dirname: path.join(root,'scripts'), module: output,
+    require: name => name === 'node:fs' ? extra : require(name) });
+  assert.deepEqual(Array.from(output.exports.files), [...files]);
+  assert.doesNotMatch(fs.readFileSync(path.join(root,'docs/MCP.md'),'utf8'), /[a-z]:\\+Users\\+|\/(?:home|Users)\//i);
+});
 test('all manifest entry points and bundled rules resolve inside the package', () => {
   resource(manifest.background.service_worker);manifest.background.scripts.forEach(file=>resource(file));
   resource(manifest.action.default_popup);resource(manifest.options_ui.page);

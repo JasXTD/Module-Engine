@@ -38,6 +38,9 @@ async function runChanges({ b, manager, send, check, until, browse, scriptSource
     const id = created.proposal?.id;
     check('A new script proposal is pending', created.ok && created.proposal.status === 'pending');
     await until('document.querySelectorAll(".proposal").length===1', page);
+    const refused = await client.tool('propose_script', { source: second });
+    check('The same script cannot replace a pending review', refused.ok === false && /waiting/.test(refused.error) &&
+      await b.evaluate('document.querySelectorAll(".proposal").length===1', page));
     check('The review shows sites, the unverified note and the exact source', await b.evaluate('(()=>{const card=document.querySelector(".proposal"),after=document.getElementById(' + JSON.stringify('after-' + id) + ');' +
       'return card.querySelector("h3").textContent===' + JSON.stringify('New script: ' + name) + '&&card.querySelector(".review-table").textContent.includes("http://127.0.0.1/mcp-change/*")' +
       '&&card.querySelector(".agent-note").textContent==="Agent’s note (unverified): Marks the page for the offline test."&&after.value===' + JSON.stringify(first) +

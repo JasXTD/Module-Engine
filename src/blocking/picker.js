@@ -195,12 +195,12 @@
     listen(window, 'hashchange', () => { if (location.href !== startUrl) close(); });
     listen(window, 'resize', paint);
     listen(window, 'scroll', paint, true);
-    const changed = (changes, area) => {
-      if (area === 'local' && ['enabled','cosmeticFiltering','whitelistedDomains','cosmeticPausedDomains','rulesets'].some(key => key in changes)) {
+    const changed = (message, sender) => {
+      if (sender.id === api.runtime.id && message?.type === 'PAGE_SETTINGS_CHANGED' && message.cosmetic) {
         void api.runtime.sendMessage({type:'GET_COSMETIC_STATE'}).then(state => { if (!state?.ok || !state.enabled) close(); }).catch(close);
       }
     };
-    api.storage.onChanged.addListener(changed); listeners.push(() => api.storage.onChanged.removeListener(changed));
+    api.runtime.onMessage.addListener(changed); listeners.push(() => api.runtime.onMessage.removeListener(changed));
     observer = new MutationObserver(records => {
       try { if (!api.runtime.id) { close(); return; } } catch { close(); return; }
       if (!host.isConnected || location.href !== startUrl) { close(); return; }

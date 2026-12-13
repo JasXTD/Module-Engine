@@ -48,12 +48,81 @@
           <button type="button" class="btn-site" id="pickElement" disabled><span class="ic ic-target" aria-hidden="true"></span><span>Pick an element to hide</span></button>
         </div>
         <p id="pickerError" class="notice error-notice" role="alert" hidden></p>
+        <section id="translator" class="translator" aria-labelledby="translatorTitle">
+          <div class="layer-row">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 5h12M8 2v3m4 0c-1 5-4 9-10 12M5 9c1 3 3 5 6 7m1 6 5-12 5 12m-8-4h6"/>
+            </svg>
+            <div class="layer-info">
+              <label id="translatorTitle" for="translateEnabled" class="layer-name">Translator</label>
+              <span id="translateStatus" class="layer-desc" role="status">Checking this page…</span>
+            </div>
+            <input type="checkbox" id="translateEnabled" aria-describedby="translateStatus" aria-controls="translateControls" disabled />
+          </div>
+          <div id="translateControls" hidden>
+            <label class="translation-engine">Engine
+              <select id="translateEngine" aria-describedby="translateNote">
+                <option value="browser">Browser translator</option>
+                <option value="llm">Local LLM (browser)</option>
+                <option value="server">Local LLM server</option>
+              </select>
+            </label>
+            <div id="translateServer" hidden>
+              <p class="scope-note">Page text goes to your local app. Use a trusted offline model. Your server can log or forward text.</p>
+              <details id="serverDetails">
+                <summary id="serverSummary">Set up your server</summary>
+                <label>Local API URL
+                  <input type="text" id="serverAddress" maxlength="96" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:11434/v1" />
+                </label>
+                <label>Model ID
+                  <input type="text" id="serverModel" maxlength="160" autocomplete="off" spellcheck="false" placeholder="As shown in your local app" />
+                </label>
+                <p class="scope-note">The test sends “Hola” to your OpenAI-compatible API. Changing or forgetting the server clears its saved sites.</p>
+                <div class="site-actions">
+                  <button type="button" id="serverSave">Test &amp; save</button>
+                  <button type="button" id="serverForget" disabled>Forget server</button>
+                </div>
+              </details>
+              <p id="serverStatus" role="status" class="scope-note" hidden></p>
+            </div>
+            <div class="translation-languages">
+              <label>From<select id="translateFrom"><option value="auto">Auto-detect</option></select></label>
+              <label>To<select id="translateTo"></select></label>
+            </div>
+            <p class="scope-note" id="translateServerScope" hidden>The site can read translations shown on the page. Private translation opens a separate tab.</p>
+            <div class="site-actions">
+              <button type="button" id="translatePage" class="primary">Translate page</button>
+              <button type="button" id="translatePrivate" hidden>Private translation</button>
+              <button type="button" id="translateRange">Select A to B</button>
+            </div>
+            <button type="button" id="translateSelected" hidden>Translate selection</button>
+            <button type="button" id="translateRestore" hidden>Restore original</button>
+            <div class="layer-row" id="translateAlwaysRow" hidden>
+              <label class="layer-name" id="translateAlwaysLabel" for="translateAlways">Always translate this site</label>
+              <input type="checkbox" id="translateAlways" aria-describedby="translateNote" disabled />
+            </div>
+            <p class="scope-note" id="translateAutoScope" hidden>Automatic mode sends new text to your model as the site changes and on future visits.</p>
+            <div class="layer-row">
+              <label class="layer-name" for="translateNotifications">Show translation notifications</label>
+              <input type="checkbox" id="translateNotifications" checked disabled />
+            </div>
+            <p id="translateNotificationError" class="notice error-notice" role="alert" hidden></p>
+            <p id="translateNote" class="scope-note"></p>
+          </div>
+        </section>
         <div class="layer-row">
           <div class="layer-info">
             <span class="layer-name">Block pop-ups and redirects</span>
             <span class="layer-desc" id="popupScope">Stops pop-ups, frame takeovers and scripted page changes</span>
           </div>
           <input type="checkbox" id="togglePopups" aria-label="Block pop-ups and redirects on this site" disabled />
+        </div>
+        <div class="layer-row sub" id="strictGuardRow" hidden>
+          <div class="layer-info">
+            <span class="layer-name">Strict mode</span>
+            <span class="layer-desc" id="strictGuardScope">Also block new tabs, windows and downloads opened by this page. Reload after changing.</span>
+          </div>
+          <input type="checkbox" id="toggleStrictGuard" aria-label="Strict mode on this site" aria-describedby="strictGuardScope" disabled />
         </div>
         <div class="layer-row">
           <div class="layer-info">
@@ -267,7 +336,9 @@
   </div>
 
   <script src="../../shared/shared.js"></script>
+  <script src="../../shared/translator-server.js"></script>
   <script src="../../blocking/network.js"></script>
+  <script src="translator.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

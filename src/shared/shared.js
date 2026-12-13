@@ -21,7 +21,9 @@
     }
     // URL converts internationalized names to ASCII/punycode for DNR.
     const host = url.hostname.toLowerCase().replace(/\.$/, "");
-    const hostname = foldWWW ? host.replace(/^www\./, "") : host;
+    // Fold a single www alias only. Revalidating a saved site or a reviewed
+    // backup must never peel off another label and widen its scope.
+    const hostname = foldWWW && !host.startsWith("www.www.") ? host.replace(/^www\./, "") : host;
     const labels = hostname.split(".");
     if (hostname.length > 253 ||
         (labels.length < 2 && hostname !== "localhost") ||
@@ -46,8 +48,16 @@
   }
 
   function whitelistScope(hostname, domains) {
-    return domains.filter(domain => domainMatches(hostname, domain))
-      .sort((a, b) => a.length - b.length)[0] || "";
+    // Return the broadest covering site. Bulk callers reuse a Set so each
+    // lookup visits only this hostname's ancestors, even for large lists.
+    const listed = Array.isArray(domains) ? new Set(domains) : domains;
+    let scope = "";
+    for (;;) {
+      if (listed.has(hostname)) scope = hostname;
+      const dot = hostname.indexOf(".");
+      if (dot < 0) return scope;
+      hostname = hostname.slice(dot + 1);
+    }
   }
 
   // Security decisions must not collapse independent sibling hosts. Without a

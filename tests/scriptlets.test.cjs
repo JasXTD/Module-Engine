@@ -325,7 +325,7 @@ test('one scriptlet that cannot apply leaves the others working', () => {
   assert.doesNotThrow(() => evaluate(page(), `(${S.run})([{ name: 'constructor', args: [] }, { name: 'set-constant', args: [1] }, null])`));
 });
 
-test('the document-start code picks each frame\'s rules by its own host and skips frames of a paused page', () => {
+test('the document-start code selects by host and never receives a pause list', () => {
   const rule = (body, include, exception = false) => ({ include, exclude: [], exception, ...call(body) });
   const rules = [rule('+js(set, topFlag, true)', ['example.test']), rule('+js(set, frameFlag, true)', ['player.test']), rule('+js(set, topFlag, true)', ['quiet.example.test'], true)];
   const code = S.code(rules, ['paused.test']);
@@ -337,8 +337,6 @@ test('the document-start code picks each frame\'s rules by its own host and skip
   assert.deepEqual(frame('www.example.test', null), { top: true, frame: null });
   assert.deepEqual(frame('player.test', ['https://www.example.test']), { top: null, frame: true });
   assert.deepEqual(frame('quiet.example.test', null), { top: null, frame: null });
-  // location.ancestorOrigins names the top page; a paused top page turns its frames' scriptlets off.
-  assert.deepEqual(frame('player.test', ['https://other.test', 'https://www.paused.test']), { top: null, frame: null });
-  assert.deepEqual(frame('player.test', ['https://paused.test', 'https://example.test']), { top: null, frame: true }, 'only the top page counts');
+  assert.ok(!code.includes('paused.test'));
   assert.match(code, /^\(function boot\(/);
 });

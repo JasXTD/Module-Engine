@@ -46,13 +46,17 @@
       Object.assign(item, { status, error, decidedAt: Date.now(), source: null, previousSource: null });
       notify(session, item);
     }
-    function admit(session, scriptId, sameNew) {
+    function admit(session, scriptId, metadata) {
       if (active !== session) throw new Error('Debug connection ended.');
-      // The proposal being decided right now is never replaced underneath its decision.
-      const pending = pendingOf(session), replaced = pending.filter(item => item.id !== session.deciding && (scriptId ? item.scriptId === scriptId : sameNew(item)));
-      if (pending.length - replaced.length >= LIMITS.pending)
+      // Keep the reviewed card stable through the decision, including across
+      // source and on/off requests. Check and remember without an intervening await.
+      const pending = pendingOf(session);
+      const existing = pending.find(item => (scriptId && item.scriptId === scriptId) ||
+        (item.name === metadata.name && item.namespace === metadata.namespace));
+      if (existing) throw new Error('A ' + (existing.kind === 'script' ? 'source change' : 'change') +
+        ' for this script is waiting for the user. Check module_engine_get_proposal before proposing another.');
+      if (pending.length >= LIMITS.pending)
         throw new Error('Four proposals are already waiting for the user. Check them with module_engine_get_proposal before proposing more.');
-      return replaced;
     }
     const stale = 'This script changed since you read it. Call module_engine_get_script again before proposing a change.';
     async function proposeScript(session, args) {
@@ -75,8 +79,7 @@
         if (duplicate) throw new Error('A script with this @name and @namespace is installed. Pass its id (' + duplicate.id + ') and revision to propose an edit.');
         if (library.scripts.length >= core.LIMITS.scripts) throw new Error('The library already holds the maximum of ' + core.LIMITS.scripts + ' scripts.');
       }
-      const replaced = admit(session, script?.id, item => !item.scriptId && item.name === metadata.name && item.namespace === metadata.namespace);
-      for (const item of replaced) settle(session, item, 'superseded');
+      admit(session, script?.id, metadata);
       // Saving keeps prepared dependencies only when their declarations are unchanged.
       const specs = core.assetSpecs(metadata);
       const needsDependencies = specs.length > 0 && (!script?.assets || core.bidiDigests(script.assets).length > 0 || JSON.stringify(specs) !== JSON.stringify(core.assetSpecs(script.metadata)));
@@ -94,9 +97,7 @@
       if (!script) throw new Error('Script not found.');
       if (script.revision !== args.revision) throw new Error(stale);
       if (script.enabled === args.enabled) throw new Error('This script is already ' + (args.enabled ? 'on.' : 'off.'));
-      if (pendingOf(session).some(item => item.kind === 'script' && item.scriptId === script.id))
-        throw new Error('A source change for this script is waiting for the user, who can apply and turn it on together.');
-      for (const item of admit(session, script.id)) settle(session, item, 'superseded');
+      admit(session, script.id, script.metadata);
       const item = { id: crypto.randomUUID(), kind: 'enabled', status: 'pending', scriptId: script.id, baseRevision: script.revision,
         name: script.metadata.name, namespace: script.metadata.namespace, requestedEnabled: args.enabled, wasEnabled: script.enabled,
         // Turning code on shows what it can access; turning it off needs no source review.
@@ -110,11 +111,11 @@
       if (action === 'apply_enable' && item.kind !== 'script') return;
       if ((action === 'apply_enable' || item.kind === 'enabled' && item.requestedEnabled) &&
           BlockAdsUserScriptCore.hasBidi(source) && acknowledgeBidi !== true) {
-        item.error = 'Review the escaped source and acknowledge its hidden direction controls before enabling.'; return;
+        item.error = 'Review the escaped source and acknowledge its hidden Unicode characters before enabling.'; return;
       }
       // For an enable proposal, needsDependencies is only set when it would turn the script on.
       if (item.needsDependencies && (action === 'apply_enable' || item.kind === 'enabled')) {
-        item.error = 'Prepare this script’s dependencies and review any hidden direction controls in Modules & scripts before turning it on' + (item.kind === 'script' ? ', or apply it without turning it on.' : '.'); return;
+        item.error = 'Prepare this script’s dependencies and review any hidden Unicode characters in Modules & scripts before turning it on' + (item.kind === 'script' ? ', or apply it without turning it on.' : '.'); return;
       }
       const library = await userscripts.inspect();
       const script = item.scriptId ? library.scripts.find(entry => entry.id === item.scriptId) : null;
@@ -158,7 +159,7 @@
       try {
         // An edit returns to its previous source, saved off like any edit.
         if (item.kind === 'enabled' && item.wasEnabled && BlockAdsUserScriptCore.hasBidi(script.source))
-          throw new Error('Turning this source back on needs a fresh review of its hidden direction controls. Propose enabling it again or use Modules & scripts.');
+          throw new Error('Turning this source back on needs a fresh review of its hidden Unicode characters. Propose enabling it again or use Modules & scripts.');
         if (item.kind === 'enabled') await userscripts.request({ type: 'US_ENABLE', id: item.scriptId, revision: item.undo.revision, enabled: item.wasEnabled });
         else if (item.undo.created) await userscripts.request({ type: 'US_DELETE', id: item.scriptId, revision: item.undo.revision });
         else await userscripts.request({ type: 'US_SAVE', id: item.scriptId, revision: item.undo.revision, source: item.undo.source });

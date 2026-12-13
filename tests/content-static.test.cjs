@@ -26,8 +26,8 @@ function load({ readyState = 'loading' } = {}) {
     addEventListener: (type, listener) => { listeners[type] = listener; }
   };
   const shield = () => ({ setRules() {}, setEnabled() {}, clear() {} });
-  const chrome = { runtime: { id: 'test', sendMessage: message => new Promise((resolve, reject) => requests.push({ message, resolve, reject })) },
-    storage: { onChanged: { addListener: listener => { listeners.storage = listener; } } } };
+  const chrome = { runtime: { id: 'test', sendMessage: message => new Promise((resolve, reject) => requests.push({ message, resolve, reject })),
+    onMessage: { addListener: listener => { listeners.message = listener; } } } };
   const context = vm.createContext({ chrome, document, location: { hostname: 'news.test' }, console: { warn() {}, error() {} },
     setTimeout, clearTimeout, BlockAdsProcedural: { create: shield }, BlockAdsReddit: { policyFor: () => ({}) },
     BlockAdsButtons: { create: shield }, BlockAdsOverlays: { create: shield }, BlockAdsPrompts: { notification: {}, install: {} } });
@@ -48,7 +48,7 @@ function load({ readyState = 'loading' } = {}) {
     },
     async fail(index = requests.length - 1) { requests[index].reject(new Error('Receiving end does not exist.')); await settle(); },
     async loaded() { document.readyState = 'interactive'; listeners.DOMContentLoaded(); await settle(); },
-    async changed() { listeners.storage({ genericCosmeticFiltering: {} }, 'local'); await settle(); }
+    async changed() { listeners.message({ type: 'PAGE_SETTINGS_CHANGED', cosmetic: true }, { id: 'test' }); await settle(); }
   };
 }
 
@@ -160,9 +160,7 @@ test('a content script injected into an already-loaded page treats an absent com
 test('an open page replaces its CSS on a community list revision and ignores routine status checks', async () => {
   const page = load({ readyState: 'complete' });
   const reply = selector => page.reply({ genericStatic: false, staticAssumed: false, siteSelectors: [selector] });
-  const revision = (before, after) => page.listeners.storage({
-    communityStatus: { oldValue: { id: before }, newValue: { id: after } }
-  }, 'local');
+  const revision = (before, after) => page.listeners.message({ type: 'PAGE_SETTINGS_CHANGED', cosmetic: before !== after }, { id: 'test' });
   await reply('.bundled');
   revision(null, 'update-one');
   assert.equal(page.requests.length, 2);

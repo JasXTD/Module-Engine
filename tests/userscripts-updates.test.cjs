@@ -362,7 +362,7 @@ test('accessChange lists every way an update needs more than the installed scrip
   ];
   for (const [metadata, reason] of cases) assert.deepEqual(core.accessChange(installed, script('1.1', metadata)), [reason], reason + ': ' + metadata);
   assert.deepEqual(core.accessChange(installed, script('1.1', extra, 'Renamed')), ['it changes its @name or @namespace']);
-  assert.deepEqual(core.accessChange(installed, script('1.1', extra, 'Updater', 'const label = "a‮b";')), ['it contains hidden direction controls']);
+  assert.deepEqual(core.accessChange(installed, script('1.1', extra, 'Updater', 'const label = "a‮b";')), ['it contains hidden Unicode characters']);
   assert.deepEqual(core.accessChange(installed, script('1.1', extra + '// @grant GM_cookie\n// @connect evil.test\n')), ['it asks for GM_cookie', 'it asks to contact evil.test'], 'every reason is listed');
 });
 

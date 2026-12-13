@@ -116,12 +116,19 @@
     })().catch(error => { guardReady = undefined; throw error; });
     await guardReady;
   }
+  // URL has already canonicalized numeric IPv4 forms. IP literals have no
+  // parent domains, including for redirects and privileged cookie calls.
+  function hostMatches(host, domain) {
+    return host === domain || (!host.startsWith('[') && !/^\d+(?:\.\d+){3}$/.test(host) && host.endsWith('.' + domain));
+  }
+  function connectAllowed(host, own, connects) {
+    return connects.some(rule => rule === '*' || (rule === 'self' ? host === own : hostMatches(host, rule.replace(/^\*\./, ''))));
+  }
   function destination(value, metadata, pageURL) {
     let url; try { url = new URL(value); } catch { fail('Use an absolute HTTP(S) request URL.'); }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 8192) fail('Use an HTTP(S) URL without embedded credentials.');
     const hosts = metadata.connects, ownHost = new URL(pageURL).hostname;
-    if (hosts.length && !hosts.some(host => host === '*' || host === 'self' && url.hostname === ownHost ||
-        host !== 'self' && (url.hostname === host.replace(/^\*\./, '') || url.hostname.endsWith('.' + host.replace(/^\*\./, ''))))) fail('Request destination is outside this script’s @connect scope.');
+    if (hosts.length && !connectAllowed(url.hostname, ownHost, hosts)) fail('Request destination is outside this script’s @connect scope.');
     url.hash = ''; return url.href;
   }
   function decode(value, limit = LIMITS.body) {
@@ -395,5 +402,5 @@
         error: timeout ? 'Request timed out.' : controller.signal.aborted ? 'Request aborted.' : String(error?.message || error) });
     } finally { clearTimeout(timer); release?.(); transfers.delete(transfer); }
   }
-  globalThis.BlockAdsUserScriptNetwork = Object.freeze({ LIMITS, prepare, fetchSource, verify, validate, validateForSender, regularTransfer, request, configure, encode, decode, makeBody, reserve, redirected });
+  globalThis.BlockAdsUserScriptNetwork = Object.freeze({ LIMITS, hostMatches, connectAllowed, prepare, fetchSource, verify, validate, validateForSender, regularTransfer, request, configure, encode, decode, makeBody, reserve, redirected });
 })();

@@ -50,7 +50,7 @@ test('exceptions decide whether a generic selector is in the main sheet, the exc
   assert.ok(base.includes(`.base${condition}${DECLARATION}`), 'shared rule');
   assert.ok(base.endsWith(`#\\31 ad${condition}${DECLARATION}`), 'an escaped selector gets a rule of its own');
   assert.ok(!/global|excepted|near|a >|bad/.test(base.slice(base.indexOf('*/'))));
-  assert.ok(excepted.includes(`.site-excepted${condition},\n.rule-excepted${condition}${DECLARATION}`));
+  assert.ok(excepted.endsWith(`${condition} {\n&.site-excepted,\n&.rule-excepted${DECLARATION}\n}`));
   assert.throws(() => compile({ generic: [], allow: {}, exceptions: [{ include: [], selector: '.x' }] }), /Invalid exception rule/);
 });
 
@@ -87,13 +87,24 @@ test('the committed stylesheets and bundle metadata equal a rebuild from the com
   // Every rule stays below Blink's per-rule selector limit and one bad selector voids at most 256.
   const inSheets = new Set();
   for (const sheet of [base, excepted]) {
-    const body = sheet.slice(sheet.indexOf('*/') + 3);
-    for (const rule of body.split(`${DECLARATION}\n`).filter(Boolean)) {
-      const selectors = rule.split(',\n');
-      assert.ok(selectors.length <= 256 && (selectors.length === 1 || selectors.join('').length <= 8000), `rule starting ${selectors[0]}`);
-      assert.ok(selectors.every(selector => selector.endsWith(condition)), 'every selector can be revoked');
-      for (const selector of selectors) inSheets.add(selector.trim());
+    const body = sheet.slice(sheet.indexOf('*/') + 3), prefix = condition + ' {\n';
+    const end = body.indexOf('\n}\n');
+    assert.ok(body.startsWith(prefix) && end > prefix.length, 'one shared revocation condition for simple classes and IDs');
+    const resolved = [];
+    for (const [section, nested] of [[body.slice(prefix.length, end + 1), true], [body.slice(end + 3), false]]) {
+      for (const rule of section.split(`${DECLARATION}\n`).filter(Boolean)) {
+        const selectors = rule.split(',\n');
+        assert.ok(selectors.length <= 256 && (selectors.length === 1 || selectors.join('').length <= 8000), `rule starting ${selectors[0]}`);
+        for (const selector of selectors) {
+          if (nested) assert.match(selector, /^&[.#][\w-]+$/);
+          else assert.ok(selector.endsWith(condition), 'every selector can be revoked');
+          resolved.push(nested ? selector.slice(1) + condition : selector);
+        }
+      }
     }
+    const expected = sheet === base ? data.generic.filter(s => !inState.has(s) && !everywhere.has(s)) : data.genericStatic.excepted;
+    assert.deepEqual(resolved.sort(), expected.map(selector => scope(selector, condition)).sort(), 'all original subjects and exception boundaries survive');
+    for (const selector of resolved) inSheets.add(selector);
   }
   for (const selector of everywhere) {
     assert.ok(!inSheets.has(selector + condition) && !inState.has(selector), `${selector}, excepted everywhere, is in neither sheet nor frame state`);

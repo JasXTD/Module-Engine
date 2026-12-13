@@ -158,7 +158,7 @@ function build(args) {
   const updateUrl = option(args, '--firefox-update-url');
   const manifest = readManifest();
   versionParts(manifest.version);
-  // A fresh require: the inventory reads the working tree each time.
+  // Check each listed input and its parents for links on every build.
   delete require.cache[require.resolve('./extension-files.cjs')];
   const { files } = require('./extension-files.cjs');
   if (!files.includes('manifest.json')) throw new Error('The inventory has no manifest.json.');

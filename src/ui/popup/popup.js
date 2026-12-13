@@ -28,6 +28,7 @@ const toggleInstallPrompts = byId("toggleInstallPrompts");
 const toggleDeceptiveButtons = byId("toggleDeceptiveButtons");
 const toggleSitePrompts = byId("toggleSitePrompts");
 const togglePopups = byId("togglePopups");
+const toggleStrictGuard = byId("toggleStrictGuard");
 const toggleCommunity = byId("toggleCommunity");
 const communityStatusEl = byId("communityStatus");
 let communityInfo = null;
@@ -47,6 +48,7 @@ const allowDomainList = byId("allowDomainList");
 let currentSettings = null;
 let activeHostname = "";
 let activeTabId = null;
+let activeTabPrivate = false;
 let pickerError = '';
 let busy = false;
 let lastError = "";
@@ -61,6 +63,7 @@ async function detectActiveTabDomain() {
   if (tab?.url && /^https?:\/\//i.test(tab.url)) {
     try { activeHostname = normalizeDomain(tab.url); } catch { activeHostname = ""; }
     activeTabId = tab.id;
+    activeTabPrivate = tab.incognito;
   }
   currentDomainEl.textContent = activeHostname || "Browser / unsupported page";
   currentDomainEl.title = activeHostname;
@@ -106,7 +109,9 @@ function renderUI() {
   const settings = currentSettings;
   document.body.setAttribute("aria-busy", String(busy));
   // Tabs only change what is on screen, so they stay usable while a command runs.
-  for (const element of document.querySelectorAll('input, button:not([role="tab"])')) element.disabled = busy || !settings || element.dataset.commandBusy === 'true';
+  for (const element of document.querySelectorAll('input, button:not([role="tab"])')) {
+    if (!element.closest('#translator')) element.disabled = busy || !settings || element.dataset.commandBusy === 'true';
+  }
   renderWebsiteTheme();
   retryButton.disabled = busy;
   errorPanel.textContent = lastError;
@@ -122,6 +127,7 @@ function renderUI() {
     statusText.textContent = lastError ? "Protection not verified" : "Checking protection…";
     masterState.textContent = "";
     siteBadge.hidden = true;
+    byId("strictGuardRow").hidden = true;
     return;
   }
   masterToggle.checked = settings.enabled;
@@ -177,8 +183,15 @@ function renderUI() {
     : scope ? "Inactive while this site is paused"
     : popupScope ? `On for ${popupScope} and its subdomains. Reload the page after changing.`
     : "Stops pop-ups, frame takeovers and scripted page changes";
+  const strictScope = activeHostname ? whitelistScope(activeHostname, settings.strictGuardDomains) : "";
+  byId("strictGuardRow").hidden = !popupScope;
+  toggleStrictGuard.checked = Boolean(strictScope);
+  toggleStrictGuard.disabled = busy || !settings.enabled || !popupScope || Boolean(scope);
+  byId("strictGuardScope").textContent = !settings.enabled || scope ? "Inactive while protection is paused"
+    : strictScope && strictScope !== activeHostname ? `Turning this off changes ${strictScope} and its subdomains. Reload after changing.`
+    : "Also block new tabs, windows and downloads opened by this page. Reload after changing.";
   const customNetworkBlocks = BlockAdsNetwork.parse(settings.customNetworkFilters ?? "").some(rule => rule.action.type === "block");
-  const anyFilters = settings.cosmeticFiltering || promptsEnabled && !promptScope || settings.customBlockedDomains.length > 0 || customNetworkBlocks ||
+  const anyFilters = Boolean(popupScope) || settings.cosmeticFiltering || promptsEnabled && !promptScope || settings.customBlockedDomains.length > 0 || customNetworkBlocks ||
     settings.rulesets.ads_ruleset || settings.rulesets.trackers_ruleset || settings.rulesets.community_ruleset || (settings.rulesets.threats_ruleset && threatStatus?.available);
   statusText.textContent = lastError ? "Check protection status" : busy ? "Applying changes…" :
     !settings.enabled ? "Protection paused" : scope ? "Paused on this site" :
@@ -363,6 +376,10 @@ togglePopups.addEventListener("change", () => {
   if (!currentSettings || !activeHostname) return;
   runCommand({ type: "SET_SITE_POPUPS", domain: activeHostname, blocked: togglePopups.checked });
 });
+toggleStrictGuard.addEventListener("change", () => {
+  if (!currentSettings || !activeHostname) return;
+  runCommand({ type: "SET_SITE_STRICT", domain: activeHostname, enabled: toggleStrictGuard.checked });
+});
 siteWhitelistBtn.addEventListener("click", () => {
   if (!currentSettings || !activeHostname) return;
   runCommand({
@@ -384,7 +401,7 @@ allowForm.addEventListener("submit", async event => {
 });
 retryButton.addEventListener("click", () => runCommand({ type: "GET_STATE" }));
 api.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"].some(key => key in changes)) return;
+  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"].some(key => key in changes)) return;
   if (busy) refreshPending = true;
   else void runCommand({ type: "GET_STATE" }, true);
 });
@@ -392,6 +409,7 @@ api.storage.onChanged.addListener((changes, area) => {
   renderUI();
   try { await detectActiveTabDomain(); }
   catch { currentDomainEl.textContent = "Current page unavailable"; }
+  void ModuleEngineTranslatorPopup.attach(api, activeTabId, activeTabPrivate);
   try { communityInfo = await (await fetch(api.runtime.getURL("rules/community-info.json"))).json(); }
   catch { communityInfo = null; }
   await runCommand({ type: "GET_STATE" });

@@ -73,9 +73,12 @@ async function runDesktop({ b, manager, send, check, until, browse, scriptSource
       d.downloadLegacy=String(typeof handle.abort==='function'&&handle.then===undefined);
     });
     document.addEventListener('desktop-download-again',()=>GM.download('/usnet/bytes.bin','desktop-modern.bin').then(()=>{d.downloadAgain='yes';},fail));
-    document.addEventListener('desktop-overwrite',()=>GM.download({url:'/usnet/bytes.bin',name:'desktop-overwrite.bin',conflictAction:'overwrite'})
-      .then(()=>GM.download({url:'/usnet/json?overwrite',name:'desktop-overwrite.bin',conflictAction:'overwrite',user:'desktop',password:'secret'}))
-      .then(()=>{d.overwritten='yes';},fail));
+    document.addEventListener('desktop-overwrite',()=>{
+      try { GM.download({url:'/usnet/bytes.bin',name:'desktop-overwrite.bin',conflictAction:'overwrite'}); }
+      catch (error) { d.overwriteDenied=String(error.message.includes('cannot overwrite')); }
+      GM.download({url:'/usnet/json?overwrite',name:'desktop-overwrite.bin',user:'desktop',password:'secret'})
+        .then(()=>{d.overwritten='yes';},fail);
+    });
     document.addEventListener('desktop-prompt',()=>GM.download({url:'/usnet/bytes.bin',name:'desktop-prompt.bin',conflictAction:'prompt'})
       .then(()=>{d.prompted='saved';},error=>{d.prompted='rejected: '+error.message;}));
     document.addEventListener('desktop-abort',()=>{
@@ -168,7 +171,7 @@ async function runDesktop({ b, manager, send, check, until, browse, scriptSource
     const overwriteFiles=(await fs.readdir(path.join(temp,'exports'))).filter(name=>name.startsWith('desktop-overwrite'));
     const overwritten=overwriteFiles.length===1?JSON.parse(await fs.readFile(path.join(temp,'exports',overwriteFiles[0]),'utf8')):null;
     evidence.desktopOverwrite={records:overwrites,files:overwriteFiles,authorization:overwritten?.authorization};
-    check('conflictAction overwrite replaces the same file with the newer download', overwrites.length===2&&overwrites.every(record=>record.state==='complete')&&
+    check('Overwrite is refused and only the normal download reaches the browser', await b.evaluate("document.documentElement.dataset.overwriteDenied==='true'",page)&&overwrites.length===1&&overwrites.every(record=>record.state==='complete')&&
       new Set(overwrites.map(record=>record.filename)).size===1&&overwriteFiles.join()==='desktop-overwrite.bin'&&overwritten?.value===42);
     check('Download credentials reach the server as Basic authentication', overwritten?.authorization==='Basic ZGVza3RvcDpzZWNyZXQ=');
     extraSaved.push(...overwriteFiles);

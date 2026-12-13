@@ -22,9 +22,21 @@ test('raw direction controls produce review warnings and located lint diagnostic
 test('direction-control locations use original UTF-16 offsets and JavaScript line endings', () => {
   const input = 'a\r\n😀\u202e\rb\u2066\nc\u2069\u2028d\u200e\u2029e\u061c';
   const result = core.bidiControls(input);
-  assert.equal(result.count, 5);
-  assert.deepEqual(result.locations.map(({ line, column }) => [line, column]), [[2,3],[3,2],[4,2],[5,2],[6,2]]);
+  assert.equal(result.count, 7);
+  assert.deepEqual(result.locations.map(({ line, column }) => [line, column]), [[2,3],[3,2],[4,2],[4,3],[5,2],[5,3],[6,2]]);
   for (const item of result.locations) assert.equal(core.escapeBidi(input[item.offset]), item.escape);
+});
+
+test('comment terminators and invisible identifier characters require review and block automatic changes', () => {
+  const clean = source('// reviewed');
+  for (const ch of ['\u2028', '\u2029', '\u200b', '\u200c', '\u200d', '\u3164', '\u115f', '\uffa0', '\ufeff', '\u{E0100}']) {
+    const input = source('// reviewed' + ch + 'void 1;');
+    assert.equal(core.bidiControls(input).count, 1);
+    assert.ok(!core.escapeBidi(input).includes(ch));
+    assert.equal(BlockAdsLint.inspect(input).diagnostics[0].kind, 'bidi');
+    assert.ok(core.parse(input).warnings.length);
+    assert.ok(core.accessChange(clean, input).length);
+  }
 });
 
 test('ordinary RTL text and already escaped source are not treated as hidden controls', () => {

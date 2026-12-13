@@ -327,14 +327,7 @@
   });
   window.addEventListener('pageshow', event => { if (event.isTrusted) { pageSuspended = false; void evaluateAndApply(); } });
 
-  // communityStatus publishes the active list ID after its rules have been applied.
-  if (api.storage && api.storage.onChanged) {
-    api.storage.onChanged.addListener((changes, area) => {
-      if (area !== "local") return;
-      const status = changes.communityStatus;
-      if (status?.oldValue?.id !== status?.newValue?.id || ["enabled", "rulesets", "cosmeticFiltering", "flagSuspects",
-        "whitelistedDomains", "popupBlockedDomains", "genericCosmeticFiltering", "proceduralFiltering", "customCosmeticFilters", "cosmeticPausedDomains",
-        "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"].some(key => key in changes)) evaluateAndApply();
-    });
-  }
+  api.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id === api.runtime.id && message?.type === "PAGE_SETTINGS_CHANGED" && message.cosmetic) void evaluateAndApply();
+  });
 })();

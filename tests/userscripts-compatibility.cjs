@@ -148,6 +148,15 @@ async function runCompatibility({ b, manager, send, check, until, browse, script
   check('noframes prevents child execution', await b.evaluate("document.body.dataset.topOnly==='true'&&!document.querySelector('iframe').contentDocument.body.dataset.topOnly", frames));
   const denied = await send({ type: 'US_SAVE', source: scriptSource('Unsupported directive', '// @grant none\n', '', '// @unsupported-fixture\n') });
   check('Unsupported directives are rejected without execution', !denied.ok && /Unsupported metadata/.test(denied.error));
+  await install('Offline download validation', ['GM_download', 'GM.download'], `
+    const validate = call => { try { call(); return 'accepted'; } catch (error) { return error.message; } };
+    document.body.dataset.unsafeFile = validate(() => GM_download('/usnet/bytes.bin', 'invalid.exe'));
+    document.body.dataset.overwrite = validate(() => GM.download({url:'/usnet/bytes.bin', name:'safe.bin', conflictAction:'overwrite'}));
+  `, '// @connect 127.0.0.1\n// @noframes\n', '/compat-download');
+  const downloads = await page('/compat-download');
+  await until('document.body.dataset.overwrite', downloads);
+  check('Both download spellings reject unsafe options before requesting native access',
+    await b.evaluate('/Unsupported download filename/.test(document.body.dataset.unsafeFile)&&/cannot overwrite/.test(document.body.dataset.overwrite)', downloads));
   for (let i = 0; i < 10; i++) await install('Offline simultaneous cache ' + i, ['GM_getValue', 'GM_registerMenuCommand'],
     'document.body.dataset.cache' + i + '=String(GM_getValue("saved",42)); GM_registerMenuCommand("Ready ' + i + '",()=>{});', '// @noframes\n', '/compat-many');
   const many = await page('/compat-many');
@@ -165,14 +174,31 @@ async function runCompatibility({ b, manager, send, check, until, browse, script
   await until('!document.getElementById("worldLimitWarning").hidden', manager);
   check('Manager explains the limit when many isolated scripts are enabled', true);
   if (b.send) {
-    for (let i = 10; i < 12; i++) await install('Offline world overflow ' + i, ['GM_getValue'],
-      'document.body.dataset.cache' + i + '=String(GM_getValue("saved",42));', '// @noframes\n', '/compat-many');
+    for (let i = 10; i < 12; i++) {
+      await install('Offline world overflow ' + i, ['GM_getValue'],
+        'document.body.dataset.cache' + i + '=String(GM_getValue("saved",42));', '// @noframes\n', '/compat-many');
+      if (i === 10) {
+        const single = await page('/compat-many');
+        await until('document.body.dataset.cache9==="42"', single);
+        check('The first overflow script fails closed without messaging', await b.evaluate('!document.body.dataset.cache10', single));
+      }
+    }
     const overflow = await page('/compat-many');
     await until('Array.from({length:10},(_,i)=>document.body.dataset["cache"+i]).every(value=>value==="42")', overflow);
     check('Chromium world overflow does not execute privileged script bodies', await b.evaluate('!document.body.dataset.cache10&&!document.body.dataset.cache11', overflow));
     const messages = b.events.filter(event => event.method === 'Runtime.consoleAPICalled' && event.params.type === 'error')
       .flatMap(event => event.params.args.map(arg => arg.description || arg.value || '')).filter(text => text.includes('10 isolated script worlds'));
     check('Chromium world exhaustion reports an actionable error', messages.length >= 2);
+    // Two harmless runners without grants would both run in the fallback
+    // global without the lexical guard. No transport substitution or tokens.
+    for (let i = 10; i < 12; i++) {
+      const script = (await send({ type: 'US_LIST' })).scripts.find(item => item.metadata.name === 'Offline world overflow ' + i);
+      check('Privileged overflow fixture disabled ' + i, (await send({ type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: false })).ok);
+      await install('Offline fallback isolation ' + i, ['none'], 'document.body.dataset.plain' + i + '="ran";', '// @noframes\n', '/compat-many');
+    }
+    const shared = await page('/compat-many');
+    await until('document.readyState==="complete" && document.body.dataset.cache9==="42" && document.body.dataset.plain10==="ran"', shared);
+    check('A reused Chromium world refuses the second body even without GM grants', await b.evaluate('!document.body.dataset.plain11', shared));
     evidence.worldLimit = { perDocument: 10, overflowBodiesRan: false, messages: messages.slice(-2) };
   }
   const blocker = await send({ type: 'GET_STATE' });

@@ -35,6 +35,8 @@
     const assetJobs = new Map(), requests = new Map(), tabs = new Map(), openingTabs = new Set(), tabRates = new Map();
     const sourceJobs = new Map(), frameProbes = new Map(), cookieJobs = new Map();
     const diagnosticRates = new Map();
+    let admissionTokens, loadingTokens;
+    const pendingByScript = new Map();
     let diagnosticSink = null, diagnosticPending = 0;
     const actions = BlockAdsUserScriptActions.create(api, connection => connections.get(connection.id) === connection);
     // Scheduled checks and link interception only produce review data. Library
@@ -66,11 +68,26 @@
           !message || message.type !== 'US_VALUE' || !Object.hasOwn(VALUE_METHODS, message.operation) ||
           typeof message.id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(message.id) ||
           typeof message.token !== 'string' || !/^[a-f0-9]{64}$/.test(message.token)) throw new Error('Invalid userscript storage request.');
+      if (sender.userScriptWorldId !== undefined && sender.userScriptWorldId !== core.nativeId(message.id))
+        throw new Error('Invalid userscript world.');
     }
-    function enqueueValue(message, sender) {
+    // Ports and one-shot GM messages share one cold read. No unauthenticated
+    // request can claim a queue slot. Reconciliation wins over an older read,
+    // and authorize() still rechecks persistent state and page scope on use.
+    function loadAdmissionTokens() {
+      return loadingTokens ??= read().then(library => { admissionTokens ??= activeTokens(library); })
+        .finally(() => { loadingTokens = null; });
+    }
+    function checkToken(message) {
+      if (admissionTokens.get(message.id) !== message.token)
+        throw new Error('This userscript is inactive or its capability has expired. Reload the page.');
+    }
+    async function enqueueValue(message, sender) {
       validateValueRequest(message, sender);
+      const sink = diagnosticSink;
+      if (!admissionTokens) await loadAdmissionTokens();
+      checkToken(message);
       if (message.operation === 'diagnostic') {
-        const sink = diagnosticSink;
         if (!sink) return Promise.resolve({ ok: false, error: 'Diagnostic capture is off.' });
         if (typeof message.message !== 'string' || message.message.length > 2048 || typeof message.stack !== 'string' || message.stack.length > 8192)
           throw new Error('Invalid userscript diagnostic.');
@@ -284,7 +301,11 @@
       void openTab(job, details);
       return { ok: true };
     }
+    function activeTokens(library) {
+      return new Map(library.enabled ? library.scripts.filter(script => script.enabled).map(script => [script.id, script.token]) : []);
+    }
     function reconcileConnections(library, available = true) {
+      admissionTokens = available ? activeTokens(library) : new Map();
       for (const connection of connections.values()) {
         const script = library.scripts.find(item => item.id === connection.scriptId);
         if (!available || !library.enabled || !script?.enabled || script.token !== connection.token) closeConnection(connection);
@@ -306,30 +327,47 @@
       if (granted(metadata, 'listValues')) return { keys: Object.keys(script.values), revision };
       return { revision };
     }
-    function receiveConnection(port) {
-      let connection;
+    async function receiveConnection(port) {
+      let connection, disconnected = false;
       try {
         if (typeof port.name !== 'string' || port.name.length > 160) throw new Error('Invalid userscript connection.');
         const [, id, capability] = /^US_CHANNEL:([a-f0-9-]+):([a-f0-9]+)$/.exec(port.name) || [];
         const message = { type: 'US_VALUE', operation: 'connect', id, token: capability }, sender = port.sender;
         validateValueRequest(message, sender);
+        port.onDisconnect.addListener(() => {
+          disconnected = true;
+          if (connection) dropConnection(connection);
+        });
+        if (!admissionTokens) await loadAdmissionTokens();
+        if (disconnected) return;
+        checkToken(message);
         const active = [...connections.values()];
+        const own = active.filter(item => item.scriptId === id);
         if (active.length >= 256 || active.filter(item => item.sender.tab.id === sender.tab.id).length >= 64 ||
-            active.filter(item => item.scriptId === id).length >= 64) throw new Error('Too many active userscript connections.');
-        connection = { id: crypto.randomUUID(), scriptId: id, token: capability, sender, port, menus: [], ready: false };
-        connections.set(connection.id, connection);
-        port.onDisconnect.addListener(() => dropConnection(connection));
+            own.length >= 64 || own.filter(item => item.sender.tab.id === sender.tab.id).length >= 16)
+          throw new Error('Too many active userscript connections.');
         // Cache hydration has separate bounded admission: otherwise a page
         // matching more than eight legacy scripts permanently rejects some at
         // startup. It shares the low-priority lane, never manager capacity.
-        if (connectionPending >= 64) throw new Error('Too many pending userscript connections. Reload the page.');
-        connectionPending++;
+        // Count queued work until it drains, even if the sender immediately
+        // disconnects. Otherwise one script could still exhaust all 64 slots.
+        const pending = pendingByScript.get(id) || 0;
+        if (connectionPending >= 64 || pending >= 16)
+          throw new Error('Too many pending userscript connections. Reload the page.');
+        connection = { id: crypto.randomUUID(), scriptId: id, token: capability, sender, port, menus: [], ready: false };
+        connections.set(connection.id, connection);
+        connectionPending++; pendingByScript.set(id, pending + 1);
         void schedule(values, async () => {
+          if (!connections.has(connection.id)) return;
           const { library, script, metadata } = await authorize(message, sender);
           if (!connections.has(connection.id)) return;
           connection.ready = true; connection.metadata = metadata;
           port.postMessage({ type: 'ready', connectionId: connection.id, ...valueSnapshot(script, metadata, library.revision) });
-        }, () => { connectionPending--; }).catch(error => closeConnection(connection, errorText(error)));
+        }, () => {
+          connectionPending--;
+          const left = pendingByScript.get(id) - 1;
+          if (left) pendingByScript.set(id, left); else pendingByScript.delete(id);
+        }).catch(error => closeConnection(connection, errorText(error)));
       } catch (error) {
         if (connection) closeConnection(connection, errorText(error));
         else {
@@ -462,11 +500,11 @@
         // The revision check above ties this one-time decision to these exact
         // saved bytes. Saving/updating always pauses the script; no consent sticks.
         if (message.enabled && core.hasBidi(script.source) && message.acknowledgeBidi !== true)
-          throw new Error('This source contains hidden direction controls. Review the escaped source and acknowledge them before enabling.');
+          throw new Error('This source contains hidden Unicode characters. Review the escaped source and acknowledge them before enabling.');
         if (message.enabled) {
           const digests = core.bidiDigests(script.assets);
           if (digests.length && !same(digests, message.reviewedRequires))
-            throw new Error('Review the hidden direction controls in the executable dependencies in Modules & scripts before enabling.');
+            throw new Error('Review the hidden Unicode characters in the executable dependencies in Modules & scripts before enabling.');
           if (digests.length) script.reviewedRequires = digests;
           await network.verify(script);
         }
@@ -591,11 +629,17 @@
         : granted(metadata, VALUE_METHODS[message.operation]) || message.operation === 'menus' &&
           Array.isArray(message.menus) && !message.menus.length && granted(metadata, 'unregisterMenuCommand');
       if (core.nativeWorld(metadata) !== 'USER_SCRIPT' || !permitted ||
-          !core.allows(metadata, sender.url) || (!metadata.allFrames && sender.frameId !== 0) ||
-          (sender.userScriptWorldId !== undefined && sender.userScriptWorldId !== core.nativeId(script.id))) throw new Error('This userscript is not allowed to perform that storage operation here.');
+          !core.allows(metadata, sender.url) || (!metadata.allFrames && sender.frameId !== 0))
+        throw new Error('This userscript is not allowed to perform that storage operation here.');
       const available = await access();
       if (!available.available) throw new Error(available.error);
-      if (!available.scripts.some(item => item.worldId === core.nativeId(script.id))) throw new Error('This userscript is no longer registered.');
+      // Some browsers omit userScriptWorldId. Require a current guarded runner
+      // and an explicitly message-enabled named world even on those browsers.
+      const worldId = core.nativeId(script.id);
+      const runner = available.scripts.find(item => item.world === 'USER_SCRIPT' && item.worldId === worldId);
+      if (!runner?.js?.at(-1)?.code?.endsWith(core.isolatedFooter(metadata)) ||
+          !available.worlds.some(world => world.worldId === worldId && world.messaging === true))
+        throw new Error('This userscript is no longer registered. Refresh script access and reload the page.');
       // Chromium can retain the original MessageSender URL after pushState.
       // Read this frame's live URL in our isolated extension world using the
       // existing scripting permission; never trust a URL supplied by a script.

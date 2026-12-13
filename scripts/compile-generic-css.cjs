@@ -134,9 +134,18 @@ function groupable(selector) {
 }
 
 function stylesheet(selectors, condition) {
-  const grouped = [], single = [];
-  for (const selector of selectors) (groupable(selector) ? grouped : single).push(scope(selector, condition));
-  return (HEADER + hidingCss(grouped) + single.map(selector => `${selector} { display: none !important; }\n`).join('')).trimEnd();
+  const simple = [], grouped = [], single = [];
+  for (const selector of selectors) {
+    if (!groupable(selector)) single.push(scope(selector, condition));
+    else if (/^[.#][\w-]+$/.test(selector)) simple.push(selector);
+    else grouped.push(scope(selector, condition));
+  }
+  // Share the zero-specificity condition. &.class and &#id keep the original
+  // subject and allow the browser to index each class and ID separately.
+  let nested = '';
+  if (simple.length === 1) grouped.push(simple[0] + condition);
+  else if (simple.length) nested = condition + ' {\n' + hidingCss(simple.map(selector => '&' + selector)) + '}\n';
+  return (HEADER + nested + hidingCss(grouped) + single.map(selector => `${selector} { display: none !important; }\n`).join('')).trimEnd();
 }
 
 // `cosmetic`: { generic, allow, exceptions }, where exceptions are the scoped and

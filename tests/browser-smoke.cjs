@@ -18,6 +18,7 @@ const executables = {
 const executable = process.env.BLOCKADS_TEST_BROWSER || executables[browserName];
 if (!executable) throw new Error('Choose chrome, edge or firefox.');
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+const firefoxStartupTimeout = 60000;
 const defaults = { enabled: true, cosmeticFiltering: true,
   rulesets: { ads_ruleset: true, trackers_ruleset: true, threats_ruleset: true },
   customBlockedDomains: [], whitelistedDomains: [] };
@@ -42,7 +43,10 @@ function protocol(write) {
       if (closed) return Promise.reject(new Error('Browser connection closed'));
       return new Promise((resolve, reject) => {
         const id = ++next;
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, 20000);
+        // BiDi can accept the connection before the first Firefox window
+        // finishes starting. Only the session handshake uses the startup limit.
+        const timeout = method === 'session.new' || method === 'session.subscribe' ? firefoxStartupTimeout : 20000;
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, timeout);
         pending.set(id, { resolve, reject, timer });
         write({ id, method, params, ...(sessionId ? { sessionId } : {}) });
       });
@@ -82,9 +86,9 @@ async function chromium(extension, profile, denyPort, { headless = true, network
     `--proxy-server=http://127.0.0.1:${denyPort}`,
     // Live pages must pass the proxy even for Chromium's implicit localhost
     // and link-local exclusions. Loopback fixtures remain offline-only.
-    networkMode === 'live-public' ? '--proxy-bypass-list=<-loopback>' : '--proxy-bypass-list=localhost;127.0.0.1;[::1]',
+    networkMode === 'live-public' ? '--proxy-bypass-list=<-loopback>' : '--proxy-bypass-list=localhost;localhost.;127.0.0.1;[::1]',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]',
+    '--host-resolver-rules=MAP localhost. 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]',
     ...(useSocket ? ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1'] : ['--remote-debugging-pipe']),
     `--user-data-dir=${profile}`, 'about:blank'
   ], { windowsHide: true, stdio: useSocket ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
@@ -305,7 +309,7 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
     const endpoint = await new Promise((resolve, reject) => {
       // Cold Firefox startup on Windows can exceed 20 seconds before exposing
       // BiDi. Wait for that endpoint, with a bounded startup timeout, not a sleep.
-      const timer = setTimeout(() => reject(new Error('Firefox BiDi startup timed out')), 60000);
+      const timer = setTimeout(() => reject(new Error('Firefox BiDi startup timed out')), firefoxStartupTimeout);
       const read = data => {
         stderr += data;
         const match = stderr.match(/WebDriver BiDi listening on (ws:\/\/127\.0\.0\.1:\d+)/);
@@ -363,6 +367,26 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
     };
     return {
       version: session.capabilities, id: uuid, popup, evaluate, navigate, close, front, events: rpc.events,
+      async extensionTab(file) {
+        const { contexts } = await rpc.send('browsingContext.getTree', { maxDepth: 0 });
+        const found = contexts.find(item => item.url === 'moz-extension://' + uuid + '/' + file);
+        if (found) return { id:found.context, extensionPage:true };
+      },
+      async clickFrameLink(page, frameUrl, selector) {
+        // Gecko's remote iframe needs its own BiDi input context. An element
+        // origin lets the browser hit-test the link in that frame's viewport.
+        await front(page);
+        const { contexts } = await rpc.send('browsingContext.getTree', { root: page.id, maxDepth: 1 });
+        const child = contexts[0].children.find(frame => frame.url === frameUrl);
+        if (!child) throw new Error('Missing fixture frame ' + frameUrl);
+        const found = await rpc.send('script.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})`,
+          target: { context: child.context }, awaitPromise: false });
+        const sharedId = found.result?.sharedId;
+        if (!sharedId) throw new Error('Missing frame link ' + selector);
+        await rpc.send('input.performActions', { context: child.context, actions: [{ type: 'pointer', id: 'frame-mouse', parameters: { pointerType: 'mouse' },
+          actions: [{ type: 'pointerMove', origin: { type: 'element', element: { sharedId } }, x: 0, y: 0, duration: 0 },
+            { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
+      },
       reload: target => rpc.send('browsingContext.reload', { context: target.id, wait: 'complete' }),
       consoleErrors: async () => JSON.parse(await chromeEvaluate('JSON.stringify(window.moduleEngineErrors)')),
       scriptErrors: async () => JSON.parse(await chromeEvaluate('JSON.stringify(window.moduleEngineScriptErrors)')),
@@ -485,7 +509,8 @@ if (require.main === module) (async () => {
   for (const file of extensionFiles) {
     sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
   }
-  const redditFixture = await require('./reddit-browser.cjs').aliasFixture(extension);
+  const strictGuardOnly = process.argv.includes('--strict-guard-only');
+  const redditFixtures = strictGuardOnly ? [] : [await require('./reddit-browser.cjs').aliasFixture(extension)];
   const youtubeFixtures = process.argv.includes('--youtube-only') ? await require('./youtube-browser.cjs').aliasFixture(extension) : [];
   const requests = [];
   // This proxy never resolves or forwards a destination. Every non-loopback
@@ -517,6 +542,7 @@ if (require.main === module) (async () => {
     if (require('./website-theme-browser.cjs').serve(req, res)) return;
     if (require('./scriptlets-browser.cjs').serve(req, res)) return;
     requests.push(req.url);
+    if (require('./strict-guard-browser.cjs').serve(req, res)) return;
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Content-Type', 'text/html');
     if (req.url === '/picker-csp') res.setHeader('Content-Security-Policy', "require-trusted-types-for 'script'; trusted-types 'none'");
@@ -578,7 +604,7 @@ if (require.main === module) (async () => {
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const fixtureUrl = `http://127.0.0.1:${server.address().port}/fixture`;
-  const evidence = { browser: browserName, temporary, sourceHashes, fixtureOverrides: [redditFixture, ...youtubeFixtures], checks: [], startedAt: new Date().toISOString() };
+  const evidence = { browser: browserName, temporary, sourceHashes, fixtureOverrides: [...redditFixtures, ...youtubeFixtures], checks: [], startedAt: new Date().toISOString() };
   let browser;
   const check = (condition, description) => { assert.ok(condition, description); evidence.checks.push(description); };
   try {
@@ -593,8 +619,12 @@ if (require.main === module) (async () => {
     const state = () => send({ type: 'GET_STATE' });
     const match = (url, type = 'script', initiator = 'https://fixture.example') => browser.evaluate(
       `api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type, initiator })})`);
-    check((await state()).ok, 'extension loads and reports verified state (Reddit hostname alias is limited to the local fixture)');
+    check((await state()).ok, 'extension loads and reports verified state');
     check(!(await browser.evaluate('errorPanel.hidden === false')), 'popup has no startup error');
+    if (strictGuardOnly) {
+      await require('./strict-guard-browser.cjs').verify({ browser, until, check, send, origin: new URL(fixtureUrl).origin, requests, downloadDirectory, temporary });
+      evidence.success = true; return;
+    }
     if (process.argv.includes('--youtube-only')) {
       await require('./youtube-browser.cjs').verify({ browser, send, state, until, check, origin: new URL(fixtureUrl).origin });
       check(!browser.events.some(event => event.method === 'Runtime.exceptionThrown' || event.method === 'log.entryAdded' && event.params.level === 'error'),
@@ -902,9 +932,18 @@ if (require.main === module) (async () => {
     // Each grouped rule must parse whole in this browser; a rejected rule would drop its neighbours.
     evidence.genericSheets = await browser.evaluate(`Promise.all(['rules/community-generic.css', 'rules/community-generic-excepted.css'].map(async file => {
       const text = await (await fetch(api.runtime.getURL(file))).text();
-      const rules = text.slice(text.indexOf('*/') + 2).split(' { display: none !important; }').map(rule => rule.trim()).filter(Boolean);
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(text);
+      const nested = sheet.cssRules[0], end = text.indexOf('\\n}\\n');
+      if (end < 0 || !nested?.cssRules?.length || nested.selectorText !== ':not(:where([data-me-generic-off] *))') throw Error('Missing generic revocation condition in ' + file);
+      const expected = text.slice(text.indexOf(' {\\n') + 3, end).split(' { display: none !important; }').map(rule => rule.trim()).filter(Boolean);
+      const parsedChildren = [...nested.cssRules];
+      if (parsedChildren.length !== expected.length || parsedChildren.some((rule, i) =>
+        rule.selectorText !== expected[i].replaceAll(',\\n', ', ') || rule.style.display !== 'none' || rule.style.getPropertyPriority('display') !== 'important'
+      )) throw Error('Lost a nested generic selector or declaration in ' + file);
+      const rules = text.slice(end + 3).split(' { display: none !important; }').map(rule => rule.trim()).filter(Boolean);
       const rejected = rules.filter(rule => { const parsed = new CSSStyleSheet(); parsed.replaceSync(rule + ' { display: none !important; }'); return parsed.cssRules.length !== 1; });
-      return { file, bytes: text.length, rules: rules.length, grouped: rules.filter(rule => rule.includes(',\\n')).length,
+      return { file, bytes: text.length, rules: rules.length + expected.length, grouped: [...rules, ...expected].filter(rule => rule.includes(',\\n')).length,
         rejectedGrouped: rejected.filter(rule => rule.includes(',\\n')).map(rule => rule.slice(0, 160)), rejectedSingle: rejected.filter(rule => !rule.includes(',\\n')) };
     }))`);
     check(evidence.genericSheets.every(item => item.grouped > 0 && !item.rejectedGrouped.length), 'this browser parses every grouped rule of both generic stylesheets');
@@ -1077,7 +1116,8 @@ if (require.main === module) (async () => {
     check(await browser.evaluate(`window.framePopup(${JSON.stringify(framePopupTarget)})`, popupPage),
       'cross-origin child frame completes its synthetic pop-up probe');
     await pause(1000);
-    check(!requests.some(url => url.startsWith('/popup-')), 'top-page and cross-origin-frame pop-ups never load');
+    evidence.popupBlocking.requests = requests.filter(url => url.startsWith('/popup-'));
+    check(evidence.popupBlocking.requests.length === 0, 'top-page and cross-origin-frame pop-ups never load');
     check(!(await send({ type: 'GET_LOG' })).entries.some(entry => /^Blocked a pop-up/.test(entry.message)),
       'page-dispatched pop-up events cannot forge activity-log entries');
     await send({ type: 'SET_SITE_POPUPS', domain: '127.0.0.1', blocked: false });

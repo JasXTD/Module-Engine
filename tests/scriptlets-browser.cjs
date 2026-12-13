@@ -165,13 +165,10 @@ async function verify({ open, evaluate, wait, close, send, check, origin, frameO
     page = await open(url);
     if (!early) await pause(1500);
     check(await evaluate('window.meFlag === undefined && window.meRmntRan === true', page), `no scriptlet runs while turned off by ${what}`);
-    // A paused top page also turns them off in a frame from another site. Started
-    // at document start, a frame learns its top page from location.ancestorOrigins;
-    // a browser without it would still run the frame's own site's scriptlets.
+    // The background checks the top page when any site is paused.
     if (what === 'a site pause' && crossOrigin) {
       const paused = await evaluate('window.meFrameState()', page);
-      if (!early || await evaluate("'ancestorOrigins' in location", page)) check(paused?.flag === null, 'a frame of a paused page runs no scriptlets');
-      else check(paused?.flag === true, 'without ancestorOrigins, a document-start frame of a paused page runs its own site\'s scriptlets (documented limit)');
+      check(paused?.flag === null, 'a frame of a paused page runs no scriptlets');
     }
     await close(page);
     await on();

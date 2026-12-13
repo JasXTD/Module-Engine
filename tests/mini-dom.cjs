@@ -120,6 +120,9 @@ class Document extends Node {
   createElement(tag) { return new Element(this, tag); }
   elementsFromPoint() { return this.hits; }
   createTextNode(data) { return new Text(this, data); }
+  // Test roots are documents or shadow fragments. Real iterator behavior
+  // across DOM changes is exercised by the native browser fixtures.
+  createNodeIterator(root, filter) { return this.createTreeWalker(root, filter); }
   createTreeWalker(root, filter) {
     // NodeFilter.SHOW_ELEMENT (1) and SHOW_TEXT (4).
     const nodes = [...root.descendants()].filter(node => filter & 1 && node.nodeType === 1 || filter & 4 && node.nodeType === 3);

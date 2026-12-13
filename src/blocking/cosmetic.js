@@ -40,7 +40,7 @@
 
   function envelope(selector) {
     if (typeof selector !== 'string' || !selector.trim() || selector.length > LIMITS.selector ||
-        /[{}\u0000-\u001f]|\/\*|\*\//.test(selector) || selector.startsWith('+js(')) {
+        /[{}\u0000-\u001f]|\/\*|\*\//.test(selector) || selector.trimStart().startsWith('+js(')) {
       throw new Error('Invalid selector: scripts, declarations and control characters are unsupported.');
     }
   }

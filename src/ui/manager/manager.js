@@ -125,7 +125,7 @@
       const asset = !dirty() && !stale() ? script?.assets?.[index] : null;
       if (asset) {
         const detail = document.createElement('small'); detail.textContent = size(asset.size) + ' · SHA-256 ' + asset.sha256 +
-          (asset.bidi ? ' · Hidden direction controls (escaped in preview)' : ''); info.append(detail);
+          (asset.bidi ? ' · Hidden Unicode characters (escaped in preview)' : ''); info.append(detail);
         const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Review contents'; button.disabled = locked;
         button.addEventListener('click', () => run(async () => {
           const response = await send({ type: 'US_ASSET_READ', id: script.id, revision: script.revision, index });

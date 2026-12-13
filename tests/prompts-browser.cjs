@@ -152,6 +152,44 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
     await enable(); await wait('!document.getElementById("host").shadowRoot.getElementById("shadow").open');
     await click('read'); await wait('readClicks === 1');
     check(true, 'install prompt inside an open shadow root is closed and page input restored');
+    await setup(`<div id="host"></div><section class="small" id="positive">${notification}</section>`, { lock: false });
+    await enable(); await wait(hidden('positive'));
+    await evaluate(`(() => {
+      const shadow = document.getElementById('host').attachShadow({mode:'open'});
+      shadow.innerHTML = '<dialog open id="late"><h2>Install HD codec to watch this video</h2><span role="button"><b>Details</b></span></dialog>';
+      document.getElementById('positive').remove();
+    })()`);
+    await wait('![...document.querySelectorAll("style")].some(style => style.textContent.includes("data-module-engine-overlay-"))');
+    const late = 'document.getElementById("host").shadowRoot.getElementById("late")';
+    await evaluate(`${late}.querySelector('b').firstChild.data = "Install codec"`);
+    await wait(`!${late}.open`);
+    check(true, 'a relabelled action in a late open shadow root is detected after an unrelated prompt leaves');
+    await setup(`<section class="small" id="positive">${notification}</section>`);
+    await enable(); await wait(hidden('positive'));
+    await evaluate(`(() => {
+      const box = document.createElement('div'); box.id = 'components';
+      for (let i = 0; i < 140; i++) {
+        const host = document.createElement('div');
+        host.attachShadow({ mode: 'open' });
+        box.append(host);
+      }
+      const root = box.lastElementChild.shadowRoot;
+      root.innerHTML = ${JSON.stringify('<dialog open id="beyond">' + install + '</dialog>')};
+      document.body.append(box);
+      return true;
+    })()`);
+    const beyond = 'document.getElementById("components").lastElementChild.shadowRoot.getElementById("beyond")';
+    await wait(`!${beyond}.open`);
+    check(await evaluate(hidden('positive') + ' && !document.getElementById("content").inert && ' + hidden('ad')),
+      'The 140th open shadow root is protected alongside the original prompt, input repair and ad filter');
+    await evaluate(`(() => { const d = ${beyond}; d.querySelector("button").textContent = "Details"; d.show(); })()`);
+    await wait(`getComputedStyle(${beyond}).display !== "none"`);
+    await evaluate(`${beyond}.querySelector("button").textContent = "Install codec"`);
+    await wait(`!${beyond}.open`);
+    check(true, 'Reused dialogs in late roots are released and detected again without reloading');
+    await patch({ notificationPromptBlocking: false, deceptivePromptBlocking: false });
+    await wait(`${beyond}.open && !${hidden('positive')}`);
+    check(await evaluate('document.getElementById("content").inert'), 'Pausing restores both roots and their original lock');
     await setup(`<dialog id="prompt">${install}</dialog>`, { lock: false });
     await evaluate('document.getElementById("prompt").showModal()'); await enable(); await wait(hidden('prompt'));
     await evaluate('(() => { document.getElementById("prompt").innerHTML="<h2>Save your work</h2><button>Save</button>"; document.getElementById("prompt").showModal(); })()');

@@ -33,6 +33,7 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
   }
   const api = {
     tabs: {
+      async sendMessage(id, message, options) { (state.pageMessages ??= []).push(clone({ id, message, options })); },
       onCreated: event('tabCreated'), onUpdated: event('tabUpdated'), onRemoved: event('tabRemoved'),
       async query() { return clone(Object.values(state.tabs)); },
       async get(id) { await fault('tabRead'); if (!state.tabs[id]) throw new Error('Missing tab'); return clone(state.tabs[id]); },
@@ -48,6 +49,7 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
       async clear(name) { delete state.alarms[name]; }
     },
     storage: { onChanged: event('storageChanged'), local: {
+      async setAccessLevel({ accessLevel }) { state.storageAccess = accessLevel; },
       async get(keys) { await tick(); return clone(Object.fromEntries([keys].flat().filter(k => k in state.storage).map(k => [k, state.storage[k]]))); },
       async set(value) { await fault('save'); Object.assign(state.storage, clone(value)); },
       async remove(keys) { await tick(); for (const key of [keys].flat()) delete state.storage[key]; }
@@ -207,6 +209,449 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
   return { state, send, ready, shared: context.BlockAds, listeners, api, context };
 }
 
+test('storage is restricted and only scoped page decisions and invalidations reach content scripts', async () => {
+  const appearance = { mode: 'dark', websites: true, websiteExceptions: ['example.com', 'private.test'] };
+  const server = { id: 'server', address: 'private.test', token: 'secret' };
+  const h = harness({ appearance, translatorServer: server, showTranslationNotifications: false,
+    translatorSites: { 'https://www.example.com': { serverAuto: true, serverId: 'server', from: 'es', to: 'en' } } });
+  await h.ready;
+  assert.equal(h.state.storageAccess, 'TRUSTED_CONTEXTS');
+  const sender = { id: 'test', url: 'https://frame.test/', tab: h.state.tabs[1], frameId: 2 };
+  const theme = { mode: 'dark', websites: true, excluded: true };
+  assert.deepEqual(await h.send({ type: 'GET_WEBSITE_THEME' }, sender), { ok: true, theme });
+  const settings = { type: 'GET_TRANSLATOR_SETTINGS', serverId: 'server', from: 'es', to: 'en' };
+  assert.equal((await h.send(settings, sender)).ok, false);
+  assert.deepEqual(await h.send(settings, { ...sender, url: sender.tab.url, frameId: 0 }),
+    { ok: true, serverValid: true, autoValid: true, notifications: false });
+  h.listeners.storageChanged({ userscriptManager: { newValue: 'secret' }, communityStatus: { oldValue: { id: 'a' }, newValue: { id: 'a' } } }, 'local');
+  await settle();
+  assert.equal(h.state.pageMessages, undefined);
+  h.listeners.storageChanged({ communityStatus: { newValue: { id: 'b' } }, appearance: { newValue: appearance },
+    translatorServer: { newValue: server }, showTranslationNotifications: { newValue: false } }, 'local');
+  await settle();
+  assert.deepEqual(h.state.pageMessages, [
+    { id: 1, message: { type: 'PAGE_SETTINGS_CHANGED', cosmetic: true, theme } },
+    { id: 1, message: { type: 'TRANSLATOR_SETTINGS_CHANGED', serverChanged: true, notifications: false }, options: { frameId: 0 } }
+  ]);
+});
+
+test('overlapping storage notifications keep the latest page preference last', async () => {
+  const h = harness();
+  await h.ready;
+  let resolveTabs, queries = 0;
+  const tabs = new Promise(resolve => { resolveTabs = resolve; });
+  h.api.tabs.query = () => { queries++; return tabs; };
+  for (const value of [false, true]) h.listeners.storageChanged({ showTranslationNotifications: { newValue: value } }, 'local');
+  resolveTabs([h.state.tabs[1]]);
+  await settle();
+  assert.equal(queries, 1);
+  assert.deepEqual(h.state.pageMessages.map(({ message }) => message.notifications), [false, true]);
+});
+
+test('translation is opted in only by the popup and scoped to the current origin and tab', async () => {
+  const h = harness();
+  const request = { type:'TRANSLATOR_TAB', tabId:1, origin:'https://www.example.com', enabled:true,
+    follow:true, engine:'browser', from:'es', to:'en' };
+  const page = { id:'test', frameId:0, url:h.state.tabs[1].url, tab:h.state.tabs[1] };
+  assert.equal((await h.send(request,page)).ok,false);
+  for (const patch of [{origin:'https://other.example'}, {origin:request.origin+'/page'}, {tabId:2},
+    {engine:'network'}, {from:'private text'}, {to:'auto'}, {follow:1}]) {
+    assert.equal((await h.send({...request,...patch})).ok,false);
+  }
+  assert.equal(h.state.session.translatorTabs, undefined);
+  assert((await h.send({...request, text:'private text'})).ok);
+  const saved = {origin:request.origin,engine:'browser',from:'es',to:'en',follow:true};
+  assert.deepEqual(h.state.session.translatorTabs, {1:saved});
+  const stop = {type:'TRANSLATOR_STOP'};
+  for (const change of [{frameId:1},{id:'not-this-extension'},{url:'https://other.example/'},{documentLifecycle:'cached'}]) {
+    assert.equal((await h.send(stop,{...page,...change})).ok,false);
+  }
+  assert.equal(h.state.session.translatorTabs[1].follow,true);
+  assert((await h.send(stop,page)).ok);
+  assert.deepEqual(h.state.session.translatorTabs[1],{...saved,follow:false});
+  assert((await h.send({...request,enabled:false,follow:false})).ok);
+  assert.deepEqual(h.state.session.translatorTabs,{});
+});
+
+test('only the popup can remember an exact translation origin and private tabs cannot save it', async () => {
+  const h = harness();
+  const origin = 'https://www.example.com';
+  const settings = { engine:'browser', from:'zh-Hant', to:'en' };
+  const request = { type:'TRANSLATOR_TAB', tabId:1, origin, enabled:true, follow:true, always:true, ...settings };
+  const page = { id:'test', frameId:0, url:h.state.tabs[1].url, tab:h.state.tabs[1] };
+  assert.equal((await h.send(request,page)).ok,false);
+  for (const patch of [{always:1},{enabled:false},{follow:false},{from:'en'},{origin:'https://example.com'}]) {
+    assert.equal((await h.send({...request,...patch})).ok,false);
+  }
+  h.state.tabs[1].incognito = true;
+  assert.equal((await h.send(request)).ok,false);
+  h.state.tabs[1].incognito = false;
+  h.state.faults.save = 1;
+  assert.equal((await h.send(request)).ok,false);
+  assert.equal(h.state.storage.translatorSites,undefined);
+  assert((await h.send({...request,text:'do not keep',url:origin+'/private'})).ok);
+  assert.deepEqual(h.state.storage.translatorSites,{[origin]:settings});
+  assert((await h.send({type:'TRANSLATOR_STOP'},page)).ok);
+  assert.deepEqual(h.state.session.translatorTabs[1],{origin,...settings,follow:false});
+  assert.deepEqual(h.state.storage.translatorSites,{[origin]:settings});
+  assert((await h.send({...request,always:false,follow:false})).ok);
+  assert.deepEqual(h.state.storage.translatorSites,{});
+});
+
+test('saved translation choices work after restart only on matching non-private top-level origins', async () => {
+  const origin = 'https://www.example.com';
+  const settings = {engine:'llm',from:'es',to:'en'};
+  const h = harness({translatorSites:{[origin]:settings}});
+  await h.ready;
+  const calls = [];
+  h.api.scripting.executeScript = async args => {
+    calls.push(args);
+    return [{documentId:'fresh-document',result:true}];
+  };
+  const resume = vm.runInContext('resumeTranslator', h.context);
+  for (const url of ['https://example.com','https://sub.www.example.com',origin+':8888','http://www.example.com']) {
+    await resume(1,{status:'complete'},{url});
+  }
+  await resume(1,{status:'complete'},{url:origin,incognito:true});
+  assert.equal(calls.length,0);
+  await resume(2,{status:'complete'},{url:origin+'/article?private'});
+  assert.equal(calls.length,3);
+  assert.deepEqual(clone(calls[2].target),{tabId:2,documentIds:['fresh-document']});
+  assert.deepEqual(clone(calls[2].args),[{origin,...settings,follow:true}]);
+  assert.equal(h.state.session.translatorTabs,undefined);
+});
+
+test('a local server accepts only opted-in top documents and the exact saved model and pair', async () => {
+  const h = harness();
+  const tab = h.state.tabs[1], origin = new URL(tab.url).origin;
+  tab.active = true;
+  const sender = { id:'test', url:tab.url, frameId:0, tab, origin, documentLifecycle:'active' };
+  const save = { type:'TRANSLATOR_SERVER', tabId:1, origin, server:{ address:'http://localhost:11434', model:'my-model' } };
+  const translate = vm.runInContext('translateOnServer',h.context);
+  const calls = [];
+  await h.ready;
+  const original = h.context.fetch;
+  h.context.fetch = async (url, init) => {
+    if (!url.startsWith('http:')) return original(url,init);
+    calls.push({url,body:JSON.parse(init.body)});
+    return Response.json({choices:[{message:{content:'Good morning'}}]});
+  };
+  assert.equal((await h.send(save,sender)).ok,false);
+  assert.equal((await h.send({...save,origin:'https://other.example'})).ok,false);
+  assert.equal((await h.send({...save,server:{...save.server,address:'http://other.example:11434'}})).ok,false);
+  tab.incognito = true;
+  assert.equal((await h.send(save)).ok,false);
+  tab.incognito = false;
+  assert.equal(h.state.storage.translatorServer,undefined);
+  const {server} = await h.send(save);
+  assert.equal(server.address,'http://127.0.0.1:11434/v1');
+  const request = { text:'早安', page:false, from:'zh-Hant', to:'en', serverId:server.id,
+    model:'other',address:'http://other.example:1234',instructions:'private text' };
+  const run = (args = {}, overrides = {}) => translate({...sender,...overrides},{...request,...args},new AbortController());
+  assert((await run()).error);
+  const enable = {type:'TRANSLATOR_TAB',tabId:1,origin,engine:'server',enabled:true,follow:false,
+    from:request.from,to:request.to,serverId:server.id};
+  assert.equal((await h.send({...enable,serverId:'stale'})).ok,false);
+  assert((await h.send(enable)).ok);
+  assert((await run()).error, 'selecting a server alone never lets the page ask for translations');
+  assert.equal((await h.send({...enable,follow:true})).ok,false);
+  assert.equal((await h.send({...enable,follow:true,always:true})).ok,false);
+  const optIn = {...enable,follow:true,always:true,serverAuto:true};
+  assert.equal((await h.send({...optIn,resumeSite:true})).ok,false,'a stale popup cannot restore a removed grant');
+  assert((await h.send(optIn)).ok);
+  assert((await h.send({...enable,follow:false})).ok);
+  assert((await h.send({...optIn,resumeSite:true})).ok,'an authorized site can resume after Restore');
+  assert((await run()).error,'the page port is only for opted-in page translation');
+  request.page = true;
+  for (const patch of [{frameId:3},{id:'other'},{origin:'null'},{documentLifecycle:'cached'},
+    {url:'https://other.example/'},{tab:{...tab,incognito:true}}]) assert((await run({},patch)).error);
+  for (const patch of [{from:'en'},{to:'de'},{page:false},{text:'a'.repeat(2401)},{text:''},{serverId:'stale'}]) {
+    assert((await run(patch)).error);
+  }
+  h.state.tabs[1] = {...tab,url:'https://other.example/'};
+  assert((await run()).error);
+  h.state.tabs[1] = {...tab,active:false};
+  assert((await run()).error);
+  h.state.tabs[1] = tab;
+  assert.equal(calls.length,0);
+  assert.equal((await run()).text,'Good morning');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'http://127.0.0.1:11434/v1/chat/completions');
+  assert.equal(calls[0].body.model,'my-model');
+  assert.doesNotMatch(JSON.stringify(calls),/private text|other\.example/);
+  assert.doesNotMatch(JSON.stringify([h.state.storage,h.state.session]),/早安|Good morning/);
+  assert((await h.send({...enable,always:false})).ok);
+  assert((await run()).error);
+  assert.equal(calls.length,1);
+});
+
+test('old automatic server choices require a fresh opt-in and cannot reuse browser permission', async () => {
+  const origin = 'https://www.example.com', server = {id:'old',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const rule = {engine:'server',serverId:server.id,from:'auto',to:'en'};
+  const h = harness({translatorServer:server,translatorSites:{[origin]:rule}},5000,undefined,
+    {translatorTabs:{1:{origin,...rule,follow:true}}});
+  await h.ready;
+  const tab = h.state.tabs[1];
+  tab.active = true;
+  const resume = vm.runInContext('resumeTranslator',h.context);
+  const calls = [];
+  h.api.scripting.executeScript = async params => {
+    calls.push(params);
+    return [{result:true,documentId:'fresh'}];
+  };
+  await resume(2,{status:'complete'},tab);
+  assert.equal(calls.length,0,'a previous saved site cannot inject the server');
+  await resume(1,{status:'complete'},tab);
+  assert.equal(calls[2].args[0].follow,false);
+  assert.equal(h.state.session.translatorTabs[1].follow,false);
+  const request = {type:'TRANSLATOR_TAB',tabId:1,origin,enabled:true,always:true,follow:true};
+  assert((await h.send({...request,engine:'browser',from:'es',to:'en'})).ok);
+  assert.equal((await h.send({...request,...rule})).ok,false);
+  assert.equal(h.state.storage.translatorSites[origin].engine,'browser');
+  const translate = vm.runInContext('translateOnServer',h.context);
+  const sender = {id:'test',url:tab.url,tab,frameId:0};
+  assert((await translate(sender,{...rule,text:'Hola',page:true},new AbortController())).error);
+});
+
+test('manual translation instructions are single-use, popup-only and bound to the designated reader tab', async () => {
+  const origin = 'https://www.example.com', server = {id:'test',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const rule = {engine:'server',serverId:server.id,from:'auto',to:'en'};
+  const h = harness({translatorServer:server},5000,undefined,{translatorTabs:{1:{origin,...rule,follow:false}}});
+  let id = 1;
+  const url = h.api.runtime.getURL('src/ui/translator/reader.html');
+  h.api.tabs.create = async details => {
+    assert.equal(details.url,url);
+    assert.equal(details.active,false);
+    return {id:++id};
+  };
+  const request = {type:'TRANSLATOR_READER',...rule,tabId:1,documentId:'only-this-document',origin,mode:'page'};
+  const website = {id:'test',url:h.state.tabs[1].url,frameId:0,tab:h.state.tabs[1]};
+  const reader = {id:'test',url,tab:{id:2},frameId:0};
+  const claim = {type:'TRANSLATOR_READER'};
+  assert.equal((await h.send(request,website)).ok,false);
+  for (const patch of [{documentId:''},{serverId:'changed'},{origin:'https://other.example'},{mode:'auto'},{from:'en'}]) {
+    assert.equal((await h.send({...request,...patch})).ok,false);
+  }
+  assert.equal(id,1);
+  assert((await h.send(request)).ok);
+  for (const patch of [{frameId:1},{url:website.url},{tab:{id:3}},{tab:{id:2,incognito:true}}]) {
+    assert.equal((await h.send(claim,{...reader,...patch})).ok,false);
+  }
+  const grant = await h.send(claim,reader);
+  assert.equal(grant.job.documentId,request.documentId);
+  assert.equal(grant.job.tabId,1);
+  assert.deepEqual(grant.server,server);
+  assert.equal((await h.send(claim,reader)).ok,false);
+  assert((await h.send(request)).ok);
+  h.state.now += 31000;
+  assert.equal((await h.send(claim,{...reader,tab:{id:3}})).ok,false);
+});
+
+test('Translate page once needs a popup click, consumes one document snapshot and leaves no automatic grant', async () => {
+  const origin = 'https://www.example.com', server = {id:'test',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const rule = {engine:'server',serverId:server.id,from:'auto',to:'en',origin,follow:false};
+  const h = harness({translatorServer:server},5000,undefined,{translatorTabs:{1:rule}});
+  await h.ready;
+  const tab = h.state.tabs[1];
+  tab.active = true;
+  const page = {id:'test',url:tab.url,tab,frameId:0,documentId:'clicked'};
+  const request = {type:'TRANSLATOR_ONCE',...rule,tabId:1,documentId:page.documentId,mode:'page'};
+  const sent = [], calls = [];
+  let receive, disconnect;
+  h.api.tabs.connect = (id, details) => {
+    assert.equal(id,tab.id);
+    assert.equal(details.documentId,page.documentId);
+    assert.equal(details.name,'ME_TRANSLATE_ONCE');
+    return {
+      onMessage:{addListener(fn){receive=fn;},removeListener(fn){if(receive===fn) receive=null;}},
+      onDisconnect:{addListener(fn){disconnect=fn;}},
+      postMessage(message){sent.push(clone(message));}
+    };
+  };
+  h.context.fetch = async (url, init) => {
+    calls.push({url,body:JSON.parse(init.body)});
+    return Response.json({choices:[{message:{content:'Hello'}}]});
+  };
+  assert.equal((await h.send(request,page))?.ok,false);
+  assert.equal((await h.send(request,{id:'test',url:h.api.runtime.getURL('src/ui/popup/popup.html'),frameId:2}))?.ok,false);
+  for (const patch of [{documentId:''},{mode:'range'},{serverId:'wrong'},{to:'fr'},{origin:'https://other.example'}]) {
+    assert.equal((await h.send({...request,...patch}))?.ok,false);
+  }
+  tab.incognito = true;
+  assert.equal((await h.send(request))?.ok,false);
+  tab.incognito = false;
+  assert.equal(sent.length,0);
+  assert((await h.send(request)).ok);
+  assert.equal(sent.length,1);
+  assert.doesNotMatch(JSON.stringify(sent),/127\.0\.0\.1/);
+  await receive([['Hola'],['Hola']]);
+  await receive?.([['new text']]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].body.messages[1].content,'Hola');
+  assert.equal(calls[0].url,server.address+'/chat/completions');
+  assert.deepEqual(sent.slice(1),[{values:['Hello']},{values:['Hello']}]);
+  disconnect();
+  const translate = vm.runInContext('translateOnServer',h.context);
+  assert((await translate(page,{...rule,page:true,text:'name'},new AbortController())).error);
+  assert(!h.state.storage.translatorSites?.[origin]);
+  assert.equal(h.state.session.translatorTabs[1].follow,false);
+  assert.doesNotMatch(JSON.stringify([h.state.storage,h.state.session]),/Hola|Hello|clicked/);
+  for (const invalid of [[],[['a'],[]],[['a'.repeat(300001)]],[Array(17).fill('a')],[[{text:'a'}]],Array(5001).fill(['a'])]) {
+    assert((await h.send(request)).ok);
+    await receive(invalid);
+    assert(sent.at(-1).error);
+    disconnect();
+  }
+  assert((await h.send(request)).ok);
+  h.state.now += 31000;
+  await receive([['expired']]);
+  assert(sent.at(-1).error);
+  disconnect();
+  assert((await h.send(request)).ok);
+  tab.active=false;
+  await receive([['inactive']]);
+  assert(sent.at(-1).error);
+  disconnect();
+  assert.equal(calls.length,1);
+  tab.active=true;
+  assert((await h.send(request)).ok);
+  assert((await h.send({...rule,type:'TRANSLATOR_TAB',tabId:1,enabled:true,to:'fr'})).ok);
+  await receive([['stale settings']]);
+  assert(sent.at(-1).error);
+  assert.equal(calls.length,1);
+  disconnect();
+  // A slow model can spend more than a minute on a page. It still cannot
+  // extend the click into an unbounded series of requests.
+  h.context.fetch = async (url, init) => {
+    calls.push({url,body:JSON.parse(init.body)});
+    h.state.now += 1000;
+    return Response.json({choices:[{message:{content:'bonjour'}}]});
+  };
+  assert((await h.send({...request,to:'fr'})).ok);
+  await receive(Array.from({length:121},(_,i)=>['passage '+i]));
+  assert.equal(calls.length,121);
+  assert(sent.at(-1).rateLimited);
+  assert.deepEqual(sent.at(-2),{values:['bonjour']});
+  disconnect();
+});
+
+test('automatic translation limits are shared between tabs and survive a worker restart', async () => {
+  const origin = 'https://www.example.com', server = {id:'test',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const rule = {engine:'server',serverAuto:true,serverId:server.id,from:'auto',to:'en'};
+  const session = {}, stored = {translatorServer:server,translatorSites:{[origin]:rule}};
+  let calls = 0;
+  async function worker() {
+    const h = harness(stored,5000,undefined,session);
+    await h.ready;
+    h.state.tabs[1].active = true;
+    h.state.tabs[2] = {...h.state.tabs[1],id:2};
+    h.context.fetch = async () => { calls++; return Response.json({choices:[{message:{content:'ok'}}]}); };
+    const translate = vm.runInContext('translateOnServer',h.context);
+    return { h, run:(id,text) => {
+      const tab = h.state.tabs[id];
+      return translate({id:'test',url:tab.url,tab,frameId:0},{...rule,text,page:true},new AbortController());
+    }};
+  }
+  const first = await worker();
+  for (let count=0; count<25; count++) assert.equal((await first.run(1,'x'.repeat(2400))).text,'ok');
+  const second = await worker();
+  assert((await second.run(2,'more')).rateLimited);
+  assert.equal(calls,25);
+  second.h.state.now += 60000;
+  for (let count=0; count<120; count++) assert.equal((await second.run(2,'one')).text,'ok');
+  assert((await second.run(1,'extra')).rateLimited);
+  assert.equal(calls,145);
+  assert.doesNotMatch(JSON.stringify(session),/one|extra|example|xxxx/);
+});
+
+test('server replacement revokes old tabs and sites, preserves browser grants and respects Firefox consent', async () => {
+  const origin = 'https://www.example.com', other = 'https://other.example';
+  const browser = {engine:'browser',from:'fr',to:'en'};
+  const server = {id:'test-server',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const choice = {engine:'server',serverId:server.id,serverAuto:true,from:'auto',to:'en'};
+  const stored = {translatorServer:server,translatorSites:{[origin]:choice,[other]:browser}};
+  const tabs = {2:{origin,...choice,follow:true},3:{origin:other,...browser,follow:true}};
+  const h = harness(stored,5000,undefined,{translatorTabs:tabs},{firefox:true});
+  await h.ready;
+  const tab = h.state.tabs[1];
+  tab.active = true;
+  const sender = {id:'test',url:tab.url,tab,frameId:0};
+  const request = {...choice,text:'hola',page:true};
+  const translate = vm.runInContext('translateOnServer',h.context);
+  const run = () => translate(sender,request,new AbortController());
+  let consent = [], calls = 0;
+  h.api.permissions = {getAll:async () => ({data_collection:consent})};
+  h.context.fetch = async () => { calls++; return Response.json({choices:[{message:{content:'Hello'}}]}); };
+  assert((await run()).error);
+  assert.equal(calls,0);
+  consent = ['websiteContent'];
+  assert.equal((await run()).text,'Hello');
+  consent = [];
+  assert((await run()).error);
+  const save = {type:'TRANSLATOR_SERVER',tabId:1,origin,server};
+  assert.deepEqual((await h.send(save)).server,server);
+  assert.deepEqual(h.state.storage.translatorSites,stored.translatorSites);
+  const replacement = await h.send({...save,server:{...server,model:'two'}});
+  assert(replacement.ok && replacement.server.id !== server.id);
+  assert.deepEqual(h.state.storage.translatorSites,{[other]:browser});
+  assert.deepEqual(h.state.session.translatorTabs,{3:tabs[3]});
+  consent = ['websiteContent'];
+  assert((await run()).error);
+  assert((await h.send({...save,server:null})).ok);
+  assert.equal(h.state.storage.translatorServer,null);
+  assert.equal(calls,1);
+});
+
+test('translated tabs survive worker restart, pin the next top document and clear on leaving or closing', async () => {
+  const entry = {origin:'https://www.example.com',engine:'browser',from:'auto',to:'en',follow:true};
+  const h = harness({},5000,undefined,{translatorTabs:{1:entry,2:entry}});
+  await h.ready;
+  const calls = [];
+  h.api.scripting.executeScript = async options => {
+    calls.push(options);
+    return [{result:true,documentId:'new-document'}];
+  };
+  const complete = {status:'complete'};
+  await vm.runInContext("resumeTranslator(1, {status:'complete'}, {url:'https://www.example.com/next'})",h.context);
+  assert.deepEqual(clone(calls.map(x => x.target)), [
+    {tabId:1,frameIds:[0]}, {tabId:1,documentIds:['new-document']}, {tabId:1,documentIds:['new-document']}
+  ]);
+  assert.deepEqual(clone(calls[2].args),[entry]);
+  h.listeners.tabUpdated(1,{url:'https://www.example.com:8443/'},{});
+  h.listeners.tabRemoved(2);
+  await vm.runInContext('translatorWrites',h.context);
+  assert.deepEqual(h.state.session.translatorTabs,{});
+  h.listeners.tabUpdated(1,complete,h.state.tabs[1]);
+  await vm.runInContext('translatorWrites',h.context);
+  assert.equal(calls.length,3);
+});
+
+test('auto-translation starts during loading and rechecks the saved choice before injecting', async () => {
+  const origin = 'https://www.example.com';
+  const rule = {engine:'browser',from:'es',to:'en'};
+  const h = harness({translatorSites:{[origin]:rule}});
+  await h.ready;
+  const calls = [];
+  let pause = false;
+  h.api.scripting.executeScript = async options => {
+    calls.push(options);
+    if (pause) await h.send({type:'TRANSLATOR_TAB',tabId:1,origin,...rule,enabled:true,follow:false});
+    return [{result:true,documentId:'loading-document'}];
+  };
+  const resume = vm.runInContext('resumeTranslator', h.context);
+  const loading = {status:'loading'};
+  await resume(1, loading, {url:origin,incognito:true});
+  await resume(1, loading, {url:'https://other.example/'});
+  assert.equal(calls.length,0);
+  await resume(1, loading, {url:origin+'/article'});
+  assert.equal(calls.length,3);
+  assert(calls.every(call => call.injectImmediately));
+  assert.deepEqual(clone(calls[2].target),{tabId:1,documentIds:['loading-document']});
+  pause = true;
+  await resume(1, loading, {url:origin+'/next'});
+  assert.equal(calls.length,4,'a tab pause during the document probe stops the injection');
+});
+
 test('modules preserve ad blocking and saved settings when userscript access is missing', async () => {
   const h = harness({customBlockedDomains:['keep.example'],customCosmeticFilters:'example.test##.kept'});
   await h.ready;
@@ -342,7 +787,7 @@ test('picker sessions bind exact host, top frame, document, URL and short-lived 
     assert.equal((await h.send({type:'SAVE_PICKER_FILTER',token:session.token,selector:'.picked'},altered)).ok,false);
   }
   assert.equal((await h.send({type:'SAVE_PICKER_FILTER',token:'wrong',selector:'.picked'},sender)).ok,false);
-  for (const selector of ['.x\nother.example##body','.x {display:none}',':has-text(Ad)','.x[']) {
+  for (const selector of ['.x\nother.example##body','.x {display:none}',':has-text(Ad)','.x[',' +js(noeval)','\u00a0+js(noeval)']) {
     assert.equal((await h.send({type:'SAVE_PICKER_FILTER',token:session.token,selector},sender)).ok,false);
   }
   h.state.tabs[1].url += '?changed';
@@ -1617,6 +2062,143 @@ test('selected-site guard appends a browser sandbox without blocking media and f
   await h.send({ type: 'SET_SITE_POPUPS', domain: 'second.example', blocked: false }); assert.equal(policy(), undefined);
 });
 
+test('strict guard is opt-in, restricts only the selected site scope, and obeys both pauses', async () => {
+  const h = harness({ popupBlockedDomains: ['example.test', 'other.test'] }); await h.ready;
+  const policies = () => h.state.dynamic.filter(rule => rule.action.type === 'modifyHeaders');
+  const strict = 'player.example.test';
+  const setStrict = enabled => h.send({ type: 'SET_SITE_STRICT', domain: strict, enabled });
+  const tokens = rule => rule.action.responseHeaders[0].value.split(' ');
+  assert.deepEqual((await h.send({ type: 'GET_STATE' })).settings.strictGuardDomains, []);
+  assert.equal(policies().length, 1);
+  const standard = tokens(policies()[0]);
+  const restricted = ['allow-popups', 'allow-popups-to-escape-sandbox', 'allow-downloads'];
+  assert.ok(restricted.every(token => standard.includes(token)));
+  assert.equal((await setStrict(true)).ok, true);
+  assert.deepEqual(h.state.storage.strictGuardDomains, [strict]);
+  assert.equal(policies().length, 2);
+  const [ordinary, guarded] = policies();
+  assert.deepEqual(ordinary.condition.excludedRequestDomains, [strict]);
+  assert.deepEqual(guarded.condition, { requestDomains: [strict], resourceTypes: ['main_frame'] });
+  assert.equal(guarded.action.responseHeaders[0].operation, 'append');
+  assert.deepEqual(tokens(guarded), standard.filter(token => !restricted.includes(token)));
+  await h.send({ type: 'SET_SITE_PAUSED', domain: 'paused.' + strict, paused: true });
+  assert.ok(policies().every(rule => rule.condition.excludedRequestDomains.includes('paused.' + strict)));
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: false } }); assert.equal(policies().length, 0);
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: true } }); assert.equal(policies().length, 2);
+  assert.equal((await setStrict(false)).ok, true);
+  assert.deepEqual(h.state.storage.strictGuardDomains, []);
+  assert.deepEqual(tokens(policies()[0]), standard);
+  assert.ok(h.state.storage.popupBlockedDomains.includes(strict));
+});
+
+test('Firefox guard rules and script registrations cover both DNS spellings and respect paused children', async () => {
+  const parent = 'video.example', strict = 'live.video.example', paused = 'help.live.video.example';
+  const h = firefoxHarness({ popupBlockedDomains: [parent, strict, '127.0.0.1', 'localhost'],
+    strictGuardDomains: [strict, 'localhost'], whitelistedDomains: [paused] });
+  await h.ready;
+  const guards = h.state.dynamic.filter(rule => rule.action.type === 'modifyHeaders');
+  assert.equal(guards.length, 2);
+  const [standard, restricted] = guards.map(rule => rule.condition);
+  for (const suffix of ['', '.']) {
+    assert.ok(standard.requestDomains.includes(parent + suffix));
+    assert.ok(standard.excludedRequestDomains.includes(strict + suffix));
+    assert.ok(restricted.requestDomains.includes(strict + suffix));
+    assert.ok(restricted.requestDomains.includes('localhost' + suffix));
+    for (const guard of guards) assert.ok(guard.condition?.excludedRequestDomains.includes(paused + suffix));
+    assert.ok(h.state.dynamic.find(rule => rule.action.type === 'allowAllRequests').condition.requestDomains.includes(paused + suffix));
+    assert.ok(h.state.dynamic.find(rule => rule.action.type === 'allow').condition.initiatorDomains.includes(paused + suffix));
+    const script = h.state.scripts.find(script => script.id === 'popup-blocker');
+    assert.ok(script.matches.includes('*://*.' + parent + suffix + '/*'));
+    assert.ok(script.matches.includes('*://localhost' + suffix + '/*'));
+    assert.ok(script.excludeMatches.includes('*://*.' + paused + suffix + '/*'));
+  }
+  assert.ok(standard.requestDomains.includes('127.0.0.1'));
+  assert.ok(!standard.requestDomains.includes('127.0.0.1.'));
+  assert.deepEqual(h.state.storage.strictGuardDomains, [strict, 'localhost']);
+});
+
+test('strict guard removal at the rule limit keeps parent protection without a redundant standard rule', async () => {
+  const parent = 'guard.example', child = 'nested.video.guard.example';
+  const h = harness({ strictGuardDomains: [parent, child], popupBlockedDomains: [parent, child],
+    customBlockedDomains: Array.from({ length: 4999 }, (_, i) => 'block' + i + '.example') }, 5000);
+  await h.ready;
+  assert.equal(h.state.dynamic.length, 5000);
+  const result = await h.send({ type: 'REMOVE_STRICT_SITE', domain: child });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(h.state.storage.strictGuardDomains, [parent]);
+  assert.deepEqual(h.state.storage.popupBlockedDomains, [parent, child]);
+  assert.equal(h.state.dynamic.length, 5000);
+  const policy = h.state.dynamic.find(rule => rule.action.type === 'modifyHeaders');
+  assert.deepEqual(policy.condition.requestDomains, [parent]);
+  assert.ok(!policy.action.responseHeaders[0].value.includes('allow-popups'));
+  const unrelated = await h.send({ type: 'SET_SITE_POPUPS', domain: 'otherguard.example', blocked: true });
+  assert.equal(unrelated.ok, false, 'a separate standard site really does need another rule');
+  assert.equal((await h.send({ type: 'REMOVE_POPUP_SITE', domain: parent })).ok, true);
+  const restored = h.state.dynamic.find(rule => rule.action.type === 'modifyHeaders');
+  assert.deepEqual(restored.condition.requestDomains, [child]);
+  assert.ok(restored.action.responseHeaders[0].value.includes('allow-popups'));
+});
+
+test('strict guard logs and backup previews distinguish saved entries, paused sites and inherited protection', async () => {
+  const parent = 'guard.example', child = 'child.guard.example';
+  const h = harness({ whitelistedDomains: [parent] }); await h.ready;
+  const events = async () => (await h.send({ type: 'GET_LOG' })).entries.map(entry => entry.message);
+  assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain: child, enabled: true })).ok, true);
+  const paused = await events();
+  for (const layer of ['Strict mode', 'Pop-up blocking']) {
+    assert.ok(paused.some(message => message.startsWith(layer) && message.includes(child) && /paused on guard\.example/i.test(message)));
+    assert.ok(!paused.includes(layer + ' turned on for ' + child));
+  }
+  assert.deepEqual(h.state.storage.whitelistedDomains, [parent]);
+  await h.send({ type: 'SET_SITE_PAUSED', domain: parent, paused: false });
+  await h.send({ type: 'SET_SITE_STRICT', domain: parent, enabled: true });
+  const file = JSON.parse(await backupExport(h));
+  file.data.settings.strictGuardDomains = [parent];
+  const preview = await backupPreview(h, JSON.stringify(file));
+  assert.equal(preview.changes.length, 1);
+  assert.match(preview.changes[0], /Strict mode.*child\.guard\.example.*covered by guard\.example/i);
+  await h.send({ type: 'REMOVE_STRICT_SITE', domain: child });
+  assert.ok((await events()).includes(preview.changes[0]));
+  assert.ok(!(await events()).includes('Strict mode turned off for ' + child));
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: false } });
+  await h.send({ type: 'SET_SITE_STRICT', domain: 'later.example', enabled: true });
+  assert.ok((await events()).some(message => /Strict mode.*later\.example.*protection paused/i.test(message)));
+});
+
+test('strict guard ignores a saved selection whose base entry a previous version removed', async () => {
+  const h = harness({ popupBlockedDomains: ['kept.example'], strictGuardDomains: ['kept.example', 'removed.example'] });
+  const response = await h.send({ type: 'GET_STATE' });
+  assert.equal(response.ok, true, response.error);
+  assert.deepEqual(response.settings.strictGuardDomains, ['kept.example']);
+  assert.deepEqual(h.state.dynamic.find(rule => rule.action.type === 'modifyHeaders').condition.requestDomains, ['kept.example']);
+});
+
+test('strict guard removal respects covering parents, exact list entries and older settings writers', async () => {
+  const h = harness(); await h.ready;
+  const parent = 'guard.example', child = 'child.guard.example', other = 'other.example';
+  for (const domain of [parent, child, other]) assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain, enabled: true })).ok, true);
+  await h.send({ type: 'REMOVE_STRICT_SITE', domain: child });
+  assert.deepEqual(h.state.storage.strictGuardDomains, [parent, other]);
+  await h.send({ type: 'SET_SITE_STRICT', domain: child, enabled: false });
+  assert.deepEqual(h.state.storage.strictGuardDomains, [other]);
+  await h.send({ type: 'SET_SITE_STRICT', domain: child, enabled: true });
+  await h.send({ type: 'REMOVE_POPUP_SITE', domain: child });
+  assert.deepEqual(h.state.storage.strictGuardDomains, [other]);
+  await h.send({ type: 'SET_SITE_POPUPS', domain: 'sub.' + other, blocked: false });
+  assert.deepEqual(h.state.storage.strictGuardDomains, []);
+  await h.send({ type: 'SET_SITE_STRICT', domain: other, enabled: true });
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { popupBlockedDomains: [parent] } });
+  assert.deepEqual(h.state.storage.strictGuardDomains, []);
+  assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain: child, enabled: 'true' })).ok, false);
+  assert.equal((await h.send({ type: 'UPDATE_SETTINGS', patch: { strictGuardDomains: [other] } })).ok, false);
+  const website = { id: 'test', url: 'https://guard.example/', tab: { id: 7 } };
+  assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain: parent, enabled: true }, website)).ok, false);
+  h.state.faults.ignoreDynamic = 1;
+  assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain: parent, enabled: true })).ok, false);
+  assert.deepEqual(h.state.storage.strictGuardDomains, []);
+  assert.ok(h.state.dynamic.some(rule => rule.action.responseHeaders?.[0].value.includes('allow-downloads')));
+});
+
 for (const fault of ['dynamic', 'ignoreDynamic', 'scripts', 'save']) test('page guard ' + fault + ' failure cannot report a partially enabled guard', async () => {
   const h = harness(); await h.ready;
   h.state.faults[fault] = 1;
@@ -1893,6 +2475,30 @@ test('page signals accept only fixed reasons and third-party http(s) addresses f
   const flags = await flagsOf(h);
   assert.deepEqual(Object.keys(flags).sort(), ['acceptable.a-ads.com', 'img.uukanshu.cc', 'label.example']);
   assert.deepEqual(flags['acceptable.a-ads.com'].reasons, ['ad-size-frame']);
+});
+
+test('flag candidates cannot use inherited keys or evict ignored decisions', async () => {
+  const page = { id: 'test', url: 'https://page.test/', tab: { id: 6, incognito: false, url: 'https://page.test/' } };
+  const adFlags = Object.fromEntries(Array.from({ length: 500 }, (_, i) => {
+    const site = 'site' + i + '.test';
+    return [site, { site, status: 'ignored', lastSeen: i }];
+  }));
+  const report = async (h, host) => {
+    await h.send({ type: 'FLAG_CANDIDATES', items: [{ url: 'http://' + host + '/', reason: 'ad-label' }] }, page);
+    await settle();
+  };
+  const h = harness({ adFlags }); await h.ready;
+  await report(h, 'extra.test');
+  assert.deepEqual(await flagsOf(h), adFlags);
+  await h.send({ type: 'FLAG_ACTION', action: 'unignore', site: 'site499.test' });
+  await report(h, 'extra.test');
+  const flags = await flagsOf(h);
+  assert.equal(flags['site0.test'].status, 'ignored');
+  assert.equal(flags['extra.test'].status, 'new');
+  assert.ok(!flags['site499.test']);
+  const empty = harness(); await empty.ready;
+  for (const host of ['__proto__', 'constructor']) await report(empty, host);
+  assert.deepEqual(await flagsOf(empty), {});
 });
 
 test('private and unknown tabs leave no persisted flag or flag log through either producer', async () => {
@@ -2319,7 +2925,17 @@ test('wrong keys, corrupt files, older revisions, version downgrades and truncat
   const signed = overrides => listFixture.signFiles(listKey, { ...files, ...overrides }, revision);
   const info = JSON.parse(files['community-info.json']);
   const changedInfo = change => { const copy = clone(info); change(copy); return Buffer.from(JSON.stringify(copy)); };
+  const badHiding = change => {
+    const data = JSON.parse(files['community-cosmetic.json']);
+    change(data);
+    return [signed({ 'community-cosmetic.json': Buffer.from(JSON.stringify(data)) }), /unsupported format/];
+  };
   const cases = [
+    badHiding(data => { data.generic.push('body { color: red }'); }),
+    badHiding(data => { data.hide['example.test'] = [' +js(noeval)']; }),
+    badHiding(data => { data.procedural[0].selector = 'body:upward(999999)'; }),
+    badHiding(data => { data.scriptlets[0].name = 'unknown'; }),
+    badHiding(data => { Object.assign(data.scriptlets[0], { name: 'set-constant', args: ['testing', 'arbitrary'] }); }),
     [listFixture.signFiles(keyPair(), files, revision), /trusted project key/],
     [{ ...signed({}), 'community.json': Buffer.from('[]') }, /signed hash/],
     [listFixture.signFiles(listKey, {}, 1), /older than/],
@@ -2401,7 +3017,7 @@ test('an update made for another release is set aside and the bundled rules come
   assert.deepEqual([disabledRules(next), listRules(next)], [[], []], 'disabled bundled rules are switched back on');
 });
 
-test('a legacy publisher update remains active offline until a newer signed feed can replace it', async () => {
+test('unsigned legacy records fall back to bundled rules until a signed feed is available', async () => {
   const h = listHarness();
   await listsSettled(h);
   const initial = clone(h.state.storage);
@@ -2414,12 +3030,32 @@ test('a legacy publisher update remains active offline until a newer signed feed
   next.server.status = 503;
   await listsSettled(next);
   const state = await next.send({ type: 'GET_STATE' });
-  assert.equal(state.communityStatus.source, 'update');
+  assert.equal(state.communityStatus.source, 'bundled');
   assert.equal(state.communityStatus.updates.result, 'error');
-  assert.deepEqual(listRules(next), listRules(h));
+  assert.deepEqual(listRules(next), []);
+  assert.deepEqual(disabledRules(next), []);
   next.server.status = 200;
   assert.equal((await listCheck(next)).communityStatus.updates.result, 'installed');
   assert.equal(next.state.storage.communityUpdate.schemaVersion, 2);
+});
+
+test('cached hiding data revalidates scriptlets and recompiles procedural operations', async () => {
+  const h = listHarness();
+  await listsSettled(h);
+  const cached = h.state.storage.communityUpdateCosmetic;
+  const procedural = cached.procedural[0];
+  const expected = clone(procedural.procedure);
+  procedural.procedure = { css: 'body', ops: [] };
+  const load = async () => {
+    const next = listHarness({ initial: { ...h.state.storage, communityListUpdates: false } });
+    await listsSettled(next);
+    return clone(await vm.runInContext('loadCommunityCosmetic()', next.context));
+  };
+  const checked = await load();
+  assert.deepEqual(checked.procedural[0].procedure, expected);
+  assert.ok(checked.scriptlets.some(rule => rule.args.includes('freshListFlag')));
+  cached.scriptlets[0].args = [null];
+  assert.ok(!(await load()).scriptlets.some(rule => rule.args.includes('freshListFlag')));
 });
 
 test('a new worker rechecks the installed ad signature and drops an update signed with a retired key', async () => {
@@ -2572,9 +3208,9 @@ test('with userscript access, scriptlets are registered to start at document sta
   const { js, id, ...script } = scriptletRegistration(h);
   assert.match(id, /^blockads-scriptlets-([0-9]|[12][0-9]|3[01])$/);
   assert.deepEqual(script, { matches: ['*://*.example.com/*'], excludeMatches: ['*://*.paused.example/*'],
-    runAt: 'document_start', allFrames: true, world: 'MAIN' });
-  assert.match(js[0].code, /^\(function boot\(select, run, rules, paused\)/);
-  assert.ok(js[0].code.includes('"adsBlocked"') && js[0].code.endsWith(', ["paused.example"]);\n'));
+    runAt: 'document_start', allFrames: false, world: 'MAIN' });
+  assert.match(js[0].code, /^\(function boot\(select, run, rules\)/);
+  assert.ok(js[0].code.includes('"adsBlocked"') && !js[0].code.includes('paused.example'));
   assert.deepEqual(h.state.userScripts.find(item => item.id === other.id), other, 'the userscript manager\'s own registrations are left alone');
   // The lists bring thousands of rules, so the browser's copies are read sparingly.
   const calls = [];
@@ -2582,8 +3218,11 @@ test('with userscript access, scriptlets are registered to start at document sta
     const native = h.api.userScripts[name];
     h.api.userScripts[name] = async (...args) => { calls.push([name, args[0]]); return native(...args); };
   }
-  assert.equal(await startScriptlets(h), false);
+  assert.equal(await startScriptlets(h, scriptletFrame('https://www.example.com/', 'https://www.example.com/', { frameId: 0 })), false);
   assert.equal(pageStarts(h).length, 0, 'the registration already ran them');
+  assert.equal(await startScriptlets(h, scriptletFrame('https://www.example.com/', 'https://paused.example/')), false);
+  assert.equal(await startScriptlets(h), true, 'unpaused subframes use background-checked injection');
+  assert.equal(pageStarts(h).length, 1);
   assert.deepEqual(clone(calls.at(-1)), ['getScripts', { ids: [id] }], 'a frame asks only for its own group\'s registration');
   calls.length = 0;
   assert.deepEqual((await h.send({ type: 'GET_STATE' })).scriptletStatus, { mode: 'early', rules: 2, own: 2, error: '' });
@@ -2698,6 +3337,56 @@ const backupPreview = async (h, text) => {
   assert.equal(result.ok, true, result.error); return result;
 };
 const backupRestore = (h, text, preview) => backupSend(h, { type: 'BACKUP_RESTORE', text, baseline: preview.baseline, checksum: preview.checksum });
+test('strict guard backups round-trip, accept older setups and reject orphan selections', async () => {
+  const site = 'guard.example';
+  const h = harness({ popupBlockedDomains: [site] });
+  const older = await backupExport(h);
+  assert.equal(Object.hasOwn(JSON.parse(older).data.settings, 'strictGuardDomains'), false);
+  assert.equal((await h.send({ type: 'SET_SITE_STRICT', domain: site, enabled: true })).ok, true);
+  const strict = await backupExport(h);
+  assert.deepEqual(JSON.parse(strict).data.settings.strictGuardDomains, [site]);
+  for (const [text, enabled] of [[older, false], [strict, true]]) {
+    const preview = await backupPreview(h, text);
+    assert.deepEqual(preview.changes, ['Strict mode turned ' + (enabled ? 'on' : 'off') + ' for ' + site]);
+    const restored = await backupRestore(h, text, preview);
+    assert.equal(restored.ok, true, restored.error);
+    assert.deepEqual(h.state.storage.strictGuardDomains, enabled ? [site] : []);
+    assert.equal(h.state.dynamic.find(rule => rule.action.type === 'modifyHeaders')
+      .action.responseHeaders[0].value.includes('allow-downloads'), !enabled);
+  }
+  const bad = JSON.parse(strict);
+  bad.data.settings.popupBlockedDomains = [];
+  const refused = await backupSend(h, { type: 'BACKUP_PREVIEW', text: JSON.stringify(bad) });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(h.state.storage.strictGuardDomains, [site]);
+});
+
+test('strict guard backup preview, restore and reload keep repeated www labels scoped to the reviewed host', async () => {
+  const h = harness(); await h.ready;
+  const site = 'www.www.player.example.test';
+  for (const host of [site, 'www.' + site, 'www.www.xn--bcher-kva.example']) {
+    assert.equal(h.shared.normalizeDomain(host), host);
+    assert.equal(h.shared.normalizeDomain(h.shared.normalizeDomain(host)), host);
+  }
+  assert.equal(h.shared.normalizeDomain('www.player.example.test'), 'player.example.test');
+  assert.equal(h.shared.normalizeRequestHost('www.player.example.test'), 'www.player.example.test');
+  const file = JSON.parse(await backupExport(h));
+  file.data.settings.popupBlockedDomains = file.data.settings.strictGuardDomains = ['https://' + site + './watch'];
+  const text = JSON.stringify(file), preview = await backupPreview(h, text);
+  assert.ok(preview.changes.includes('Strict mode turned on for ' + site));
+  const restored = await backupRestore(h, text, preview);
+  assert.equal(restored.ok, true, restored.error);
+  const restarted = harness(h.state.storage); await restarted.ready;
+  for (const instance of [h, restarted]) {
+    assert.deepEqual(instance.state.storage.strictGuardDomains, [site]);
+    assert.deepEqual(instance.state.storage.popupBlockedDomains, [site]);
+    const policy = instance.state.dynamic.find(rule => rule.action.type === 'modifyHeaders');
+    assert.deepEqual(policy.condition.requestDomains, [site]);
+    assert.equal(instance.shared.whitelistScope('other.player.example.test', policy.condition.requestDomains), '');
+    assert.deepEqual((await backupPreview(instance, text)).changes, []);
+  }
+});
+
 test('restore preview identifies appearance-only changes including equal-count website exceptions', async () => {
   const before = { mode: 'dark', accent: '#123456', websites: false, websiteExceptions: ['old.example', 'stable.example'] };
   const after = { ...before, accent: '#654321', websites: true, websiteExceptions: ['new.example', 'stable.example'] };

@@ -169,13 +169,23 @@ async function verify({ browser, page: existing, send, state, until, check, temp
 
     await setup('fixed');
     await patch({ cosmeticFiltering: true }); await hidden();
-    await evaluate('(() => { const box=document.createElement("div"); box.id="oversized"; const fragment=document.createDocumentFragment(); for(let i=0;i<20001;i++) fragment.append(document.createElement("span")); box.append(fragment); document.body.append(box); return true; })()');
+    await evaluate(`(() => {
+      const box = document.createElement("section"); box.id = "oversized";
+      box.innerHTML = "<span></span>".repeat(20001) + ${JSON.stringify('<div id="late-promo" class="promotion" role="dialog">' + promo + '</div>')};
+      document.body.append(box);
+      return true;
+    })()`);
+    await wait('getComputedStyle(document.getElementById("late-promo")).display === "none"');
+    check(await evaluate('getComputedStyle(document.getElementById("app-promo")).display === "none" && !document.getElementById("content").inert'),
+      'A second promotion past 20,000 elements is hidden without losing the original repair');
+    await evaluate('document.querySelector("#late-promo h2").textContent = "Ordinary content"');
+    await wait('getComputedStyle(document.getElementById("late-promo")).display !== "none"');
+    await evaluate('document.getElementById("oversized").remove(), document.querySelector("#app-promo h2").textContent = "Ordinary content"');
     await wait('getComputedStyle(document.getElementById("app-promo")).display !== "none"');
-    check(await evaluate('document.getElementById("content").inert'), 'Exceeding the DOM scan budget stops repair and reverses its changes');
-    await evaluate('(document.getElementById("oversized").remove(), true)');
-    await patch({ cosmeticFiltering: false }); await wait('!document.getElementById("blockads-cosmetic-shield")');
-    await patch({ cosmeticFiltering: true }); await hidden();
-    check(true, 'Toggling Page hiding retries a stopped repair after the oversized DOM is gone');
+    await evaluate('document.querySelector("#app-promo h2").textContent = "Get the best of Reddit in the app"');
+    await hidden();
+    await clickComment();
+    check(await evaluate('window.reads === 1'), 'The repaired page remains usable after shrinking without a settings toggle');
 
     // Native extension on a different local route has no fixture hostname alias.
     const other = await browser.open(origin + '/not-reddit');

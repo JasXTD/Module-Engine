@@ -25,13 +25,13 @@
     }
     if (kind === 'download') {
       const name = string(input.name, 240, 'Download filename');
-      if (!name || name !== name.trim() || /[<>:"/\\|?*\u0000-\u001f]/.test(name) || /[. ]$/.test(name) ||
+      if (!name || name !== name.trim() || /[<>:"/\\|?*\u0000-\u001f\u007f\u2028\u2029\p{Default_Ignorable_Code_Point}]/u.test(name) || /[. ]$/.test(name) ||
           /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error('Use a single valid filename, without directories or reserved device names.');
+      if (!/^.+\.(?:bin|txt|csv|json|pdf|png|jpe?g|gif|webp|avif|bmp|mp3|m4a|wav|flac|ogg|mp4|m4v|mkv|webm|mov|srt|vtt)$/i.test(name))
+        throw new Error('Unsupported download filename. Use a permitted data, document, image, audio or video extension.');
       if (input.saveAs !== undefined && typeof input.saveAs !== 'boolean') throw new TypeError('saveAs must be a boolean.');
-      // The filename has no directories, so overwrite can only replace a file
-      // with this exact name in the browser's download folder.
       const conflictAction = input.conflictAction ?? 'uniquify';
-      if (!['uniquify', 'overwrite', 'prompt'].includes(conflictAction)) throw new Error('conflictAction must be uniquify, overwrite or prompt.');
+      if (!['uniquify', 'prompt'].includes(conflictAction)) throw new Error('conflictAction must be uniquify or prompt. Scripts cannot overwrite existing files.');
       return { name, saveAs: input.saveAs === true, conflictAction };
     }
     throw new Error('Unknown helper.');
@@ -56,8 +56,7 @@
     return { site: url.protocol + '//' + domain, domain };
   }
   function cookieHostAllowed(host, own, metadata) {
-    return host === own || metadata.connects.some(rule => rule === '*' ||
-      rule !== 'self' && (host === rule.replace(/^\*\./, '') || host.endsWith('.' + rule.replace(/^\*\./, ''))));
+    return host === own || BlockAdsUserScriptNetwork.connectAllowed(host, own, metadata.connects);
   }
   function cookieOptions(method, input, metadata, pageURL, context = {}) {
     const shared = ['url', 'name', 'storeId', 'partitionKey', 'firstPartyDomain'];
@@ -83,7 +82,7 @@
     if (details.domain !== undefined) {
       const domain = details.domain.replace(/^\./, '').toLowerCase();
       if (!domain || domain.length > 253 || domain.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) ||
-          !(url.hostname === domain || url.hostname.endsWith('.' + domain))) throw new Error('Cookie domain must match the requested URL.');
+          !BlockAdsUserScriptNetwork.hostMatches(url.hostname, domain)) throw new Error('Cookie domain must match the requested URL.');
       // Setting a parent-domain cookie also affects siblings, so that domain
       // needs its own authorization instead of inheriting the child host's.
       if (method === 'set' && !allowed(domain)) throw new Error('Setting a parent-domain cookie requires an explicit @connect entry for that domain.');

@@ -77,6 +77,28 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
 .btn-site.whitelisted, .btn-site.whitelisted:hover:not(:disabled) { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
 .scope-note { color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
 
+.translator {
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.translator svg { flex: none; color: var(--text-2); }
+.translator:has(#translateEnabled:checked) svg { color: var(--accent-text); }
+.translator .layer-info { flex: 1; }
+.translator #translateStatus.error, .translator #serverStatus.error { color: var(--danger); }
+#translateControls { display: grid; gap: 8px; padding: 7px 0 2px; }
+.translation-languages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#translateControls label:not(.layer-name) { display: grid; gap: 3px; font-size: 11px; color: var(--text-2); }
+#translateControls .translation-engine { grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; }
+.translator select, .translator input[type="text"] { width: 100%; min-width: 0; padding: 4px 6px; min-height: 30px; font-size: 12px; }
+.translator button { font-size: 12px; padding: 5px 6px; min-height: 31px; }
+#translatePrivate:not([hidden]) + #translateRange { grid-column: 1 / -1; }
+#translateServer { display: grid; gap: 6px; min-width: 0; }
+#serverDetails { padding: 7px 9px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+#serverDetails > :not(summary) { margin-top: 6px; }
+#serverSummary { font-size: 12px; font-weight: 600; color: var(--accent-text); cursor: pointer; overflow-wrap: anywhere; }
+
 /* Tabs: the selected tab is a raised chip on the track. */
 .tabs {
   position: sticky;

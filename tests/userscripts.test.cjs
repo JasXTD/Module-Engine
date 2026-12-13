@@ -166,8 +166,8 @@ test('enabling direction controls requires explicit acknowledgment of the curren
   const h = harness(), script = await h.save('Bidi', '', '// \u202e inert comment');
   const before = JSON.stringify(h.state.data), writes = h.state.writes;
   const enable = { type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: true };
-  await assert.rejects(h.command(enable), /direction controls.*acknowledge/i);
-  await assert.rejects(h.command({ ...enable, acknowledgeBidi: 'true' }), /direction controls.*acknowledge/i);
+  await assert.rejects(h.command(enable), /hidden Unicode characters.*acknowledge/i);
+  await assert.rejects(h.command({ ...enable, acknowledgeBidi: 'true' }), /hidden Unicode characters.*acknowledge/i);
   assert.equal(JSON.stringify(h.state.data), before); assert.equal(h.state.writes, writes);
   const on = (await h.command({ ...enable, acknowledgeBidi: true })).scripts.find(item => item.id === script.id);
   assert.equal(on.enabled, true); assert.equal(on.source, script.source);
@@ -175,7 +175,7 @@ test('enabling direction controls requires explicit acknowledgment of the curren
   const edit = await h.command({ type: 'US_SAVE', id: script.id, revision: off.revision, source: script.source + '\n// changed' });
   const updated = edit.scripts.find(item => item.id === script.id);
   await assert.rejects(h.command({ ...enable, acknowledgeBidi: true }), /changed/);
-  await assert.rejects(h.command({ ...enable, revision: updated.revision }), /direction controls.*acknowledge/i);
+  await assert.rejects(h.command({ ...enable, revision: updated.revision }), /hidden Unicode characters.*acknowledge/i);
 });
 
 test('diagnostics require active capture, current capability, matching native world and messaging grants', async () => {
@@ -800,15 +800,34 @@ function completeDownload(h, id) {
   h.state.hooks.downloadChanged({ id, state: { current: 'complete' } });
 }
 
+test('IP destinations require the complete address across requests, downloads, redirects and cookies', () => {
+  const page = 'https://example.test/', { validate, redirected } = BlockAdsUserScriptNetwork;
+  const { cookieOptions } = BlockAdsUserScriptActions;
+  for (const rule of ['1', '0.1', '*.1', '168.1.1']) {
+    const meta = core.parse(source('Scope', '// @connect ' + rule + '\n'));
+    for (const host of ['127.0.0.1', '192.168.1.1', '127.1', '0x7f000001']) {
+      const url = 'https://' + host + '/';
+      for (const download of [false, true]) assert.throws(() => validate({ url }, meta, page, download), /@connect/);
+      assert.throws(() => redirected({ url: page, scope: { ...meta, pageURL: page } }, 302, url), /@connect/);
+      assert.throws(() => cookieOptions('list', { url }, meta, page), /@connect/);
+    }
+  }
+  assert.equal(validate({ url: 'https://127.1/' }, { connects: ['127.0.0.1'] }, page).url, 'https://127.0.0.1/');
+  assert.equal(validate({ url: 'https://sub.example.test/' }, { connects: ['example.test'] }, page).url, 'https://sub.example.test/');
+  assert.throws(() => cookieOptions('list', { domain: '1' }, { connects: ['*'] }, 'http://127.0.0.1/'), /domain must match/);
+});
+
 test('desktop helper options and permission lists reject unsafe or unsupported inputs', () => {
   const { normalize, permissions } = BlockAdsUserScriptActions;
   assert.deepEqual(normalize('clipboard', { data: '<b>literal</b>', type: 'html' }), { data: '<b>literal</b>', type: 'text/html' });
   for (const details of [{ data: 1 }, { data: 'x', type: false }, { data: 'x', type: 'image/png' }, { data: 'x'.repeat(1048577) }]) assert.throws(() => normalize('clipboard', details));
   for (const details of [{ text: ' ' }, { text: 'x', image: false }, { text: 'x', image: 'https://example.test/icon.png' }, { text: 'x', zombieTimeout: 1 }]) assert.throws(() => normalize('notification', details));
   for (const name of ['../escape', 'C:\\file', 'file/', 'CON', 'nul.txt', 'COM1.bin', 'hidden:stream', 'ends.', ' leading', '', 'x'.repeat(241)]) assert.throws(() => normalize('download', { name }));
-  for (const conflictAction of ['uniquify', 'overwrite', 'prompt']) assert.equal(normalize('download', { name: 'ok.bin', conflictAction }).conflictAction, conflictAction);
+  for (const name of ['app.EXE', 'foo.cmd', 'data.txt.js', 'a.lnk', 'script.ps1', 'doc.html', 'link.url', 'a\u202efdp.png', 'noextension'])
+    assert.throws(() => normalize('download', { name, saveAs: true }), /filename/);
+  for (const conflictAction of ['uniquify', 'prompt']) assert.equal(normalize('download', { name: 'ok.bin', conflictAction }).conflictAction, conflictAction);
   for (const conflictAction of [undefined, null]) assert.equal(normalize('download', { name: 'ok.bin', conflictAction }).conflictAction, 'uniquify');
-  for (const conflictAction of ['replace', '', 1]) assert.throws(() => normalize('download', { name: 'ok.bin', conflictAction }), /conflictAction/);
+  for (const conflictAction of ['overwrite', 'replace', '', 1]) assert.throws(() => normalize('download', { name: 'ok.bin', conflictAction }), /conflictAction/);
   assert.deepEqual(permissions(['GM_setClipboard', 'GM.notification', 'GM.download']), ['clipboardWrite', 'offscreen', 'notifications', 'downloads']);
   assert.deepEqual(permissions(['GM.setClipboard'], true), ['clipboardWrite']);
   assert.deepEqual(permissions(['GM_openInTab']), [], 'Chromium tabs need no optional permission');
@@ -832,6 +851,12 @@ test('clipboard legacy writes return void, modern writes confirm completion, pre
 
 test('desktop actions require exact grants and native document-bound connections', async () => {
   const { h, script, realm, connectionId } = await desktopRealm();
+  for (const details of [{ name: 'unsafe.exe' }, { name: 'regular.bin', conflictAction: 'overwrite' }]) {
+    const denied = await h.value(script.id, 'download', { requestId: '999', connectionId,
+      details: { ...details, url: 'https://example.test/file' } }, realm.from);
+    assert.match(denied.error, /filename|overwrite/);
+  }
+  assert.equal(h.state.downloads.size, 0);
   const message = { actionId: '999', details: { data: 'forged', type: 'text/plain' } };
   assert.equal((await h.value(script.id, 'clipboard', message, realm.from)).ok, false);
   assert.equal((await h.value(script.id, 'clipboard', { ...message, connectionId }, { ...realm.from, documentId: 'other' })).ok, false);
@@ -968,7 +993,7 @@ test('downloads reject permission, scope, HTTP, redirect, oversized and filename
 test('downloads pass collision policies to the native save and send Basic credentials', async t => {
   const { base, state } = await loopback(t), { h, api } = await desktopRealm();
   const saved = [];
-  for (const conflictAction of ['overwrite', 'prompt']) {
+  for (const conflictAction of ['uniquify', 'prompt']) {
     const promise = api.GM.download({ url: base + '/usnet/bytes.bin?' + conflictAction, name: 'same.bin', conflictAction, user: 'u', password: 'p' });
     await waitFor(() => h.state.downloads.size === saved.length + 1);
     const native = h.state.downloads.get(saved.length + 1); saved.push(native.conflictAction);
@@ -976,7 +1001,7 @@ test('downloads pass collision policies to the native save and send Basic creden
     assert.equal(state.hits.at(-1).authorization, 'Basic dTpw');
     completeDownload(h, native.id); await promise;
   }
-  assert.deepEqual(saved, ['overwrite', 'prompt']);
+  assert.deepEqual(saved, ['uniquify', 'prompt']);
   assert.throws(() => api.GM.download({ url: base + '/usnet/bytes.bin', name: 'bad.bin', conflictAction: 'replace' }), /conflictAction/);
 });
 
@@ -984,10 +1009,8 @@ test('Firefox rejects the unimplemented prompt collision policy before transferr
   const { base, state } = await loopback(t), { h, api } = await desktopRealm({ firefox: true });
   await assert.rejects(api.GM.download({ url: base + '/usnet/bytes.bin', name: 'prompt.bin', conflictAction: 'prompt' }), /Firefox does not support conflictAction "prompt"/);
   assert.equal(state.hits.length, 0); assert.equal(h.state.downloads.size, 0);
-  const overwrite = api.GM.download({ url: base + '/usnet/bytes.bin', name: 'overwrite.bin', conflictAction: 'overwrite' });
-  await waitFor(() => h.state.downloads.size === 1);
-  assert.equal(h.state.downloads.get(1).conflictAction, 'overwrite');
-  completeDownload(h, 1); await overwrite;
+  assert.throws(() => api.GM.download({ url: base + '/usnet/bytes.bin', name: 'overwrite.bin', conflictAction: 'overwrite' }), /cannot overwrite/);
+  assert.equal(state.hits.length, 0); assert.equal(h.state.downloads.size, 0);
 });
 
 test('Firefox downloads own a Blob URL only until native completion or cancellation', async t => {
@@ -1864,6 +1887,60 @@ test('menu-only scripts run immediately, publish after connection, and enforce b
   assert.deepEqual((await h.command({ type: 'US_MENU_LIST', tabId: 7 })).commands, []);
 });
 
+test('a reused isolated global rejects a second runner before it can use the native transport', async () => {
+  const h = harness();
+  const second = await h.enable(await h.save('Second', '// @grant GM_getValue\n', 'globalThis.second=true;'));
+  for (const grant of ['// @grant none\n', '// @unwrap\n']) {
+    const first = await h.enable(await h.save('First ' + grant.length, grant, 'globalThis.first=true;'));
+    const realm = h.realm(first.id);
+    assert.equal(realm.context.first, true);
+    const record = h.state.data.userscriptManager.scripts.find(item => item.id === second.id);
+    assert.throws(() => inject(core.registration(record), realm.context), /already been declared/);
+    assert.equal(realm.ports.length, 0);
+    assert.equal(realm.context.second, undefined);
+  }
+  const fresh = h.realm(second.id);
+  await eventually(() => fresh.context.second);
+});
+
+test('cold GM calls share a read and a late snapshot cannot undo revocation', async () => {
+  const h = harness(), script = await h.enable(await h.save('Cold start', '// @grant GM.getValue\n'));
+  const cold = harness(h.state.data), get = cold.api.storage.local.get;
+  let release, reads = 0;
+  cold.api.storage.local.get = async () => {
+    const snapshot = get();
+    if (++reads === 1) await new Promise(resolve => { release = resolve; });
+    return snapshot;
+  };
+  const calls = Array.from({ length: 10 }, () => cold.value(script.id, 'get', { key: 'x' }));
+  assert.equal(reads, 1);
+  await cold.ready;
+  await cold.host.setEnabled(false);
+  release();
+  assert.ok((await Promise.all(calls)).every(reply => !reply.ok && /expired/.test(reply.error)));
+});
+
+test('invalid channel tokens and a busy script leave room for another script in the same tab', async () => {
+  const h = harness();
+  const other = await h.enable(await h.save('Other', compatibilityGrants, expose));
+  const busy = await h.enable(await h.save('Busy', compatibilityGrants, expose));
+  const record = h.state.data.userscriptManager.scripts.find(item => item.id === busy.id);
+  const rejected = [];
+  const connect = token => h.state.hooks.connect({
+    name: 'US_CHANNEL:' + busy.id + ':' + token, sender: h.sender(),
+    onDisconnect: { addListener() {} }, disconnect() {},
+    postMessage(message) { if (message.type === 'revoked') rejected.push(message.error); }
+  });
+  for (let i = 0; i < 80; i++) connect('0'.repeat(64));
+  for (let i = 0; i < 80; i++) connect(record.token);
+  const realm = h.realm(other.id);
+  await eventually(() => realm.context.testAPI || realm.errors.length);
+  assert.deepEqual(realm.errors, []);
+  assert.ok(realm.context.testAPI);
+  assert.equal(rejected.filter(error => /expired/.test(error)).length, 80);
+  assert.ok(rejected.some(error => /Too many/.test(error)));
+});
+
 test('native connection floods cannot reserve control capacity or keep disabled capabilities alive', async () => {
   const h = harness(), script = await h.enable(await h.save('Connection pressure', compatibilityGrants, expose));
   const realms = Array.from({ length: 32 }, () => h.realm(script.id));
@@ -2058,9 +2135,11 @@ test('global GM backpressure reserves status and shutdown capacity across many t
 test('malformed storage messages do not take valid request capacity', async () => {
   const h = harness(), script = await h.enable(await h.save('Admission', '// @grant GM.getValue\n'));
   const bad = Array.from({ length: 100 }, () => h.value(script.id, 'UPDATE_SETTINGS', { enabled: false }));
+  const invalid = Array.from({ length: 16 }, () => h.value(script.id, 'get', { key: 'x', token: '0'.repeat(64) }));
   const good = Array.from({ length: 8 }, () => h.value(script.id, 'get', { key: 'x' }));
   assert.ok((await Promise.all(bad)).every(reply => !reply.ok));
   assert.ok((await Promise.all(good)).every(reply => reply.ok));
+  assert.ok((await Promise.all(invalid)).every(reply => !reply.ok && /expired/.test(reply.error)));
 });
 test('shutdown waits for the active write, preserves it, and rejects queued old capabilities', { timeout: 5000 }, async () => {
   const h = harness(), script = await h.enable(await h.save('In flight', '// @grant GM.setValue\n// @grant GM.getValue\n'));
@@ -2136,6 +2215,21 @@ test('old auto scripts stay isolated until individually re-enabled, including ac
   view = await h.command({ type: 'US_SAVE', id, revision: view.scripts[0].revision, source: sourceCode });
   assert.equal(view.scripts[0].enabled, false); assert.equal(view.scripts[0].autoPageApproved, false);
 });
+test('a missing sender world still requires a guarded runner and a messaging world', async () => {
+  const h = harness(), script = await h.enable(await h.save('Isolated world', '// @grant GM.getValue\n'));
+  const get = async () => (await h.value(script.id, 'get', { key: 'x' })).ok;
+  assert.equal(h.sender().userScriptWorldId, undefined);
+  assert.equal(await get(), true);
+  const runner = h.state.scripts[0].js.at(-1), code = runner.code;
+  runner.code = code.replace(';let __moduleEngineIsolatedWorld;', '');
+  assert.equal(await get(), false);
+  runner.code = code;
+  h.state.worlds[0].messaging = false;
+  assert.equal(await get(), false);
+  h.state.worlds[0].messaging = true;
+  assert.equal(await get(), true);
+});
+
 test('page relay registrations preserve native authorization, live scope and capability revocation', async () => {
   const h = harness(), script = await h.enable(await h.save('Page grants', '// @inject-into page\n// @grant GM.getValue\n'));
   assert.deepEqual(h.state.scripts.map(s => s.world), ['MAIN', 'USER_SCRIPT']);

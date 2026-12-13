@@ -20,19 +20,28 @@
   const granted = (metadata, name) => metadata.grants.includes('GM.' + name) || metadata.grants.includes('GM_' + name) ||
     name === 'xmlhttpRequest' && metadata.grants.includes('GM.xmlHttpRequest');
   const matching = globalThis.BlockAdsMatching;
-  // Unicode Bidi_Control: keep legitimate RTL text, but make invisible direction
-  // changes explicit at the source-review boundary. Never rewrite saved code.
-  const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-  const controlEscape = character => '\\u' + character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-  const hasBidi = source => BIDI.test(source);
-  const escapeBidi = source => String(source).replace(new RegExp(BIDI.source, 'g'), controlEscape);
+  // Keep the existing bidi review protocol for source and @require receipts.
+  // Default-ignorable characters include bidi controls and invisible identifier
+  // letters. The two extra line terminators can end a JS single-line comment.
+  const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
+  const controlCode = character => character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+  const controlEscape = character => {
+    const hex = controlCode(character);
+    return hex.length > 4 ? '\\u{' + hex + '}' : '\\u' + hex;
+  };
+  const hasBidi = source => HIDDEN.test(source);
+  const escapeBidi = source => String(source).replace(new RegExp(HIDDEN.source, 'gu'), controlEscape);
   function bidiControls(source) {
     const locations = []; let count = 0, line = 1, lineStart = 0;
-    for (const match of source.matchAll(/\r\n|[\r\n\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g)) {
-      if (!hasBidi(match[0])) { line++; lineStart = match.index + match[0].length; continue; }
-      count++;
-      // Dense source cannot create an unbounded list of DOM nodes or diagnostics.
-      if (locations.length < 20) locations.push({ offset: match.index, line, column: match.index - lineStart + 1, escape: controlEscape(match[0]) });
+    for (const match of source.matchAll(new RegExp(HIDDEN.source + '|\\r\\n?|\\n', 'gu'))) {
+      const ch = match[0];
+      if (hasBidi(ch)) {
+        count++;
+        // Dense source cannot create an unbounded list of DOM nodes or diagnostics.
+        if (locations.length < 20) locations.push({ offset: match.index, line, column: match.index - lineStart + 1,
+          code: controlCode(ch), escape: controlEscape(ch) });
+      }
+      if (/[\r\n\u2028\u2029]/.test(ch)) { line++; lineStart = match.index + ch.length; }
     }
     return { count, locations };
   }
@@ -126,7 +135,7 @@
       return host;
     });
     if (connects.length > 64) fail('Use at most 64 @connect entries.');
-    if (hasBidi(source)) warnings.push('This source contains hidden Unicode direction controls. Review their escaped forms and acknowledge them before enabling.');
+    if (hasBidi(source)) warnings.push('This source contains hidden Unicode characters, such as direction controls or line breaks. Review their escaped forms before enabling.');
     return { name, namespace, version: one('version', '1.0'), explicitVersion: one('version'), description: one('description'),
       matches, excludeMatches, includes, excludes, grants, runAt, allFrames: !entries.noframes,
       world: injection === 'page' || injection === 'auto' && !unwrap ? 'MAIN' : 'USER_SCRIPT', injection, pageBridge, requires, resources, connects, informational,
@@ -179,7 +188,7 @@
   // What an update needs beyond the installed script, as short reasons. None
   // means it runs on no new sites or frames, asks for no new grants or servers,
   // keeps its identity, page context, timing, dependencies and update addresses,
-  // and has no hidden direction controls: it may be installed without a review.
+  // and has no hidden Unicode characters, so it may be installed without a review.
   // Entries are compared as written, so any new pattern counts as new.
   function accessChange(previousSource, nextSource) {
     const before = parse(previousSource), after = parse(nextSource), reasons = [];
@@ -198,7 +207,7 @@
     if (['world', 'injection', 'pageBridge', 'unwrap', 'topLevelAwait', 'runAt'].some(key => after[key] !== before[key])) reasons.push('it changes how or when it runs in the page');
     if (JSON.stringify(assetSpecs(after)) !== JSON.stringify(assetSpecs(before))) reasons.push('it changes its @require or @resource files');
     if (['downloadURL', 'updateURL'].some(key => (after.informational?.[key] ?? null) !== (before.informational?.[key] ?? null))) reasons.push('it changes its update address');
-    if (hasBidi(nextSource)) reasons.push('it contains hidden direction controls');
+    if (hasBidi(nextSource)) reasons.push('it contains hidden Unicode characters');
     return reasons;
   }
   function decodeAsset(value) {
@@ -825,6 +834,9 @@
     return metadata.injection === 'auto' && !script.autoPageApproved
       ? { ...metadata, world: 'USER_SCRIPT', pageBridge: false } : metadata;
   }
+  // The broker also checks this suffix on the live native registration. Old
+  // registrations may survive an upgrade until the first successful sync.
+  const isolatedFooter = metadata => ';let __moduleEngineIsolatedWorld;\n//# sourceURL=' + sourceName(metadata);
   function registration(script, order) {
     const metadata = executionMetadata(script), id = nativeId(script.id, order);
     const assets = validateAssets(script.assets, metadata);
@@ -875,7 +887,11 @@
     }
     // Code that needs an exact scope check declares the guard's sentinel at top level.
     if (sentinel) lines.push(';let ' + sentinel + ';');
-    lines.push('//# sourceURL=' + sourceName(metadata));
+    // Fail closed if the browser reuses a USER_SCRIPT global (Chromium's
+    // overflow world). A duplicate lexical binding fails before *any* statement,
+    // including runtime lookup, @require, raw @unwrap and the page bridge host.
+    // It cannot be removed or spoofed by changing properties of globalThis.
+    lines.push(nativeWorld(metadata) === 'USER_SCRIPT' ? isolatedFooter(metadata) : '//# sourceURL=' + sourceName(metadata));
     // Chrome still requires a nonempty matches array even for include-only
     // scripts. A reserved .invalid URL satisfies its schema without broadening
     // registration to every page; the exact guard never grants it extra scope.
@@ -959,6 +975,6 @@
       ...(options.container !== undefined ? { container: options.container } : {}) };
   }
   globalThis.BlockAdsUserScriptCore = Object.freeze({ LIMITS, GRANTS, METADATA, bytes, metadataBlock, parse, allows, granted, jsonValue, tabOptions,
-    validateValues, library, nativeId, nativeWorld, registration, registrations, assetSpecs, validateAssets, decodeAsset, safeMenuIcon,
+    validateValues, library, nativeId, nativeWorld, isolatedFooter, registration, registrations, assetSpecs, validateAssets, decodeAsset, safeMenuIcon,
     sourceURL, compareVersions, sourceReview, accessChange, tags, bindings, hasBidi, escapeBidi, bidiControls, bidiDigests });
 })();

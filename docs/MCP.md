@@ -95,7 +95,7 @@ Status reads do not repair native registrations. If registration state differs f
 
 ## Script change proposals
 
-Hidden Unicode direction controls can visually reorder source. Affected proposals show their positions and escaped code, metadata and notes. **Apply & enable** and proposals to turn a script on stay disabled until you acknowledge the warning with a real click or keyboard interaction. **Apply** can still save the source turned off; enabling it later in Modules & scripts requires review there. A new proposal never inherits acknowledgment. Reverting a disable cannot silently turn affected code back on: propose enabling it again or use Modules & scripts. The actual saved source is never replaced with the escaped preview.
+Hidden Unicode characters can reorder source, end a comment early or disguise an identifier. Affected proposals show their positions and escaped code, metadata and notes. **Apply & enable** and proposals to turn a script on stay disabled until you acknowledge the warning with a real click or keyboard interaction. **Apply** can still save the source turned off; enabling it later in Modules & scripts requires review there. A new proposal never inherits acknowledgment. Reverting a disable cannot silently turn affected code back on: propose enabling it again or use Modules & scripts. The actual saved source is never replaced with the escaped preview.
 
 Proposals let an agent suggest a new script, an edit or turning a script on or off. **You** decide each one on the MCP page; the agent cannot apply, enable or delete anything itself.
 
@@ -104,7 +104,7 @@ Proposals let an agent suggest a new script, an edit or turning a script on or o
 3. Ask the agent to fix or write a script. Each proposal appears under **Pending changes** with the same review as installing from a URL: the access table (sites, APIs, cookie and network access, world, dependencies, update source) with changed rows marked, the current and proposed source side by side, and the agent's note, labelled as unverified. The tab title shows how many are waiting.
 4. Choose one:
    - **Apply** saves the source and leaves the script **off**. Saved script values are kept.
-   - **Apply & enable** saves it and turns it on, so the reviewed code runs on its sites. This is unavailable until any changed `@require`/`@resource` dependencies are prepared in Modules & scripts. Cached executable dependencies containing hidden direction controls must be reviewed and enabled from Modules & scripts, which shows the exact bytes and digests.
+   - **Apply & enable** saves it and turns it on, so the reviewed code runs on its sites. This is unavailable until any changed `@require`/`@resource` dependencies are prepared in Modules & scripts. Cached executable dependencies containing hidden Unicode characters must be reviewed and enabled from Modules & scripts, which shows the exact bytes and digests.
    - **Reject** changes nothing.
    For an on/off proposal, the buttons are **Turn on** / **Turn off** and **Reject**.
 5. Applied changes are listed under **Decided this session** with **Revert**. Revert puts the previous source back (saved off), undoes an on/off change, or, for a script the agent created, offers **Remove script**. Revert is refused if the script changed afterwards; edit it in Modules & scripts instead.
@@ -113,13 +113,13 @@ Proposals let an agent suggest a new script, an edit or turning a script on or o
 | --- | --- | --- |
 | `module_engine_propose_script` | Changes | Proposes a new script (`source`, optional `note`) or an edit (`source`, `id`, `revision`, optional `note`). Returns a pending proposal; nothing is saved |
 | `module_engine_propose_enabled` | Changes | Proposes turning an installed script on or off (`id`, `revision`, `enabled`, optional `note`) |
-| `module_engine_get_proposal` | Changes | Whether a proposal from this session is `pending`, `applied`, `rejected`, `stale`, `superseded`, `failed`, `reverted` or `expired`, and the resulting revision and on/off state |
+| `module_engine_get_proposal` | Changes | Whether a proposal from this session is `pending`, `applied`, `rejected`, `stale`, `failed`, `reverted` or `expired`, and the resulting revision and on/off state |
 
 Rules the agent sees as errors:
 
 - Proposals are checked before you see them. Syntax and metadata errors go back to the agent with line numbers, and source over 128 KiB is refused.
 - An edit must use the revision from `module_engine_get_script` and keep `@name` and `@namespace`. A new script cannot reuse an installed script's name and namespace; the agent must propose an edit instead.
-- At most four proposals wait at once. A newer proposal for the same script replaces the pending one. An on/off proposal is refused while an edit for that script is pending; apply the edit with **Apply & enable** instead.
+- At most four proposals wait at once. A pending proposal stays in place until you decide it. Other edits or on/off requests for that script are refused while you review it.
 - If the script changes before you decide (for example, you edit it yourself), the proposal becomes `stale` and nothing is saved.
 
 Proposals and Revert last only for the connection. Disconnecting, closing the page or the 30-minute limit discards pending proposals. Each decision (applied, turned on or off, rejected, reverted) is recorded in **Activity log** with an `MCP:` prefix; proposals themselves are not logged. Applying uses the same save, enable and delete commands as Modules & scripts, so a URL-installed script keeps its update link. A later reviewed update can replace an agent's edit.

@@ -11,7 +11,8 @@ const LISTS = {
   allowedDomains: { add: domain => ({ type: "ADD_ALLOWED_DOMAIN", domain }), remove: domain => ({ type: "REMOVE_ALLOWED_DOMAIN", domain }), removeLabel: "Remove" },
   customBlockedDomains: { add: domain => ({ type: "ADD_CUSTOM_DOMAIN", domain }), remove: domain => ({ type: "REMOVE_CUSTOM_DOMAIN", domain }), removeLabel: "Unblock" },
   whitelistedDomains: { add: domain => ({ type: "SET_SITE_PAUSED", domain, paused: true }), remove: domain => ({ type: "REMOVE_PAUSED_SITE", domain }), removeLabel: "Resume" },
-  popupBlockedDomains: { add: domain => ({ type: "SET_SITE_POPUPS", domain, blocked: true }), remove: domain => ({ type: "REMOVE_POPUP_SITE", domain }), removeLabel: "Turn off" }
+  popupBlockedDomains: { add: domain => ({ type: "SET_SITE_POPUPS", domain, blocked: true }), remove: domain => ({ type: "REMOVE_POPUP_SITE", domain }), removeLabel: "Remove" },
+  strictGuardDomains: { add: domain => ({ type: "SET_SITE_STRICT", domain, enabled: true }), remove: domain => ({ type: "REMOVE_STRICT_SITE", domain }), removeLabel: "Remove" }
 };
 let settings = null;
 let siteHosts = [];
@@ -366,6 +367,9 @@ function render() {
   renderScriptlets();
   for (const id of ["saveFilters", "discardFilters"]) byId(id).disabled = busy || !settings || !filterDraftDirty;
   renderFlags(filter);
+  const pauses = new Set(settings?.whitelistedDomains);
+  const strictSites = new Set(settings?.strictGuardDomains);
+  const popupSites = new Set(settings?.popupBlockedDomains);
   for (const section of document.querySelectorAll("section[data-list]")) {
     const key = section.dataset.list;
     const entries = settings?.[key] || [];
@@ -374,7 +378,19 @@ function render() {
     body.replaceChildren();
     for (const domain of shown) {
       const row = document.createElement("tr");
-      hostText(addCell(row, ""), domain);
+      const site = hostText(addCell(row, ""), domain);
+      if (key === "strictGuardDomains" || key === "popupBlockedDomains") {
+        const paused = BlockAds.whitelistScope(domain, pauses);
+        const strict = BlockAds.whitelistScope(domain, strictSites);
+        const owner = strict || BlockAds.whitelistScope(domain, popupSites);
+        const status = document.createElement("div");
+        status.className = "muted";
+        status.textContent = !protectionVerified ? "Protection not verified"
+          : !settings.enabled ? "Inactive · Protection paused"
+          : paused ? `Inactive · Paused on ${paused}`
+          : (strict ? "Strict mode" : "Standard mode") + (owner === domain ? " active" : ` via ${owner}`);
+        site.append(status);
+      }
       addCell(row, covers(domain));
       const button = document.createElement("button");
       button.type = "button";

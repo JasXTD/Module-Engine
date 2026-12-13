@@ -8,6 +8,14 @@
 (() => {
   "use strict";
   const AD_KEYS = ["adPlacements", "adSlots", "playerAds"];
+  const markers = AD_KEYS.map(key => '"' + key + '"');
+  const includes = Function.prototype.call.bind(String.prototype.includes);
+  function mayContainAds(text) {
+    // A JSON key can spell any of its letters with a Unicode escape.
+    if (includes(text, "\\u")) return true;
+    for (const marker of markers) if (includes(text, marker)) return true;
+    return false;
+  }
 
   const own = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
   function strip(object, player) {
@@ -57,7 +65,7 @@
       const descriptor = Object.getOwnPropertyDescriptor(owner, name);
       if (typeof descriptor?.value !== "function") return;
       Object.defineProperty(owner, name, { ...descriptor, value: new Proxy(descriptor.value, {
-        apply: (target, self, args) => after(Reflect.apply(target, self, args), self)
+        apply: (target, self, args) => after(Reflect.apply(target, self, args), self, args)
       }) });
     } catch { /* An independently locked hook does not disable the others. */ }
   }
@@ -82,13 +90,18 @@
 
   // In-page navigation: /youtubei/v1/player responses via fetch or text + JSON.parse.
   const parse = JSON.parse, stringify = JSON.stringify;
-  wrap(JSON, "parse", filter);
+  wrap(JSON, "parse", (value, self, args) => {
+    // Only native parsing of a string without a reviver guarantees that all
+    // keys came from that text. Never coerce a page-supplied object twice.
+    if (typeof args[0] === "string" && typeof args[1] !== "function" && !mayContainAds(args[0])) return value;
+    return filter(value);
+  });
   if (typeof Response === "function") {
     wrap(Response.prototype, "json", result => result.then(filter));
     // A player request read as text may use an earlier captured JSON.parse or a
     // reviver. Filter before returning that text, only on same-origin player APIs.
     wrap(Response.prototype, "text", (result, response) => result.then(text => {
-      if (typeof text !== "string" || text.length > 4 * 1024 * 1024 || !AD_KEYS.some(key => text.includes('"' + key + '"'))) return text;
+      if (typeof text !== "string" || text.length > 4 * 1024 * 1024 || !mayContainAds(text)) return text;
       try {
         const url = new URL(response.url);
         if (url.origin !== location.origin || !/^\/youtubei\/v\d+\/(?:player|next)$/.test(url.pathname)) return text;
