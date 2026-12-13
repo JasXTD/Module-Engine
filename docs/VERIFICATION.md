@@ -6,6 +6,14 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Same-tab and Translator suites use the shared navigation check — 13 December 2026
+
+The same-tab redirect and Translator suites had their own copies of the navigation-error test, without `Inspected target navigated or closed`. Seven more of their waits read a page right after a reload or navigation with no tolerance at all. Each suite now reads such pages through one poll helper that uses the harness's `navigationContextError`. A read that lands while its page commits is read again, and any other error still fails at once. In the same-tab suite this covers the committed-document waits and the tab and popup reloads. In Translator it covers ten page navigations and four reloads. The same-tab suite still also retries `Not attached to an active page`, as it has since it was written. The extension is unchanged.
+
+- **Reproduction:** with a read held in flight across one reload in each suite, the previous code failed in Chrome with `Inspected target navigated or closed`, and the new code passed.
+- **Runs:** the same-tab suite passed 3 runs each in Chrome 159 and Edge 159 (**56** checks). Translator passed twice each in Chrome 159 and Edge 159. All 848 Node tests passed.
+- **Firefox:** Translator's Firefox part stopped at its final console-error check in 11 of 13 alternating runs with the new code. The unchanged code stopped there in 6, and once more at Firefox start-up. Each time Firefox reported `Promise rejected after context unloaded` from `website-theme.js`. That happens when a page reloads or closes before the script's theme request is answered. In Firefox the new code makes the same page reads as before. Six other suites exempt this exact report for `website-theme.js`; the Translator suite does not yet.
+
 ## Navigation suite reload race — 13 December 2026
 
 The Chromium navigation suite stopped about one run in four at its tab reload step, with `Inspected target navigated or closed`, both before and after the Rules and Log rename. `Page.reload` returns before the new document commits, 3 to 5 ms later in Chrome 159. Chromium drops a read of the page that is still in flight at that moment with that error, and the suite's wait loop failed on any error. That loop, which the Chrome and Edge userscript suites share, now reads the page again after three navigation errors only: `Inspected target navigated or closed`, `Execution context was destroyed` and `Cannot find context with specified id`. Each retry is recorded in the evidence as `navigationPollRetries`. Any other error still fails at once, including a page exception that quotes those words. The harness's page opener, which already retried the last two, now uses the same check. The extension is unchanged.

@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
-const { chromium } = require('./browser-smoke.cjs');
+const { chromium, navigationContextError } = require('./browser-smoke.cjs');
 const { files } = require('../scripts/extension-files.cjs');
 const root = path.resolve(__dirname, '..');
 const browserName = process.argv[2] || 'chrome';
@@ -92,13 +92,17 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     for (let i = 0; i < 100; i++) { if (await predicate()) return; await pause(50); }
     throw new Error('Timed out: ' + message);
   };
-  const committed = expression => until(async () => {
-    try { return await browser.evaluate('document.readyState==="complete" && (' + expression + ')', page); }
+  // For polls only: a read that lands while its page commits a navigation, such as a
+  // reload, gives no result yet. This suite has also always retried "Not attached to
+  // an active page" around its cross-site and history navigations. Any other error fails.
+  const poll = async (expression, target = page) => {
+    try { return await browser.evaluate(expression, target); }
     catch (error) {
-      if (/Execution context was destroyed|Cannot find context with specified id|Not attached to an active page/.test(error.message)) return false;
+      if (navigationContextError(error) || /"message":"Not attached to an active page/.test(error.message)) return false;
       throw error;
     }
-  }, 'committed document: ' + expression);
+  };
+  const committed = expression => until(() => poll('document.readyState==="complete" && (' + expression + ')'), 'committed document: ' + expression);
   const send = async message => {
     const result = await browser.evaluate(api + '.runtime.sendMessage(' + JSON.stringify(message) + ')');
     assert.equal(result.ok, true, JSON.stringify(message)); return result;
@@ -164,7 +168,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     check(await browser.evaluate('location.hash==="#chapter"', page), 'same-document hash navigation works');
     await click('history'); check(await browser.evaluate('location.hash==="#route"', page), 'same-document history routing works');
     await browser.send('Page.reload', {}, page);
-    await until(() => browser.evaluate('window.ready===true && location.hash==="#route"', page), 'reload'); check(true, 'reload remains usable');
+    await until(() => poll('window.ready===true && location.hash==="#route"'), 'reload'); check(true, 'reload remains usable');
     await browser.navigate(page, 'http://localhost:' + port + '/destination?case=browser');
     await until(() => loaded('browser'), 'browser navigation');
     await committed('location.hostname==="localhost" && location.search==="?case=browser"');
@@ -198,7 +202,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await send({ type: 'SET_SITE_POPUPS', domain: '127.0.0.1', blocked: true });
     await open('ui');
     await browser.send('Page.reload', {}, browser.popup);
-    await until(() => browser.evaluate('document.getElementById("togglePopups")?.checked && !document.getElementById("togglePopups").disabled'), 'popup selected-site state');
+    await until(() => poll('document.getElementById("togglePopups")?.checked && !document.getElementById("togglePopups").disabled', browser.popup), 'popup selected-site state');
     check(await browser.evaluate('document.getElementById("togglePopups").getAttribute("aria-label").includes("redirects")'), 'the existing per-site switch clearly includes redirect protection');
     await browser.screenshot(path.join(temp, 'popup.png'));
     const listPage = await browser.open('chrome-extension://' + browser.id + '/src/ui/lists/lists.html#listPopups');

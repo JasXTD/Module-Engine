@@ -6,7 +6,7 @@ const { strict: assert } = require('node:assert');
 const fs = require('node:fs/promises'), path = require('node:path'), http = require('node:http'), os = require('node:os');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
-const { chromium, firefox } = require('./browser-smoke.cjs');
+const { chromium, firefox, navigationContextError } = require('./browser-smoke.cjs');
 const { files } = require('../scripts/extension-files.cjs');
 const { manifestFor, checkReferences } = require('../scripts/package-extension.cjs');
 const name = process.argv[2] || 'chrome';
@@ -93,6 +93,12 @@ async function until(label, probe, timeout = 12000) {
 async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   const page = await b.open(url);
   const read = expression => b.evaluate(expression, page);
+  // For polls only: a read that lands while its page commits a reload or navigation
+  // gives no result yet. Any other error still fails at once.
+  const poll = async (expression, target = page) => {
+    try { return await b.evaluate(expression, target); }
+    catch (error) { if (navigationContextError(error)) return false; throw error; }
+  };
   const [tab] = await b.evaluate('api.tabs.query({active:true,currentWindow:true}).then(tabs=>tabs.map(t=>({id:t.id,url:t.url})))');
   assert.equal(tab.url, url);
   const isolated = func => b.evaluate('chrome.scripting.executeScript({target:{tabId:' + tab.id + '},func:' + func.toString() + '}).then(r=>r[0].result)');
@@ -181,7 +187,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
     await read('globalThis.preReload=true');
     await b.reload(page);
     await until('new document in manual mode', async () => {
-      if (!await read('!globalThis.preReload && document.readyState==="complete"')) return false;
+      if (!await poll('!globalThis.preReload && document.readyState==="complete"')) return false;
       const next = await probe();
       return next.documentId !== old && next.result?.enabled && !next.result.follow;
     });
@@ -208,7 +214,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
     else await screenshot(reader,label);
     const count = llm.requests.length;
     await b.reload(reader);
-    await until('spent private request', () => b.evaluate('document.getElementById("status")?.textContent.includes("expired")',reader));
+    await until('spent private request', () => poll('document.getElementById("status")?.textContent.includes("expired")',reader));
     assert.equal(llm.requests.length,count);
     await b.closePage(reader);
     await b.front(page);
@@ -412,7 +418,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   await b.front(page);
   await until('foreground translation resumes',()=>read('document.getElementById("a").textContent==="LOCAL Background update"'));
   await b.reload(page);
-  await until('server resumes after reload', () => read('document.getElementById("a")?.textContent==="LOCAL Buenos días"'));
+  await until('server resumes after reload', () => poll('document.getElementById("a")?.textContent==="LOCAL Buenos días"'));
   await read('document.getElementById("a").textContent="Wait here"');
   await until('pending request', () => llm.waiting);
   await b.pressKey('Escape',page);
@@ -458,7 +464,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
       !await b.evaluate('Boolean(globalThis.Translator?.create || globalThis.LanguageModel?.create)')) return;
   await read('globalThis.preReload=true');
   await b.reload(page);
-  await until('original document', () => read('!globalThis.preReload && document.readyState==="complete" && document.getElementById("a")?.textContent==="Buenos días"'));
+  await until('original document', () => poll('!globalThis.preReload && document.readyState==="complete" && document.getElementById("a")?.textContent==="Buenos días"'));
   await panel();
   assert(await inPopup('!document.getElementById("translateEnabled").checked'));
   assert(await isolated(() => !globalThis.ModuleEngineTranslator));
@@ -817,12 +823,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   const session = () => b.evaluate('chrome.storage.session.get("translatorTabs").then(x=>x.translatorTabs?.['+tab.id+'] || null)');
   const visit = async next => {
     await b.send('Page.navigate',{url:next},page);
-    await until('document '+next, async () => {
-      try { return await read('location.href === '+JSON.stringify(next)+' && document.readyState === "complete"'); }
-      catch (error) {
-        if (!/Execution context was destroyed|Cannot find context with specified id/.test(error.message)) throw error;
-      }
-    });
+    await until('document '+next, () => poll('location.href === '+JSON.stringify(next)+' && document.readyState === "complete"'));
   };
   await panel();
   await setNotifications(true);
@@ -907,7 +908,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   await visit(otherOrigin);
   assert(!await isolated(() => Boolean(globalThis.ModuleEngineTranslator)));
   await b.send('Page.navigate',{url:nextPage+'saved'},page);
-  await until('saved site translated before image loads', () => read(
+  await until('saved site translated before image loads', () => poll(
     'document.readyState==="interactive" && document.getElementById("a")?.textContent==="EN Buenos días"'));
   await releaseImage();
   await until('image released', () => read('document.readyState==="complete"'));
