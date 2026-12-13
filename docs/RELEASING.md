@@ -67,17 +67,19 @@ git archive --format=zip --output="dist/module-engine-$version-source.zip" HEAD 
 
 Extract the source, then run `node scripts/package-extension.cjs build` from its root to reproduce the upload. No npm packages, downloads or bundler are required; Node 22+ is used. JavaScript is shipped readable. Included prebuilt rule files are also reproducible offline with PowerShell 7+: `pwsh -NoProfile -File scripts/build-rules.ps1`, followed by the same packaging command. The list inputs, catalogs, compiler scripts and third-party provenance/licences are included. See [Development](DEVELOPMENT.md#reviewed-catalog-and-rule-builds) and [Mozilla's source-submission guide](https://extensionworkshop.com/documentation/publish/source-code-submission/).
 
-## AMO version notes for 1.9.4
+## AMO version notes for 1.9.5
 
-Use these notes for the 1.9.4 submission.
+Use these notes for the 1.9.5 submission.
 
 ```text
-Module Engine 1.9.4 refreshes the bundled EasyList, EasyList China and uBlock filters. The publishing tools now verify the previous signed lists before preparing an update and protect the private signing key when selecting a custom file location.
+Module Engine 1.9.5 organizes the toolbar popup into This site, All sites and Domains. You can enable Strict mode for individual sites and use Translator with a local LLM server you choose. Translate the current page once, open a private result tab or turn on automatic translation for a trusted site.
+
+This version also improves userscript isolation and updates the bundled filters.
 
 Reported Threats includes 26 exact hosts with dated public evidence. The layer is off by default.
 ```
 
-## AMO notes to reviewer for 1.9.4
+## AMO notes to reviewer for 1.9.5
 
 Copy the following into Notes to Reviewer. Upload the matching source ZIP in the source-code step.
 
@@ -86,9 +88,11 @@ No website account, subscription, test username or password is required. Please 
 
 Open the toolbar popup or the add-on's options page. Ad blocking and userscripts have separate switches. The userscript module starts disabled. To test it, open Modules & scripts, choose Allow userscript access and approve Firefox's prompt, enable the module, then create or import a script with an explicit site match. Review and save it, enable Run this script, and reload a matching ordinary HTTP(S) page. Browser-restricted pages are not script targets. Saving an edit pauses that script again. Optional clipboard, notification, download, cookie and network helper access depends on the script's declared grants and separate browser approval.
 
+To test the optional local server connector, open a regular HTTPS page and choose This site → Translator → Local LLM server. Use a local OpenAI-compatible chat server and a loaded model. Test & save requests Firefox's website content permission and sends the sample “Hola” to the loopback address. Translate page once puts results on the page, where site scripts can read them. Private translation opens a separate extension tab. Automatic translation requires a separate choice for each site.
+
 To test Backup & restore, download a backup, change a saved setting, select the backup and inspect the preview, then acknowledge and choose Replace and restore. This replaces saved settings and the script library. Restored scripts and their module remain disabled. Backups are local, unencrypted JSON; they are not sent to a server and do not include browser permissions or MCP connection approvals.
 
 The extension has no project telemetry or required data collection. Enabled filter updates fetch signed data from the project’s GitHub repository on browser launch, extension reload or a manual check in My lists. User-installed scripts may access their matched pages and transmit data according to their source and granted access. Optional MCP debugging connects only after in-page approval and Firefox's optional data-consent prompt. It sends the selected status, script information and diagnostic/request metadata to the user's local MCP client, which may forward it to its configured AI service. No AI account is required for the blocker or userscript manager. MCP is off unless explicitly paired; source ZIP docs/MCP.md explains the optional Node-based server and client setup.
 
-The matching source ZIP contains readable JavaScript, bundled rule inputs, compiler scripts and third-party licences/provenance. From its extracted root, run node scripts/package-extension.cjs build using Node 22+. To regenerate the bundled rules first, run pwsh -NoProfile -File scripts/build-rules.ps1 with PowerShell 7+, then the packaging command. The Firefox upload is dist/module-engine-1.9.4-firefox.zip. Build and testing details are in docs/RELEASING.md, docs/DEVELOPMENT.md and docs/VERIFICATION.md.
+The matching source ZIP contains readable JavaScript, bundled rule inputs, compiler scripts and third-party licences/provenance. From its extracted root, run node scripts/package-extension.cjs build using Node 22+. To regenerate the bundled rules first, run pwsh -NoProfile -File scripts/build-rules.ps1 with PowerShell 7+, then the packaging command. The Firefox upload is dist/module-engine-1.9.5-firefox.zip. Build and testing details are in docs/RELEASING.md, docs/DEVELOPMENT.md and docs/VERIFICATION.md.
 ```
