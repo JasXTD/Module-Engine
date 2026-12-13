@@ -59,6 +59,14 @@ function protocol(write) {
   };
 }
 
+// Chromium rejects a command still pending in a document that its page replaces,
+// as a reload does, and V8 rejects an evaluation whose context goes away. Retry
+// these, and only these, where repeating the evaluated expression is harmless.
+// Chromium sends the first message for a closed page too; there the next attempt
+// times out instead. Returns the matched message.
+const navigationContextError = error =>
+  /"message":"(Inspected target navigated or closed|Execution context was destroyed\.?|Cannot find context with specified id)"/.exec(error?.message)?.[1];
+
 async function chromium(extension, profile, denyPort, { headless = true, networkMode = 'offline', downloadDirectory, enableInIncognito } = {}) {
   if (!['offline', 'live-public'].includes(networkMode)) throw new Error('Unknown browser network mode');
   if (downloadDirectory) {
@@ -204,7 +212,7 @@ async function chromium(extension, profile, denyPort, { headless = true, network
           if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
           ready = result.result.value === true;
         } catch (error) {
-          if (!/Execution context was destroyed|Cannot find context with specified id/.test(error.message)) throw error;
+          if (!navigationContextError(error)) throw error;
         }
         if (!ready) await pause(50);
       }
@@ -495,7 +503,7 @@ async function until(browser, expression, target) {
   throw new Error(`Condition timed out: ${expression}${lastError ? '\n' + lastError : ''}`);
 }
 
-module.exports = { chromium, firefox };
+module.exports = { chromium, firefox, navigationContextError };
 
 if (require.main === module) (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-verify-${browserName}-`));

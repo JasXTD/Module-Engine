@@ -6,6 +6,13 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Navigation suite reload race — 13 December 2026
+
+The Chromium navigation suite stopped about one run in four at its tab reload step, with `Inspected target navigated or closed`, both before and after the Rules and Log rename. `Page.reload` returns before the new document commits, 3 to 5 ms later in Chrome 159. Chromium drops a read of the page that is still in flight at that moment with that error, and the suite's wait loop failed on any error. That loop, which the Chrome and Edge userscript suites share, now reads the page again after three navigation errors only: `Inspected target navigated or closed`, `Execution context was destroyed` and `Cannot find context with specified id`. Each retry is recorded in the evidence as `navigationPollRetries`. Any other error still fails at once, including a page exception that quotes those words. The harness's page opener, which already retried the last two, now uses the same check. The extension is unchanged.
+
+- **Reproduction:** a read started just before the reload and held in flight for 500 ms makes the reload commit under it every time. With it, the previous code failed in Chrome and Edge right after *A new approval cannot inherit network or script scopes*, with the same error. The fixed code passed all **81** checks in both, each with one recorded retry.
+- **Runs:** the navigation suite passed 10 runs in a row in Chrome 159 (**81** checks). Two of them met the race unaided and passed after one retry each. It passed 3 of 3 in Edge 159. In Chrome, the backup (**45**), install (**83**) and layout (**777**) suites passed, and so did the full offline suite (**858**), which opens every page through the changed opener. All 848 Node tests passed. The MCP start-up timeout seen once before did not recur.
+
 ## Rules and Log page names — 13 December 2026
 
 *My lists* is now **Rules** and *Activity log* is now **Log**. The new names appear in:

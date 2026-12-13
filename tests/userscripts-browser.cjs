@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
-const { chromium } = require('./browser-smoke.cjs');
+const { chromium, navigationContextError } = require('./browser-smoke.cjs');
 const { runCompatibility, files, scriptSource } = require('./userscripts-compatibility.cjs');
 const { fixtureHandler } = require('./userscripts-network-fixtures.cjs');
 const { runAssetsAndNetwork } = require('./userscripts-assets-network.cjs');
@@ -80,7 +80,20 @@ function gmFloodFixture() {
   const check = (name, result) => { assert.ok(result, name); evidence.checks.push(name); };
   const until = async (expression, target = manager) => {
     let value;
-    for (let i = 0; i < 160; i++) { value = await b.evaluate(expression, target); if (value) return value; await pause(50); }
+    for (let i = 0; i < 160; i++) {
+      // A poll still in flight when its page commits a navigation, such as a reload,
+      // is dropped by the browser: poll the new document instead. Polls repeat anyway,
+      // so nothing new is replayed. Retries are recorded; any other error fails at once.
+      try { value = await b.evaluate(expression, target); }
+      catch (error) {
+        const navigation = navigationContextError(error);
+        if (!navigation) throw error;
+        (evidence.navigationPollRetries ||= []).push({ error: navigation, expression: expression.slice(0, 160) });
+        value = undefined;
+      }
+      if (value) return value;
+      await pause(50);
+    }
     throw new Error('Timed out: ' + expression + '\nManager: ' + await b.evaluate("document.querySelector('#status')?.textContent", manager));
   };
   const send = message => b.evaluate('(globalThis.browser || chrome).runtime.sendMessage(' + JSON.stringify(message) + ')', manager);
