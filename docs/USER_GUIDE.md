@@ -11,7 +11,7 @@ The backup includes protection switches and filter-layer choices, custom request
 To restore:
 
 1. Download a backup of the current browser first if you want to keep its setup.
-2. Choose a Module Engine JSON backup (up to 8 MiB). The preview shows changes to protection switches, domain lists, theme, accent color, website darkening and its exceptions, and userscript update choices. It lists the scripts in the backup. Expand a changed custom filter list to compare its exact rules before confirming.
+2. Under **Restore a backup**, choose a Module Engine JSON backup (up to 8 MiB). The preview compares counts with this browser and highlights the ones that differ. It also shows changes to protection switches, domain lists, theme, accent color, website darkening and its exceptions, and userscript update choices. It lists the scripts in the backup. Expand a changed custom filter list to compare its exact rules before confirming.
 3. Review the replacement, acknowledge it, then choose **Replace and restore**. **Cancel** leaves saved data unchanged.
 4. Review the restored scripts in **Modules & scripts**, enable the module and the scripts you want, and reload affected website tabs.
 

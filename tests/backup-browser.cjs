@@ -34,6 +34,9 @@ async function runBackup({ b, manager, send, check, until, browse, scriptSource,
   async function shot(name) {
     await get('(document.getAnimations().forEach(a=>a.finish()),true)', backupPage);
     if (b.send) {
+      // Fixture tabs opened later cover this page, and a background tab may
+      // never produce a frame (see the harness's own screenshot helper).
+      await b.front(backupPage);
       const shot = await b.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, backupPage);
       await fs.writeFile(path.join(temp, name + '.png'), Buffer.from(shot.data, 'base64'));
     } else await b.screenshot(path.join(temp, name + '.png'), backupPage);

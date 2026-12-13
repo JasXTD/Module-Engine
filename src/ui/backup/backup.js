@@ -33,15 +33,20 @@
       ['Custom request filter lines', result.current.networkFilters, result.incoming.networkFilters],
       ['Custom hiding filter lines', result.current.cosmeticFilters, result.incoming.cosmeticFilters],
       ['Ad blocking', result.current.blocking ? 'On' : 'Off', result.incoming.blocking ? 'On' : 'Off'],
-      ['Theme', result.current.mode, result.incoming.mode]
+      ['Theme', ...[result.current.mode, result.incoming.mode].map(mode => ({ system: 'System', light: 'Light', dark: 'Dark' })[mode] || mode)]
     ];
     byId('reviewRows').replaceChildren(...rows.map(values => {
-      const row = document.createElement('tr');
+      const row = document.createElement('tr'), changed = String(values[1]) !== String(values[2]);
       values.forEach((value, index) => { const cell = document.createElement(index ? 'td' : 'th');
         if (!index) cell.scope = 'row'; cell.textContent = String(value); row.append(cell); });
+      // The backup value of a differing row is highlighted; say so in words too.
+      if (changed) { const note = document.createElement('span'); note.className = 'sr-only'; note.textContent = ' (changed)'; row.lastChild.append(note); }
+      row.classList.toggle('changed', changed);
       return row;
     }));
-    byId('protectionChanges').textContent = result.changes.join('\n');
+    const changes = document.createElement('ul');
+    changes.append(...result.changes.map(text => { const item = document.createElement('li'); item.textContent = text; return item; }));
+    byId('protectionChanges').replaceChildren(changes);
     byId('protectionChanges').hidden = result.changes.length === 0;
     byId('noProtectionChanges').hidden = Boolean(result.changes.length || result.filters.length);
     byId('filterChanges').hidden = result.filters.length === 0;
@@ -55,9 +60,13 @@
       return details;
     }));
     byId('scriptNames').replaceChildren(...result.incoming.scripts.map(script => {
-      const item = document.createElement('li');
-      item.textContent = script.name + ' · ' + countLabel(script.values, 'saved value') + ' · ' +
-        script.dependencies + (script.dependencies === 1 ? ' dependency' : ' dependencies') + ' · restored off';
+      const item = document.createElement('li'), name = document.createElement('span'), meta = document.createElement('span'), state = document.createElement('span');
+      name.className = 'script-name'; name.textContent = script.name;
+      meta.className = 'script-meta';
+      meta.textContent = countLabel(script.values, 'saved value') + ' · ' + script.dependencies + (script.dependencies === 1 ? ' dependency' : ' dependencies');
+      state.className = 'badge'; state.textContent = 'restored off';
+      // The spaces keep the parts apart for screen readers; flex layout ignores them.
+      item.append(name, ' ', meta, ' ', state);
       return item;
     }));
     byId('noScripts').hidden = result.incoming.scripts.length > 0;

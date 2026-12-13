@@ -6,6 +6,22 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Backup & restore page layout — 13 December 2026
+
+*Save a backup* and *Restore a backup* now sit side by side as matching cards, each with an icon, a one-line summary and its action at the bottom. On narrow screens they stack. The backup's contents show as tags, the unencrypted-file warning stays visible, and the exclusions move into a *What's left out* disclosure. The file picker's button matches the other buttons. The review shows:
+- the comparison table, with plain row labels and the differing backup values highlighted (and announced as changed)
+- setting changes as a list
+- scripts as rows with a *restored off* badge
+- the acknowledgment and *Replace and restore* inside one red-edged area
+
+Status messages that are neither errors nor successes are neutral instead of amber. The backup format, messages, trust checks and restore order are unchanged. [User guide](USER_GUIDE.md#backup--restore)
+
+- **Automated checks:** the backup suites passed in Chrome 159 (**45** checks), Edge 159 (**45**) and Firefox 162 (**42**), including the no-overflow checks at 1,100 and 380 px, the real file input, trusted clicks and the full restore. All 848 Node tests passed.
+- **Screenshot step:** in 2 of 6 Chromium runs, the success-state screenshot timed out after every functional check had passed. A fixture tab opened later covers the backup page, and a background tab may never produce a frame. The suite now brings the page to the front before each Chromium screenshot, as the harness's own screenshot helper does. It then passed three times each in Chrome and Edge.
+- **Visual review:** the suites' light and dark captures at 1,100 and 380 px were inspected in Chrome, along with the error and success states and Firefox's light, dark and 380 px captures.
+
+A personal browser profile was not tested.
+
 ## Userscript layout suite and the world guard — 13 December 2026
 
 After the shared-world guard arrived in 1625880, the `--layout-only` userscript suite stopped at its final runtime-error check in Chrome and Edge. Its compatibility phase fills Chromium's ten isolated script worlds on purpose. The second script in the shared fallback world then stops on the guard's duplicate `__moduleEngineIsolatedWorld` binding before any statement runs, as the [user guide](USER_GUIDE.md) describes under the world limit. The suite now exempts that exact error from the two overflow fixtures. Any other runtime error still fails it. The extension is unchanged.

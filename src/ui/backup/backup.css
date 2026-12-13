@@ -1,19 +1,93 @@
-.backup-card { padding: 22px; display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* Backup & restore. Shared tokens and controls live in ui.css. */
+
+/* Progress and guidance are calm; ui.css colours errors and successes. */
+#status:not(.error):not(.success) { background: var(--surface); border-color: var(--line); color: var(--text-2); }
+
+/* Save and restore sit side by side when both fit; each card keeps its main
+   action at the bottom so the two buttons line up. */
+.backup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.backup-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 20px; overflow-wrap: anywhere; }
 .backup-card > * { min-width: 0; }
-.backup-card > p { max-width: 76ch; }
-.file-choice { display: grid; gap: 8px; }
-.file-choice input { max-width: 100%; min-width: 0; }
-.review-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.review-table th { white-space: normal; }
-.review-table th, .review-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.review-table th:first-child { width: 42%; }
-.backup-scripts { margin: 0; padding-left: 22px; max-height: 260px; overflow: auto; overflow-wrap: anywhere; }
-.backup-scripts li { padding: 5px 0; }
-#protectionChanges, #filterChanges pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
-.confirm-restore { display: flex; align-items: flex-start; gap: 10px; }
-.confirm-restore input { flex: 0 0 auto; margin-top: 3px; }
-#review { scroll-margin-top: 16px; }
+.card-actions { margin-top: auto; }
+
+.card-head { display: flex; align-items: flex-start; gap: 12px; }
+.card-head h2 + p { margin-top: 3px; }
+.card-tile { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); }
+.card-tile .ic { width: 18px; height: 18px; }
+
+.included { display: grid; gap: 7px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; }
+.chips li { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 12px; line-height: 1.5; }
+
+.caution, .assurances li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; }
+.caution { color: var(--warn); }
+.caution .ic, .assurances .ic { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+.assurances { display: grid; gap: 6px; list-style: none; color: var(--text-2); }
+.assurances .ic { color: var(--accent-text); }
+.left-out { font-size: 12.5px; }
+.left-out summary { color: var(--text-2); }
+.left-out p { margin-top: 6px; }
+
+/* The native file input stays in place for keyboard and screen-reader use;
+   only its button is restyled to match the other buttons. */
+.file-choice { display: grid; gap: 10px; padding: 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.file-label { font-weight: 600; }
+.file-choice input { width: 100%; min-width: 0; color: var(--text-2); font: inherit; }
+.file-choice input::file-selector-button {
+  margin-right: 10px;
+  min-height: 34px;
+  padding: 6px 13px;
+  background: var(--btn);
+  color: var(--text);
+  border: 1px solid var(--btn-line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--btn-shadow);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.file-choice input:hover:not(:disabled)::file-selector-button { background: var(--btn-hover); border-color: var(--text-2); }
+.file-choice input:disabled::file-selector-button { background: var(--surface-2); border-color: var(--line); box-shadow: none; color: var(--text-2); cursor: not-allowed; }
+
+/* Review */
+.review { gap: 18px; border-color: color-mix(in srgb, var(--accent-text) 35%, var(--line)); scroll-margin-top: 16px; }
+.review-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.review-section { display: grid; gap: 8px; }
+.review-section h3 { font-size: 13.5px; font-weight: 650; }
+
+.review-table { table-layout: fixed; }
+.review-table th:first-child { width: 50%; }
+.review-table thead th { white-space: normal; }
+/* Row labels read as text, not as the uppercase column headings above them. */
+.review-table tbody th { color: var(--text); font-family: var(--sans); font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; white-space: normal; }
+.review-table td { font-variant-numeric: tabular-nums; }
+.review-table tbody tr:last-child th { border-bottom: 0; }
+.review-table tr.changed td:last-child { color: var(--accent-text); font-weight: 650; }
+.review-table tr.changed td:last-child::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+
+.change-list, .backup-scripts { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.change-list ul, .backup-scripts { list-style: none; }
+.change-list li, .backup-scripts li { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.change-list li:last-child, .backup-scripts li:last-child { border-bottom: 0; }
+.backup-scripts:empty { display: none; }
+.backup-scripts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.script-name { font-weight: 600; }
+.script-meta { color: var(--text-2); font-size: 12.5px; }
+.backup-scripts .badge { margin-left: auto; }
+
+.filter-changes { display: grid; gap: 8px; }
+.filter-changes details { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.filter-changes h4 { margin: 10px 0 5px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.filter-changes pre { max-height: 260px; overflow: auto; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The final decision gets its own red-edged area, next to the button it unlocks. */
+.restore-confirm { display: grid; gap: 12px; padding: 14px 16px; background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: var(--radius-sm); }
+.confirm-restore { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; cursor: pointer; }
+.confirm-restore input { margin-top: 1px; }
+.restore-confirm .actions { justify-content: flex-end; }
+
 @media (max-width: 520px) {
   .backup-card { padding: 16px; }
-  .review-table th, .review-table td { padding: 9px 4px; font-size: 13px; }
+  .review-table th, .review-table td { padding: 8px 6px; }
+  .restore-confirm .actions button { flex: 1 1 auto; }
 }
