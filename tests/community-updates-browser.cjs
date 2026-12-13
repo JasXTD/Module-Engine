@@ -105,12 +105,12 @@ const NEWER = fixture.easyListVersion(1);
 
     const lists = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/lists/lists.html')"));
     const text = id => browser.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`, lists);
-    await until('My lists to show the updated lists', async () => (await text('filterListsStatus')).includes('updated: 2 bundled rules switched off, 3 added'));
-    check((await text('filterListsStatus')).startsWith(`EasyList ${NEWER}, EasyList China`), 'My lists names the versions in use');
+    await until('the Rules page to show the updated lists', async () => (await text('filterListsStatus')).includes('updated: 2 bundled rules switched off, 3 added'));
+    check((await text('filterListsStatus')).startsWith(`EasyList ${NEWER}, EasyList China`), 'The Rules page names the versions in use');
     const ublockDate = fixture.ublockModified.split(' ').slice(0, 3).join(' ');
-    check((await text('filterListsStatus')).includes(` and uBlock filters of ${ublockDate} · `), 'My lists dates the bundled uBlock filters');
-    check((await text('filterListsCheck')).includes('installed newer lists'), 'My lists reports the installed update');
-    check(await browser.evaluate("document.getElementById('communityListUpdates').checked", lists), 'My lists shows automatic updates on');
+    check((await text('filterListsStatus')).includes(` and uBlock filters of ${ublockDate} · `), 'The Rules page dates the bundled uBlock filters');
+    check((await text('filterListsCheck')).includes('installed newer lists'), 'The Rules page reports the installed update');
+    check(await browser.evaluate("document.getElementById('communityListUpdates').checked", lists), 'The Rules page shows automatic updates on');
     const point = await browser.evaluate("(() => { const node = document.getElementById('checkFilterLists'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled }; })()", lists);
     check(!point.disabled, 'Check for updates is available');
     await browser.clickAt(point.x, point.y, lists);

@@ -30,7 +30,7 @@ By default the server is **read-only**. Started with `--allow-changes`, it also 
 
 3. Ask the agent to call `module_engine_connection` for a pairing code.
 4. Open **Module Engine → Modules & scripts → MCP** from the sidebar, paste the code, choose the scopes and click **Connect**. The code expires after two minutes and can be used once. Network metadata and change proposals each have their own unchecked scope; existing Scripts/Logs approval includes neither.
-5. Keep the Module Engine tab open. **MCP**, **Modules & scripts**, **My lists**, **Activity log** and **Network** switch within that tab; the connection and approved scopes stay alive, and the sidebar shows its connection status and pending review count. Click **Disconnect**, close or reload the tab to revoke browser access. Sessions still expire after 30 minutes; switching sections does not extend them. Reconnecting requires another explicit approval. One browser can connect to each server process.
+5. Keep the Module Engine tab open. **MCP**, **Modules & scripts**, **Rules**, **Log** and **Network** switch within that tab; the connection and approved scopes stay alive, and the sidebar shows its connection status and pending review count. Click **Disconnect**, close or reload the tab to revoke browser access. Sessions still expire after 30 minutes; switching sections does not extend them. Reconnecting requires another explicit approval. One browser can connect to each server process.
 
 The Firefox package requires Firefox 142+ and asks for optional data sharing permission before the first connection: browsing activity, website content, and technical/interaction information cover the selected scripts, request metadata and diagnostics. Nothing is sent before approval. Declining leaves MCP disconnected; removing one of these permissions in Firefox disconnects an existing session. Other features remain available. Chromium uses the explicit scope approval on this page. The local MCP client may forward approved information to its configured AI provider, so connect only to a client you trust.
 
@@ -122,13 +122,13 @@ Rules the agent sees as errors:
 - At most four proposals wait at once. A pending proposal stays in place until you decide it. Other edits or on/off requests for that script are refused while you review it.
 - If the script changes before you decide (for example, you edit it yourself), the proposal becomes `stale` and nothing is saved.
 
-Proposals and Revert last only for the connection. Disconnecting, closing the page or the 30-minute limit discards pending proposals. Each decision (applied, turned on or off, rejected, reverted) is recorded in **Activity log** with an `MCP:` prefix; proposals themselves are not logged. Applying uses the same save, enable and delete commands as Modules & scripts, so a URL-installed script keeps its update link. A later reviewed update can replace an agent's edit.
+Proposals and Revert last only for the connection. Disconnecting, closing the page or the 30-minute limit discards pending proposals. Each decision (applied, turned on or off, rejected, reverted) is recorded in the **Log** with an `MCP:` prefix; proposals themselves are not logged. Applying uses the same save, enable and delete commands as Modules & scripts, so a URL-installed script keeps its update link. A later reviewed update can replace an agent's edit.
 
 Treat proposals like any script from the internet: read the access rows, especially new sites, APIs, network hosts, dependencies and update sources. A prompt-injected agent could propose harmful code, which is why nothing is saved or run without your click.
 
 ## Reading captured network requests
 
-Reload the extension and restart your configured MCP server after updating, so both sides load the new tool contract. The **MCP** sidebar entry is visible from Modules & scripts, My lists, Activity log and Network; it stays in the same tab and preserves an existing capture when switching sections.
+Reload the extension and restart your configured MCP server after updating, so both sides load the new tool contract. The **MCP** sidebar entry is visible from Modules & scripts, Rules, Log and Network; it stays in the same tab and preserves an existing capture when switching sections.
 
 1. On MCP, select **Captured network request metadata** before **Connect**. An existing connection needs disconnect/reapproval to add this scope.
 2. Use **Open Network in another tab**, choose the capture scope and click **Start new capture** there. Keep both pages open while reproducing the issue. You can stop capture and leave MCP connected to review retained entries.

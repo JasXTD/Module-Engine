@@ -74,7 +74,7 @@ Use these notes for the 1.9.5 submission.
 ```text
 Module Engine 1.9.5 organizes the toolbar popup into This site, All sites and Domains. You can enable Strict mode for individual sites and use Translator with a local LLM server you choose. Translate the current page once, open a private result tab or turn on automatic translation for a trusted site.
 
-This version also improves userscript isolation and updates the bundled filters.
+Backup & restore has a clearer layout, and its review highlights what a backup will change before you restore it. This version also improves userscript isolation and updates the bundled filters.
 
 Reported Threats includes 26 exact hosts with dated public evidence. The layer is off by default.
 ```
@@ -92,7 +92,7 @@ To test the optional local server connector, open a regular HTTPS page and choos
 
 To test Backup & restore, download a backup, change a saved setting, select the backup and inspect the preview, then acknowledge and choose Replace and restore. This replaces saved settings and the script library. Restored scripts and their module remain disabled. Backups are local, unencrypted JSON; they are not sent to a server and do not include browser permissions or MCP connection approvals.
 
-The extension has no project telemetry or required data collection. Enabled filter updates fetch signed data from the project’s GitHub repository on browser launch, extension reload or a manual check in My lists. User-installed scripts may access their matched pages and transmit data according to their source and granted access. Optional MCP debugging connects only after in-page approval and Firefox's optional data-consent prompt. It sends the selected status, script information and diagnostic/request metadata to the user's local MCP client, which may forward it to its configured AI service. No AI account is required for the blocker or userscript manager. MCP is off unless explicitly paired; source ZIP docs/MCP.md explains the optional Node-based server and client setup.
+The extension has no project telemetry or required data collection. Enabled filter updates fetch signed data from the project’s GitHub repository on browser launch, extension reload or a manual check on the Rules page. User-installed scripts may access their matched pages and transmit data according to their source and granted access. Optional MCP debugging connects only after in-page approval and Firefox's optional data-consent prompt. It sends the selected status, script information and diagnostic/request metadata to the user's local MCP client, which may forward it to its configured AI service. No AI account is required for the blocker or userscript manager. MCP is off unless explicitly paired; source ZIP docs/MCP.md explains the optional Node-based server and client setup.
 
 The matching source ZIP contains readable JavaScript, bundled rule inputs, compiler scripts and third-party licences/provenance. From its extracted root, run node scripts/package-extension.cjs build using Node 22+. To regenerate the bundled rules first, run pwsh -NoProfile -File scripts/build-rules.ps1 with PowerShell 7+, then the packaging command. The Firefox upload is dist/module-engine-1.9.5-firefox.zip. Build and testing details are in docs/RELEASING.md, docs/DEVELOPMENT.md and docs/VERIFICATION.md.
 ```

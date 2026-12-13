@@ -6,6 +6,22 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Rules and Log page names — 13 December 2026
+
+*My lists* is now **Rules** and *Activity log* is now **Log**. The new names appear in:
+- the side menu of every page and the popup footer
+- the Ad blocking card in Modules & scripts
+- page titles and headings, and section frame titles
+- three picker and filter messages that pointed to the old page
+- the popup's flagged-for-review hint and the Log's clear confirmation
+
+The user guide, README, privacy, development, MCP and release notes, and the website copy use the new names. Dated records keep the names they used. In the real 350 px popup, "Blocking rules" fitted only edge to edge, so the shorter names were chosen.
+
+- **Automated checks:** all 848 Node tests passed. The full offline suite passed in Chrome 159 (**858** checks) and Firefox 162 (**849**). Strict mode passed in Chrome (**40**) and Firefox (**38**), list updates in Chrome (**32**) and backup in Chrome (**45**). Test descriptions that named *My lists* now say Rules; no assertion compared the labels.
+- **Navigation suite:** in Chrome it passed 8 of 10 runs with the new names (**81** checks). The code before the rename passed 7 of 10. Both failed at the same step, the tab reload, where the suite's wait loop reads the page while it navigates; the old code also had one MCP start-up timeout. The race predates this change and is not fixed here.
+
+The README's popup screenshot shows the new footer. Its Modules, Rules and Appearance screenshots predate this change and still show the old names in the side menu.
+
 ## Backup & restore page layout — 13 December 2026
 
 *Save a backup* and *Restore a backup* now sit side by side as matching cards, each with an icon, a one-line summary and its action at the bottom. On narrow screens they stack. The backup's contents show as tags, the unencrypted-file warning stays visible, and the exclusions move into a *What's left out* disclosure. The file picker's button matches the other buttons. The review shows:

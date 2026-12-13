@@ -46,9 +46,9 @@ To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module E
 
 ![Modules & scripts with ad blocking and userscripts both active, two sample scripts in the library and one open in the editor](docs/screenshots/modules.png)
 
-| Toolbar popup | My lists |
+| Toolbar popup | Rules |
 | :---: | :---: |
-| <img src="docs/screenshots/popup.png" width="300" alt="The toolbar popup on example.com, open on its This site tab, with site controls, Translator and site settings"> | <img src="docs/screenshots/lists.png" alt="My lists, with custom request filters, page hiding and domain lists"> |
+| <img src="docs/screenshots/popup.png" width="300" alt="The toolbar popup on example.com, open on its This site tab, with site controls, Translator and site settings"> | <img src="docs/screenshots/lists.png" alt="The Rules page, with custom request filters, page hiding and domain lists"> |
 
 ![Appearance, with the theme, accent colour and dark-website settings](docs/screenshots/appearance.png)
 
@@ -64,7 +64,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
 - **Backup & restore:** export settings and scripts to local JSON; preview a replacement before restoring. Restored scripts start disabled.
-- **Local diagnostics:** activity logs and optional network metadata capture, with filters and JSON export.
+- **Local diagnostics:** the Log of blocks and extension events, and optional network metadata capture, with filters and JSON export.
 - **Optional MCP:** share approved diagnostics with a local client and review proposed script changes before applying them. [MCP setup](docs/MCP.md).
 
 See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibility details.

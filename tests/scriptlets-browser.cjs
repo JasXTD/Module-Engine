@@ -178,11 +178,11 @@ async function verify({ open, evaluate, wait, close, send, check, origin, frameO
     await wait("document.getElementById('scriptletStatus').textContent.includes('scriptlet rules start')", lists);
     const status = await evaluate("document.getElementById('scriptletStatus').textContent", lists);
     check(early ? /start before each page's own scripts/.test(status) : /start as each page loads/.test(status),
-      'My lists says when scriptlet filters start: ' + status);
+      'The Rules page says when scriptlet filters start: ' + status);
     check(await evaluate("document.getElementById('scriptletFiltering').checked && !document.getElementById('scriptletFiltering').disabled", lists),
-      'My lists shows the scriptlet switch on');
+      'The Rules page shows the scriptlet switch on');
     check(early === await evaluate("document.getElementById('scriptletActions').hidden", lists),
-      early ? 'no access action is offered once scriptlets start first' : 'My lists offers userscript access so scriptlets can start first');
+      early ? 'no access action is offered once scriptlets start first' : 'The Rules page offers userscript access so scriptlets can start first');
     await close(lists);
   }
   await save(previous);

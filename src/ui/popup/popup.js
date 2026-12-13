@@ -162,7 +162,7 @@ function renderUI() {
   flagStatusEl.classList.toggle("has-flags", Boolean(flagCount));
   flagStatusEl.textContent = !settings.flagSuspects ? "Off: ad-like servers that get through are not flagged"
     : flagCount === null ? "Flags ad-like servers that got through, for you to review"
-    : flagCount ? `${flagCount} flagged for review: open My lists` : "Nothing flagged for review";
+    : flagCount ? `${flagCount} flagged for review: open Rules` : "Nothing flagged for review";
   for (const input of [toggleAds, toggleTrackers, toggleCommunity, toggleCosmetic, toggleFlags, toggleNotificationPrompts, toggleInstallPrompts, toggleDeceptiveButtons]) {
     input.disabled = busy || !settings.enabled;
   }

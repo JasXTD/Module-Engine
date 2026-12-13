@@ -2379,7 +2379,7 @@ async function pickerRequest(message, sender) {
     throw new Error('This picker session has already finished.');
   }
   const resolved = BlockAdsCosmetic.resolve(data, session.domain, { custom: existing });
-  if (resolved.exceptions.includes(selector)) throw new Error('An existing exception allows this selector. Review that exception in My lists first.');
+  if (resolved.exceptions.includes(selector)) throw new Error('An existing exception allows this selector. Review that exception on the Rules page first.');
   const text = settings.customCosmeticFilters + (settings.customCosmeticFilters && !settings.customCosmeticFilters.endsWith('\n') ? '\n' : '') + rule;
   if (!duplicate) BlockAdsCosmetic.parse(text);
   // Consume authority before committing. A failed write cannot create a rule.

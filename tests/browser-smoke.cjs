@@ -1152,7 +1152,7 @@ if (require.main === module) (async () => {
     check(await browser.evaluate('document.getElementById("logLink").pathname === "/src/ui/log/log.html"'), 'popup links to the activity log');
     check(await browser.evaluate('document.getElementById("listsLink").pathname === "/src/ui/lists/lists.html"'), 'popup links to the lists page');
 
-    // My lists page: tables show, add and exactly remove entries, and follow changes made elsewhere.
+    // Rules page: tables show, add and exactly remove entries, and follow changes made elsewhere.
     const siteHostInfo = JSON.parse(await fs.readFile(path.join(root, 'rules/site-ad-hosts-info.json'), 'utf8'));
     const listsPage = await browser.open(`${browserName === 'firefox' ? 'moz' : 'chrome'}-extension://${browser.id}/src/ui/lists/lists.html`);
     const rowsOf = key => `document.querySelectorAll('section[data-list="${key}"] tbody tr').length`;

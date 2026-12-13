@@ -79,7 +79,7 @@
         <div class="row" id="navigation"><button id="parent">Parent</button><button id="child">Child</button><button id="previous">Previous</button><button id="next">Next</button></div>
         <div class="row"><button id="choose" class="primary">Use element</button><button id="again" hidden>Pick again</button></div>
         <div id="editor" hidden><label for="selector">CSS selector</label><textarea id="selector" maxlength="1000" spellcheck="false"></textarea>
-          <p id="helpEdit">Check the match count and preview before saving. Saved rules can be removed in My lists.</p></div>
+          <p id="helpEdit">Check the match count and preview before saving. Saved rules can be removed on the Rules page.</p></div>
         <p id="status" role="status" aria-live="polite"></p>
         <div class="row"><button id="preview" hidden aria-pressed="false">Preview</button><button id="save" class="primary" hidden>Save hiding rule</button><button id="cancel">Cancel</button></div>
       </section></dialog>`;

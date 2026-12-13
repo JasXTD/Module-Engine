@@ -1,4 +1,4 @@
-/* Module Engine activity log page: a read-only view of the background's session log.
+/* Module Engine Log page: a read-only view of the background's session log.
  * Entries contain page-controlled URLs, so they are only ever set as text. */
 "use strict";
 const api = typeof browser !== "undefined" ? browser : chrome;
@@ -160,7 +160,7 @@ async function refresh() {
 byId("kindFilter").addEventListener("change", render);
 byId("textFilter").addEventListener("input", render);
 byId("clearButton").addEventListener("click", async () => {
-  if (!confirm("Clear the Module Engine activity log?")) return;
+  if (!confirm("Clear the Module Engine log?")) return;
   try {
     entries = (await request("CLEAR_LOG")).entries;
     render();

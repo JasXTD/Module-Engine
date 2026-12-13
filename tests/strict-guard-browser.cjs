@@ -137,11 +137,11 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
   const row = '#listStrict tbody button';
   await wait(`document.querySelector('${row}') && !document.querySelector('${row}').disabled`, lists);
   check(await browser.evaluate(`document.querySelector('#listStrict tbody').textContent.includes('127.0.0.1')`, lists),
-    'My lists shows the Strict selection made in the popup');
+    'The Rules page shows the Strict selection made in the popup');
   if (browser.send) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: false }, lists);
     await browser.evaluate('document.querySelector("#listStrict").scrollIntoView({block:"center",behavior:"instant"})', lists);
-    check(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth', lists), 'Strict mode fits the narrow My lists layout');
+    check(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth', lists), 'Strict mode fits the narrow Rules layout');
     await screenshot('strict-lists', lists);
   }
   await click(row, lists);

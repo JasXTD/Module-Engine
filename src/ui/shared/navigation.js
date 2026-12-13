@@ -75,7 +75,7 @@
   function load(key) {
     const existing = views.get(key); if (existing) return existing.ready || Promise.resolve(existing);
     const frame = document.createElement('iframe'), view = { key, frame, document: null };
-    frame.className = 'me-section-frame'; frame.dataset.meSection = key; frame.title = { manager: 'Modules & scripts', lists: 'My lists', log: 'Activity log', network: 'Network', mcp: 'MCP', appearance: 'Appearance', backup: 'Backup & restore' }[key];
+    frame.className = 'me-section-frame'; frame.dataset.meSection = key; frame.title = { manager: 'Modules & scripts', lists: 'Rules', log: 'Log', network: 'Network', mcp: 'MCP', appearance: 'Appearance', backup: 'Backup & restore' }[key];
     frame.hidden = true; frame.inert = true; views.set(key, view);
     view.ready = new Promise((resolve, reject) => {
       let settled = false;

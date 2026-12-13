@@ -26,13 +26,13 @@ If you choose **Always translate this site** or **Auto-translate this site with 
 
 ## Data kept in your browser
 
-Settings, custom filters, userscript source, cached dependencies, script values and activity records are stored locally in the browser. Both the activity log and network capture exclude private-tab observations. Optional network capture is off by default and records bounded request metadata, such as URLs, timing and errors. It does not capture request headers or bodies.
+Settings, custom filters, userscript source, cached dependencies, script values and activity records are stored locally in the browser. Both the Log and network capture exclude private-tab observations. Optional network capture is off by default and records bounded request metadata, such as URLs, timing and errors. It does not capture request headers or bodies.
 
 ## Downloads and userscripts
 
 Enabled ad-list updates contact the project’s GitHub feed once per browser launch or extension reload, or when you select **Check for updates**. Requests omit cookies and the referrer. The maintainer’s push hook contacts the list publishers. Script installation and enabled update checks contact the script's configured hosts. Preparing dependencies downloads the resources named by the script. These hosts receive normal connection information, including your IP address. The extension's list updates, script update checks and dependency downloads omit cookies and referrer information.
 
-While protection and **Reported Threats** are on, the extension checks the project's signed list on `raw.githubusercontent.com` once on browser launch or extension reload. You can also request a check in My lists. GitHub receives the feed file requests and your IP address. Each check uses the same four file addresses for everyone. Visited sites and browsing history stay on your device.
+While protection and **Reported Threats** are on, the extension checks the project's signed list on `raw.githubusercontent.com` once on browser launch or extension reload. You can also request a check on the Rules page. GitHub receives the feed file requests and your IP address. Each check uses the same four file addresses for everyone. Visited sites and browsing history stay on your device.
 
 Enabled userscripts can read or change matching pages and may transmit information according to their code and granted access. Some helpers permit scoped cookie access or authenticated network requests. Review scripts, dependencies, site matches and requested permissions before enabling them. Third-party scripts and services have their own privacy practices.
 

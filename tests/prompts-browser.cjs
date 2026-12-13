@@ -233,7 +233,7 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
     await until(b, 'typeof settings !== "undefined" && settings !== null && !busy', lists);
     await b.evaluate('document.getElementById("promptExceptions").scrollIntoView()', lists);
     await capture('exceptions', lists);
-    check(await b.evaluate('document.querySelector("#promptExceptions input").getAttribute("aria-label") === "Site to allow prompts and buttons on"', lists), 'trusted prompt exception controls are labeled and available on My lists');
+    check(await b.evaluate('document.querySelector("#promptExceptions input").getAttribute("aria-label") === "Site to allow prompts and buttons on"', lists), 'trusted prompt exception controls are labeled and available on the Rules page');
     await b.closePage(lists);
   } catch (error) {
     if (page) {

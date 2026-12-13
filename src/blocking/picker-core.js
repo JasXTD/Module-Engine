@@ -36,7 +36,7 @@
     const plan = BlockAdsCosmetic.compileSelector(selector, css => {
       try { doc.querySelector(css); return true; } catch { return false; }
     });
-    if (plan.ops.length) throw new Error('Use plain CSS here; advanced filters can be edited in My lists.');
+    if (plan.ops.length) throw new Error('Use plain CSS here; advanced filters can be edited on the Rules page.');
     const nodes = doc.querySelectorAll(plan.css);
     if (!nodes.length) throw new Error('Nothing matches this selector on the current page.');
     if (nodes.length > MAX_MATCHES) throw new Error('More than 100 elements match. Narrow the selector before saving.');

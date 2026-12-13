@@ -1,4 +1,4 @@
-/* My lists and Activity log pages. Shared tokens and components live in ui.css. */
+/* Rules and Log pages. Shared tokens and components live in ui.css. */
 .card > h2 { margin-bottom: 8px; }
 .card > p.muted { margin-bottom: 6px; }
 .card details { margin-top: 12px; }
@@ -19,7 +19,7 @@
   text-align: center;
 }
 
-/* Activity log */
+/* Log */
 td.time, td.count { color: var(--text-2); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 /* Fixed columns: a long entry wraps inside its own cell, so it can neither squeeze
  * "Event" into "Even / t" nor crush Details. Narrow windows stack each entry instead. */
@@ -48,7 +48,7 @@ td.time, td.count { color: var(--text-2); font-family: var(--mono); font-size: 1
 .tag-type { margin: 0; padding: 0 6px; font-family: var(--mono); font-size: 10.5px; font-weight: 500; }
 #summaryTable td.action { color: var(--text-2); font-size: 12.5px; }
 
-/* My lists */
+/* Rules */
 .group-title { margin: 14px 0 -6px; }
 .group-title:first-of-type { margin-top: 4px; }
 .domain-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
@@ -116,7 +116,7 @@ section[data-list] :is(th, td):nth-child(3) { text-align: right; }
 #customFilters, #networkFilters { display: block; width: 100%; min-height: 140px; margin: 8px 0; padding: 10px; resize: vertical; }
 #filterStatus, #networkStatus { overflow-wrap: anywhere; }
 #networkStatus.filter-error { color: var(--danger); }
-/* Fixed columns, for the same reason as the activity log tables. */
+/* Fixed columns, for the same reason as the Log tables. */
 #siteHosts table { table-layout: fixed; min-width: 620px; }
 #siteHosts th:nth-child(1) { width: 190px; }
 #siteHosts th:nth-child(2) { width: 120px; }
