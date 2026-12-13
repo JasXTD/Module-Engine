@@ -107,6 +107,7 @@ void theme.ready.then(result => {
 
 function renderUI() {
   const settings = currentSettings;
+  showDefaultTab();
   document.body.setAttribute("aria-busy", String(busy));
   // Tabs only change what is on screen, so they stay usable while a command runs.
   for (const element of document.querySelectorAll('input, button:not([role="tab"])')) {
@@ -170,26 +171,27 @@ function renderUI() {
   const promptsEnabled = settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking;
   toggleSitePrompts.checked = !promptScope;
   toggleSitePrompts.disabled = busy || !settings.enabled || !activeHostname || Boolean(scope) || !promptsEnabled;
+  // The site note below these switches asks for a reload, so they do not repeat it.
   byId('promptScope').textContent = !activeHostname ? "Available on HTTP(S) pages"
     : scope ? "Inactive while this site is paused"
-    : !promptsEnabled ? "Enable a prompt or button filter below to use this control"
-    : promptScope ? `Prompts and buttons allowed on ${promptScope} and its subdomains. Reload for notification changes.`
-    : "Turn off to allow prompts and buttons on a trusted site. Reload for notification changes.";
+    : !promptsEnabled ? "Turn on a prompt or button filter under All sites to use this"
+    : promptScope ? `Prompts and buttons allowed on ${promptScope} and its subdomains`
+    : "Turn off to allow prompts and buttons on a trusted site";
   // The same "covered by this domain or a parent" lookup as site pauses.
   const popupScope = activeHostname ? whitelistScope(activeHostname, settings.popupBlockedDomains) : "";
   togglePopups.checked = Boolean(popupScope);
   togglePopups.disabled = busy || !settings.enabled || !activeHostname;
   popupScopeEl.textContent = !activeHostname ? "Available on HTTP(S) pages"
     : scope ? "Inactive while this site is paused"
-    : popupScope ? `On for ${popupScope} and its subdomains. Reload the page after changing.`
+    : popupScope ? `On for ${popupScope} and its subdomains`
     : "Stops pop-ups, frame takeovers and scripted page changes";
   const strictScope = activeHostname ? whitelistScope(activeHostname, settings.strictGuardDomains) : "";
   byId("strictGuardRow").hidden = !popupScope;
   toggleStrictGuard.checked = Boolean(strictScope);
   toggleStrictGuard.disabled = busy || !settings.enabled || !popupScope || Boolean(scope);
   byId("strictGuardScope").textContent = !settings.enabled || scope ? "Inactive while protection is paused"
-    : strictScope && strictScope !== activeHostname ? `Turning this off changes ${strictScope} and its subdomains. Reload after changing.`
-    : "Also block new tabs, windows and downloads opened by this page. Reload after changing.";
+    : strictScope && strictScope !== activeHostname ? `Turning this off changes ${strictScope} and its subdomains`
+    : "Also blocks new tabs, windows and downloads from this page";
   const customNetworkBlocks = BlockAdsNetwork.parse(settings.customNetworkFilters ?? "").some(rule => rule.action.type === "block");
   const anyFilters = Boolean(popupScope) || settings.cosmeticFiltering || promptsEnabled && !promptScope || settings.customBlockedDomains.length > 0 || customNetworkBlocks ||
     settings.rulesets.ads_ruleset || settings.rulesets.trackers_ruleset || settings.rulesets.community_ruleset || (settings.rulesets.threats_ruleset && threatStatus?.available);
@@ -218,6 +220,8 @@ function renderUI() {
 }
 
 function selectTab(tab, focus = false) {
+  // Each panel starts at its top; the panels share one scrolling area.
+  if (tab.getAttribute("aria-selected") !== "true") document.querySelector(".scroll").scrollTop = 0;
   for (const item of tabs) {
     const selected = item === tab;
     item.setAttribute("aria-selected", String(selected));
@@ -226,13 +230,22 @@ function selectTab(tab, focus = false) {
   }
   if (focus) tab.focus();
 }
+// The popup opens on This site for a website and on All sites elsewhere, until
+// a tab is chosen. It waits for the active-tab lookup, so it never shows All
+// sites first and then flips to This site on a website.
+let tabChosen = false, siteChecked = false;
+function showDefaultTab() {
+  if (siteChecked && !tabChosen) selectTab(byId(activeHostname ? "tabSite" : "tabAllSites"));
+}
 for (const tab of tabs) {
-  tab.addEventListener("click", () => selectTab(tab));
+  tab.addEventListener("click", () => { tabChosen = true; selectTab(tab); });
   tab.addEventListener("keydown", event => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
+    const index = tabs.indexOf(tab);
+    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
     event.preventDefault();
-    selectTab(tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length], true);
+    tabChosen = true;
+    selectTab(tabs[(next + tabs.length) % tabs.length], true);
   });
 }
 
@@ -409,6 +422,8 @@ api.storage.onChanged.addListener((changes, area) => {
   renderUI();
   try { await detectActiveTabDomain(); }
   catch { currentDomainEl.textContent = "Current page unavailable"; }
+  siteChecked = true;
+  showDefaultTab();
   void ModuleEngineTranslatorPopup.attach(api, activeTabId, activeTabPrivate);
   try { communityInfo = await (await fetch(api.runtime.getURL("rules/community-info.json"))).json(); }
   catch { communityInfo = null; }

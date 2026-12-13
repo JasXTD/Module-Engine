@@ -48,7 +48,7 @@ To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module E
 
 | Toolbar popup | My lists |
 | :---: | :---: |
-| <img src="docs/screenshots/popup.png" width="300" alt="The toolbar popup on example.com, with site controls, protection switches and filter layers"> | <img src="docs/screenshots/lists.png" alt="My lists, with custom request filters, page hiding and domain lists"> |
+| <img src="docs/screenshots/popup.png" width="300" alt="The toolbar popup on example.com, open on its This site tab, with site controls, Translator and site settings"> | <img src="docs/screenshots/lists.png" alt="My lists, with custom request filters, page hiding and domain lists"> |
 
 ![Appearance, with the theme, accent colour and dark-website settings](docs/screenshots/appearance.png)
 

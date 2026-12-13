@@ -1,7 +1,9 @@
-/* Toolbar popup. The header and footer stay put while the middle scrolls.
+/* Toolbar popup. The header, tabs and footer stay put while the panel scrolls.
  * Shared tokens and controls live in ui.css. */
 body { width: 350px; margin: 0 auto; font-size: 13px; line-height: 1.4; }
-.app { display: flex; flex-direction: column; max-height: 600px; }
+/* A fixed height, the browser's popup maximum: the toolbar popup sizes itself
+   to its document, so panels of different lengths would resize it on every tab change. */
+.app { display: flex; flex-direction: column; height: 600px; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 
 /* Header */
@@ -53,14 +55,12 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
 .messages { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
 .messages:not(:has(> :not([hidden]))) { display: none; }
 
-/* This site */
-.site { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 13px; border-bottom: 1px solid var(--line); }
-.site-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.site-name { min-width: 0; }
-.site-top .badge { flex: none; margin-top: 2px; }
+/* This site: the hostname and its badge above the two site buttons. */
+.site { display: flex; flex-direction: column; gap: 10px; }
+.site-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; }
+.site-top .badge { flex: none; }
 .site-domain {
-  display: block;
-  margin-top: 1px;
+  min-width: 0;
   font-family: var(--mono);
   font-size: 14px;
   font-weight: 600;
@@ -83,6 +83,7 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+.translator .layer-row { padding: 2px 0; border-top: 0; }
 .translator svg { flex: none; color: var(--text-2); }
 .translator:has(#translateEnabled:checked) svg { color: var(--accent-text); }
 .translator .layer-info { flex: 1; }
@@ -100,14 +101,8 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
 #serverSummary { font-size: 12px; font-weight: 600; color: var(--accent-text); cursor: pointer; overflow-wrap: anywhere; }
 
 /* Tabs: the selected tab is a raised chip on the track. */
-.tabs {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 10px 14px 8px;
-  background: var(--bg);
-}
-.tab-track { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; }
+.tabs { padding: 10px 14px 0; background: var(--bg); }
+.tab-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; }
 [role="tab"] {
   gap: 6px;
   min-height: 28px;
@@ -129,8 +124,12 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
 }
 .tab-count { color: var(--text-2); font-family: var(--mono); font-size: 11px; font-weight: 400; }
 
-.panel { display: flex; flex-direction: column; gap: 12px; padding: 2px 14px 12px; }
+.panel { display: flex; flex-direction: column; gap: 12px; padding: 10px 14px 14px; }
 .group { display: flex; flex-direction: column; gap: 5px; }
+/* A group heading with a small action at its end. */
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.btn-small { gap: 5px; min-height: 26px; padding: 2px 8px; font-size: 11.5px; }
+.btn-small .ic { width: 13px; height: 13px; color: var(--accent-text); }
 
 /* Rows */
 .rows { padding: 0 11px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -145,7 +144,6 @@ input[type="checkbox"].switch-lg:checked::before { transform: translateX(18px); 
   text-decoration: none;
 }
 .layer-row:first-child { border-top: 0; }
-.site .layer-row { padding: 2px 0; border-top: 0; }
 /* Sub-options hang off a guide line under their parent switch. */
 .layer-row.sub { margin-left: 4px; padding-left: 11px; border-left: 2px solid var(--line); }
 .layer-info { display: flex; flex-direction: column; min-width: 0; }
@@ -224,24 +222,15 @@ body:not([aria-busy="true"]) .layer-row:has(input:disabled) .layer-name { color:
 .btn-remove:hover:not(:disabled) { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 
 /* Footer: the three page buttons. */
-.footer {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px 14px 8px;
-  background: var(--surface);
-  border-top: 1px solid var(--line);
-  color: var(--text-2);
-  font-size: 10.5px;
-  text-align: center;
-}
+.footer { padding: 9px 14px; background: var(--surface); border-top: 1px solid var(--line); }
 .launch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .launch .button-link { gap: 6px; min-width: 0; min-height: 36px; padding: 6px 4px; font-size: 12px; white-space: nowrap; }
 .launch .ic { color: var(--accent-text); }
 .launch .button-link:hover { border-color: var(--accent-text); }
 /* Native userscript commands use the same popup controls and focus treatment. */
-.script-commands { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 #scriptCommandList { display: grid; gap: 8px; }
-#scriptCommandList button { display: grid; gap: 3px; width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#scriptCommandList:empty { display: none; }
+/* The column fills the button, so captions start at its left edge instead of centring as a block. */
+#scriptCommandList button { display: grid; justify-content: stretch; gap: 3px; width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 #scriptCommandList small { font-weight: normal; opacity: .75; }
 #scriptCommandList button img { vertical-align: middle; margin-right: 6px; object-fit: contain; }

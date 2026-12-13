@@ -219,6 +219,7 @@ async function verify({ browser, until, check, temporary, origin, url, popup }) 
 
     // The popup's switch for the current site; the popup tab names the fixture as its site.
     await browser.evaluate('(activeHostname = "127.0.0.1", renderWebsiteTheme(), true)', popup);
+    await click(popup, '#tabSite');
     await wait('!websiteThemeRow.hidden && toggleWebsiteTheme.checked && !toggleWebsiteTheme.disabled', popup);
     await capture(popup, 'popup');
     await click(popup, '#toggleWebsiteTheme');

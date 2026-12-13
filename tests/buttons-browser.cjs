@@ -167,13 +167,17 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
     check(true,'button capture resumes after navigating away and back');
     await until(b,'!busy && currentSettings.deceptiveButtonBlocking');
     await b.evaluate('(activeHostname="127.0.0.1",currentDomainEl.textContent=activeHostname,renderUI(),true)');
+    // The global filter switches are on the popup's All sites tab; this site's switches are on This site.
+    await click('tabAllSites','left',b.popup);
     await click('toggleDeceptiveButtons','left',b.popup);
     await until(b,'!busy && !currentSettings.deceptiveButtonBlocking');await settled(false);await allowed('adDownload');
     check(await b.evaluate('currentSettings.notificationPromptBlocking && currentSettings.deceptivePromptBlocking && currentSettings.rulesets.ads_ruleset'),'native button toggle leaves notification, install and ad filters on');
     await click('toggleDeceptiveButtons','left',b.popup);await until(b,'!busy && currentSettings.deceptiveButtonBlocking');await settled(true);
+    await click('tabSite','left',b.popup);
     await click('toggleSitePrompts','left',b.popup);await until(b,'!busy && currentSettings.promptAllowedDomains.includes("127.0.0.1")');await settled(false);await allowed('adDownload');
     await click('toggleSitePrompts','left',b.popup);await until(b,'!busy && !currentSettings.promptAllowedDomains.includes("127.0.0.1")');await settled(true);
     if(b.send)await b.send('Emulation.setDeviceMetricsOverride',{width:350,height:600,deviceScaleFactor:1,mobile:false},b.popup);
+    await click('tabAllSites','left',b.popup);
     await b.evaluate('(document.getElementById("toggleDeceptiveButtons").scrollIntoView({block:"center"}),true)');
     await capture('popup',b.popup);
     check(await b.evaluate('document.documentElement.scrollWidth<=innerWidth && !toggleDeceptiveButtons.disabled && toggleDeceptiveButtons.checked'),'new popup button control fits the narrow layout and renders verified state');

@@ -118,6 +118,8 @@ module.exports=async function verifyPages({browser,send,state,until,check,tempor
     check(await browser.evaluate(`${label} === (${tokenColour})('--text')`),'an available switch keeps its full label colour');
 
     // Real input reaches the restyled controls, not only the DOM behind them.
+    // The filter switches are on the popup's All sites tab.
+    await press(popup,'#tabAllSites');
     await press(popup,'#toggleTrackers');
     await wait('!busy && !toggleTrackers.checked',popup);
     check((await state()).settings.rulesets.trackers_ruleset===false,'a pointer click on a restyled popup switch saves the setting');
@@ -135,6 +137,20 @@ module.exports=async function verifyPages({browser,send,state,until,check,tempor
     check(true,'paused popup shows the large switch off and dependent switches disabled');
     await press(popup,'#masterToggle');
     await wait('!busy && masterToggle.checked',popup);
+
+    // src/ui/popup/popup.js: the popup opens on This site for a website and on All sites elsewhere, until a tab is chosen.
+    const openPanel="['panelSite','panelAllSites','panelDomains'].filter(id=>!document.getElementById(id).hidden).join()";
+    const shownSite=await browser.evaluate('activeHostname',popup);
+    await browser.evaluate("(activeHostname='',tabChosen=false,renderUI(),true)",popup);
+    check(await browser.evaluate(openPanel,popup)==='panelAllSites','away from a website the popup opens on All sites');
+    await browser.evaluate("(activeHostname='pages-fixture.example',renderUI(),true)",popup);
+    check(await browser.evaluate(openPanel,popup)==='panelSite','on a website the popup opens on This site');
+    await press(popup,'#tabDomains');
+    await browser.evaluate('(renderUI(),true)',popup);
+    check(await browser.evaluate(`${openPanel}==='panelDomains' && document.getElementById('tabDomains').getAttribute('aria-selected')==='true'`,popup),'a tab chosen with the pointer stays open when the popup redraws');
+    await browser.evaluate("(document.getElementById('tabDomains').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true})),true)",popup);
+    check(await browser.evaluate(`${openPanel}==='panelAllSites' && document.activeElement.id==='tabAllSites' && document.getElementById('tabAllSites').tabIndex===0`,popup),'arrow keys move between the popup tabs');
+    await browser.evaluate(`(activeHostname=${JSON.stringify(shownSite)},tabChosen=false,renderUI(),true)`,popup);
 
     await front(log);
     await browser.evaluate(`(() => {const controls=[...document.querySelectorAll('a,button,input,select,textarea,summary')];controls[controls.indexOf(document.getElementById('liveToggle'))-1].focus();return true;})()`,log);

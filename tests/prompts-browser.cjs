@@ -212,11 +212,14 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
     await patch(saved);
     await until(b, '!busy && currentSettings.notificationPromptBlocking');
     await b.evaluate('(activeHostname="127.0.0.1", currentDomainEl.textContent=activeHostname, renderUI(), true)');
+    // This site's switch is on the popup's This site tab; the global filters are under All sites.
+    await control('tabSite');
     await control('toggleSitePrompts');
     await until(b, '!busy && currentSettings.promptAllowedDomains.includes("127.0.0.1")');
     check(await b.evaluate('!toggleSitePrompts.checked && /127.0.0.1/.test(document.getElementById("promptScope").textContent)'), 'native popup switch adds a visible trusted-site prompt exception');
     await control('toggleSitePrompts');
     await until(b, '!busy && !currentSettings.promptAllowedDomains.includes("127.0.0.1")');
+    await control('tabAllSites');
     await control('toggleNotificationPrompts');
     await until(b, '!busy && !currentSettings.notificationPromptBlocking');
     check(await b.evaluate('currentSettings.deceptivePromptBlocking && currentSettings.rulesets.ads_ruleset'), 'native notification switch leaves install protection and ads enabled');

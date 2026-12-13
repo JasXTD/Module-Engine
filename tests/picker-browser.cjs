@@ -48,6 +48,7 @@ module.exports = async function verifyPicker({browser,page,send,state,until,chec
   await browser.evaluate(`(activeTabId=${tabId},activeHostname='127.0.0.1',renderUI(),true)`);
   await until(browser,'!busy && !document.getElementById("pickElement").disabled');
   await browser.evaluate("(lastError='Fixture protection verification failure',renderUI(),true)");
+  await click('document.getElementById("tabSite")',browser.popup);
   await click('document.getElementById("pickElement")',browser.popup);
   await wait(`Boolean(${ui})`);
   check(true,'popup opens an on-demand picker on the selected ordinary page');

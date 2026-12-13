@@ -6,6 +6,17 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Popup tabs by scope — 13 December 2026
+
+The popup now has three tabs. **This site** has the pause button, the element picker (now *Hide an element*), Translator, userscript commands and the site's own switches, grouped as *Site settings*. **All sites** has the filter layers from the former *Filters* tab, and **Domains** is unchanged. The popup opens on This site on a website and on All sites elsewhere, and keeps a tab once you choose one. It stays 600 px tall, so changing tabs does not resize it. The telemetry note moved from the footer to the end of All sites, and the site switches no longer repeat the reload reminder that the note under them gives. Stored settings, background messages and permissions are unchanged. [User guide](USER_GUIDE.md#controls-and-scope)
+
+- **Layout:** over a local page in Chrome 159 at 350 px, the opening view is 517 px tall instead of 1,488 px, so the site controls, Translator and site switches fit without scrolling. With Translator on it is 754 px instead of 1,725 px; with the local server setup open, 1,115 px instead of 2,086 px. Light and dark renders of This site, All sites, Domains, Translator on, the server setup, a paused site, a non-website page and script commands were inspected.
+- **Automated checks:** all 848 Node tests passed. The full offline suite passed in Chrome 159 (**858** checks), Edge 159 (**858**) and Firefox 162 (**849**), where the real toolbar popup opened at 350 × 600 px. Strict mode passed in Chrome (**40**) and Firefox (**38**). Translator's full suite passed in Chrome and Edge, and its on-page default and local-server checks passed in Firefox.
+- **Userscript suite:** in Chrome the userscript layout and GM compatibility suite passed its popup checks, including script commands, then stopped at its final check. Two test scripts that overflow the isolated worlds reported `SyntaxError: Identifier '__moduleEngineIsolatedWorld' has already been declared`. The same 746 checks and the same two errors occur on the same code without the popup change, so they come from the userscript shared-world guard, not from the popup.
+- **Test updates:** suites that click a moved switch with the pointer now open its tab first, as a person would: buttons, prompts, picker, website theme and pages. The pages suite adds checks for the opening tab, a chosen tab surviving a redraw and arrow-key movement between tabs.
+
+Translator's own controls were moved, not changed. A personal browser profile and live websites were not tested.
+
 ## Signed ad lists on push and browser launch, 2 December 2026 Malaysia time
 
 The local baseline signs 109 native ad rules and 11,910 community network rules from the existing snapshots. Five offline ad refresh tests exercised the official publisher routes, the real compiler and signer, an unchanged second refresh, rejected downloads, and unknown includes. An instruction-like EasyList comment and an external include produced no additional requests. The uBlock assembler also refused an unapproved sibling file that existed on disk. The 17 threat and Git hook tests passed, including the check that an outgoing `main` contains both prepared feeds. The publisher-to-signer tests passed when run separately after one concurrent build timed out writing input to the compiler.
