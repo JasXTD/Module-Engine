@@ -20,7 +20,9 @@ The user guide, README, privacy, development, MCP and release notes, and the web
 - **Automated checks:** all 848 Node tests passed. The full offline suite passed in Chrome 159 (**858** checks) and Firefox 162 (**849**). Strict mode passed in Chrome (**40**) and Firefox (**38**), list updates in Chrome (**32**) and backup in Chrome (**45**). Test descriptions that named *My lists* now say Rules; no assertion compared the labels.
 - **Navigation suite:** in Chrome it passed 8 of 10 runs with the new names (**81** checks). The code before the rename passed 7 of 10. Both failed at the same step, the tab reload, where the suite's wait loop reads the page while it navigates; the old code also had one MCP start-up timeout. The race predates this change and is not fixed here.
 
-The README's popup screenshot shows the new footer. Its Modules, Rules and Appearance screenshots predate this change and still show the old names in the side menu.
+All four README screenshots show the new names. The popup was retaken first. The Modules, Rules and Appearance pages were then captured as on 18 November: offline Chrome with a fresh profile, the dark theme with the lime accent, and the same two sample scripts added through the page.
+- **Rules:** offline, the page would show a failed list check. A loopback feed served the bundled ad-list manifest instead, re-signed with a throwaway key as the list-update suite does. The check therefore reads "up to date", as it does online when no newer lists exist.
+- **Modules:** the capture is 1280 × 948 instead of 900, because the script library has gained a switch and the open script's card would otherwise be cut off.
 
 ## Backup & restore page layout — 13 December 2026
 
