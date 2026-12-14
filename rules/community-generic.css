@@ -13417,6 +13417,7 @@
 .cui-pt-item[data-qhb]:not(:where([data-me-generic-off] *)),
 .dabc > .ng-star-inserted:not(:where([data-me-generic-off] *)),
 .dabf > .ng-star-inserted:not(:where([data-me-generic-off] *)),
+.dd-dialog-wrapper .response__promoted:not(:where([data-me-generic-off] *)),
 .ddd.ng-star-inserted:not(:where([data-me-generic-off] *)),
 .desktop.ad:not(:where([data-me-generic-off] *)),
 .downcode[style^="position:fixed;z-index:1000;top:200px;"]:not(:where([data-me-generic-off] *)),
@@ -13518,8 +13519,8 @@
 .pop.pop-bottom:not(:where([data-me-generic-off] *)),
 .pop[style="right: 10px;"]:not(:where([data-me-generic-off] *)),
 .popup + .shortcuts-m-overlay:not(:where([data-me-generic-off] *)),
-.post-template-default a[href^="https://go."][href*="/smartpop/"]:not(:where([data-me-generic-off] *)),
-.post-template-default a[href^="https://www.ourdreamersai13.com/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+.post-template-default a[href^="https://go."][href*="/smartpop/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+.post-template-default a[href^="https://www.ourdreamersai13.com/"]:not(:where([data-me-generic-off] *)),
 .promlnk[style="position:relative;width:100%;height:100%;"]:not(:where([data-me-generic-off] *)),
 .push-bottom-container[clickmode="cpt"]:not(:where([data-me-generic-off] *)),
 .push-slider[clickmode="cpt"]:not(:where([data-me-generic-off] *)),
@@ -13631,8 +13632,8 @@ IMG[onclick*="bucd.lol"]:not(:where([data-me-generic-off] *)),
 [href^="https://awbbjmp.com/"]:not(:where([data-me-generic-off] *)),
 [href^="https://charmingdatings.life/"]:not(:where([data-me-generic-off] *)),
 [href^="https://clicks.affstrack.com/"] > img:not(:where([data-me-generic-off] *)),
-[href^="https://exi8ef83z9.com/"]:not(:where([data-me-generic-off] *)),
-[href^="https://fireads.online/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+[href^="https://exi8ef83z9.com/"]:not(:where([data-me-generic-off] *)) { display: none !important; }
+[href^="https://fireads.online/"]:not(:where([data-me-generic-off] *)),
 [href^="https://glersakr.com/"]:not(:where([data-me-generic-off] *)),
 [href^="https://go.mavrtracktor.com/"]:not(:where([data-me-generic-off] *)),
 [href^="https://go.rdrjmp.com/"]:not(:where([data-me-generic-off] *)),
@@ -13746,8 +13747,8 @@ a[href*="/yfj8159.com"]:not(:where([data-me-generic-off] *)),
 a[href*="/yigeyuming3880.top"]:not(:where([data-me-generic-off] *)),
 a[href*="://mgzs.cdn.bcebos.com/"]:not(:where([data-me-generic-off] *)),
 a[href*=":10443/"] > img[src$="gif"]:not(:where([data-me-generic-off] *)),
-a[href*=":52722/?cid="]:not(:where([data-me-generic-off] *)),
-a[href*=":7888/?register="]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href*=":52722/?cid="]:not(:where([data-me-generic-off] *)) { display: none !important; }
+a[href*=":7888/?register="]:not(:where([data-me-generic-off] *)),
 a[href*=":8701/?register="]:not(:where([data-me-generic-off] *)),
 a[href*="?channelCode="] > img[src*=".xyz"]:not(:where([data-me-generic-off] *)),
 a[href*="?invite_code="] > img[src*=".com"]:not(:where([data-me-generic-off] *)),
