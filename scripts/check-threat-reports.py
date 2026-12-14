@@ -28,7 +28,8 @@ PWSH = "pwsh"
 # Everything the installed hook executes or uses as trust policy. The checkout
 # supplies list data; it cannot replace this runtime by switching branches.
 HOOK_FILES = (
-    "scripts/check-threat-reports.py", "scripts/ad_list_sources.py", "scripts/ublock-filter-files.json",
+    "scripts/check-threat-reports.py", "scripts/push_secrets.py", "scripts/ad_list_sources.py",
+    "scripts/ublock-filter-files.json",
     "scripts/make-ublock-snapshot.cjs", "scripts/update-signing.cjs", "scripts/build-rules.ps1",
     "scripts/rule-tools.ps1", "scripts/reviewed-domain-tools.ps1", "scripts/requested-ad-host-tools.ps1",
     "scripts/threat-report-tools.ps1", "scripts/community-list-tools.ps1", "scripts/compile-generic-css.cjs",
@@ -896,10 +897,14 @@ if __name__ == "__main__":
             # Inherited preload options could execute code before the verifier.
             for name in ("NODE_OPTIONS", "NODE_PATH", "NODE_COMPILE_CACHE"):
                 os.environ.pop(name, None)
-            sys.exit(check_push(Path.cwd().resolve(), args.pre_push[1], sys.stdin, today, args.node, runtime=ROOT))
+            root, refs = Path.cwd().resolve(), list(sys.stdin)
+            # Check every destination before the project-specific refresh can fetch or sign.
+            scan = runpy.run_path(str(ROOT / "scripts/push_secrets.py"))["check_outgoing"]
+            scan(root, GIT, refs)
+            sys.exit(check_push(root, args.pre_push[1], refs, today, args.node, runtime=ROOT))
         result = refresh(ROOT, today, download, args.apply, args.node)
         print(json.dumps(result, indent=2))
         if result["retry"]:
             sys.exit(1)
     except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError, http.client.HTTPException) as error:
-        sys.exit(f"List check failed: {error}")
+        sys.exit(f"Pre-push check failed: {error}" if args.pre_push else f"List check failed: {error}")

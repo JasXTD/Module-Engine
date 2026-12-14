@@ -2,8 +2,10 @@
 import importlib.util
 import base64
 import hashlib
+import io
 import json
 import os
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -285,6 +287,90 @@ class Intake(unittest.TestCase):
         self.assertEqual(calls.count(url), 2)
 
 
+def copy_hook_files(root):
+    for name in reports.HOOK_FILES:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
+
+
+class OutgoingSecrets(unittest.TestCase):
+    scanner = runpy.run_path(str(ROOT / "scripts/push_secrets.py"))
+
+    def test_payloads_boundaries_and_redaction(self):
+        inspect = self.scanner["inspect"]
+        value = b"Ab2z7Fq9" * 2 + b"w6CDh4" * 4
+        public = b"-----BEGIN PUBLIC KEY-----\n" + value
+        dummy = b"https://user:password@example.test"
+        safe = dummy + b"\n" + public + b"\n-----BEGIN PRIVATE KEY-----\n"
+        safe += b"token: process.env.MODULE_ENGINE_MCP_TOKEN\ntoken = self$1$2.getToken();\n"
+        inspect(io.BytesIO(safe), b"a" * 40, b"blob", len(safe))
+        for sample in (b"api_key = '" + value + b"'", b"Authorization: Bearer " + value,
+                       b"DB_PASSWORD='B!g#4-" + value + b"'", b"secret: " + b"AbCdEfGh" * 3 + b"XyZj",
+                       b"-----BEGIN PRIVATE KEY-----\n" + value, b'{"d":"' + value * 2 + b'"}',
+                       b"postgres://dev:" + value + b"@example.test", b"ghp_" + value,
+                       b"https://" + b"user:password@real.example.com", b"sk-" + value):
+            with self.subTest(prefix=sample[:3]):
+                payload = dummy + b"\n" + b"x" * (65536 - len(dummy) - 6) + b"\n" + sample
+                with self.assertRaisesRegex(ValueError, r"Git blob a{12}, line 3") as raised:
+                    inspect(io.BytesIO(payload), b"a" * 40, b"blob", len(payload))
+                self.assertNotIn(value.decode(), str(raised.exception))
+        for name in (b"id_ed25519", b".env.local", b"backup.pfx"):
+            tree = b"100644 " + name + b"\0" + bytes(20)
+            with self.assertRaisesRegex(ValueError, "Git tree"):
+                inspect(io.BytesIO(tree), b"a" * 40, b"tree", len(tree))
+
+    def test_incomplete_input_blocks_but_empty_push_and_deletion_do_no_work(self):
+        scan = self.scanner["check_outgoing"]
+        scan(ROOT, "unused", [])
+        scan(ROOT, "unused", [f"(delete) {'0' * 40} refs/heads/old {'a' * 40}"])
+        with self.assertRaisesRegex(ValueError, "Malformed"):
+            scan(ROOT, "unused", ["HEAD invalid refs/heads/main " + "a" * 40])
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.scanner["inspect"](io.BytesIO(b"x"), b"a" * 40, b"blob", 100)
+
+    def test_installed_hook_blocks_intermediate_secrets_and_tag_messages_before_upload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, bare = Path(folder) / "checkout", Path(folder) / "receiver.git"
+            root.mkdir()
+
+            def git(*args, blocked=False):
+                result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
+                                         *args], cwd=root, text=True, capture_output=True)
+                self.assertEqual(result.returncode != 0, blocked, result.stderr)
+                return result.stdout + result.stderr if blocked else result.stdout.strip()
+
+            git("init", "-q")
+            git("init", "-q", "--bare", str(bare))
+            git("remote", "add", "fixture", str(bare))
+            copy_hook_files(root)
+            reports.install_push_hook(root, sys.executable)
+            # The installed checker must remain in effect across branch changes.
+            (root / "scripts/push_secrets.py").write_text("def check_outgoing(*args): pass\n")
+            file = root / "test.py"
+            secret = "A2b3Cc4D" * 3 + "wX905y"
+            unsafe = 'token = "' + secret + '"'
+            (root / ".env").write_text(unsafe)  # Untracked files stay private.
+            file.write_text("# clean\n")
+            git("add", "test.py")
+            git("commit", "-qm", "Clean baseline")
+            baseline = git("rev-parse", "HEAD")
+            git("push", "-q", "fixture", "HEAD:refs/heads/main")
+            git("tag", "-a", "fixture-tag", "-m", unsafe)
+            error = git("push", "-q", "fixture", "refs/tags/fixture-tag", blocked=True)
+            self.assertIn("Possible secret in Git tag", error)
+            self.assertNotIn(secret, error)
+            file.write_text("# fixture\n" + unsafe)
+            git("commit", "-qam", "Introduced in a test")
+            blob = git("rev-parse", "HEAD:test.py")
+            file.write_text("# clean again\n")
+            git("commit", "-qam", "Removed from the tip")
+            error = git("push", "-q", "fixture", "HEAD:refs/heads/main", blocked=True)
+            self.assertIn(f"Git blob {blob[:12]}, line 2", error)
+            self.assertNotIn(secret, error)
+            self.assertEqual(git("ls-remote", "--refs", "fixture").split(), [baseline, "refs/heads/main"])
+
+
 class LocalPublication(unittest.TestCase):
     def test_git_calls_configured_hook_with_remote_and_refs_and_leaves_other_hooks_in_place(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -295,10 +381,7 @@ class LocalPublication(unittest.TestCase):
             git("init", "-q")
             git("config", "hook.other.event", "pre-push")
             git("config", "hook.other.command", "true")
-            for name in reports.HOOK_FILES:
-                target = root / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / name, target)
+            copy_hook_files(root)
             script = root / "scripts/check-threat-reports.py"
             script.write_text("import json, pathlib, sys\npathlib.Path('called.json').write_text("
                               "json.dumps([sys.argv[1:],sys.stdin.read()]))\n")
@@ -466,8 +549,14 @@ class LocalPublication(unittest.TestCase):
             self.assertFalse(journal.exists())
             self.assertFalse((workspace / "discovery.json").exists())
 
-    @patch.dict(os.environ, MODULE_ENGINE_SIGNING_PASSPHRASE="offline-fixture-passphrase")
     def test_new_report_through_real_compiler_signer_retry_and_noop(self):
+        # Restoring the entire environment drops empty Git config values on Windows.
+        name = "MODULE_ENGINE_SIGNING_PASSPHRASE"
+        if name in os.environ:
+            self.addCleanup(os.environ.__setitem__, name, os.environ[name])
+        else:
+            self.addCleanup(os.environ.pop, name, None)
+        os.environ[name] = "offline-fixture-passphrase"
         today = datetime.now(timezone.utc).date()
         node = os.environ.get("REPORT_TEST_NODE", "node")
         with tempfile.TemporaryDirectory() as temp:

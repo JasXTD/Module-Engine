@@ -392,7 +392,7 @@ Run `python -I -B tests/check-ad-lists.test.py` for the publisher-to-signature f
 
 The maintainer check discovers new and revised articles through two publisher sitemaps. It requests only the indexes and approved HTML report paths. It treats hostnames as text and never visits them. [Proofpoint sitemap](https://www.proofpoint.com/us/sitemap.xml) · [Volexity sitemap](https://www.volexity.com/post-sitemap.xml)
 
-The maintainer's Git hook runs one check before an outgoing branch push to `JasXTD/Module-Engine` on GitHub. It uses the local signing key. Empty pushes, branch deletions, tag-only pushes and other remotes skip discovery. To enable it in a fresh maintainer checkout with Python 3.10+, PowerShell 7+, Node 22+ and Git supporting configured hooks, run these commands once.
+The maintainer's Git hook checks for likely secrets first, then refreshes both lists for branch pushes to `JasXTD/Module-Engine` on GitHub. Only the list publisher uses the local signing key. Empty pushes, branch deletions, tag-only pushes and other remotes skip discovery. To enable the hook in a fresh maintainer checkout with Python 3.10+, PowerShell 7+, Node 22+ and Git supporting configured hooks, run these commands once.
 
 ```bash
 python -I -B scripts/check-threat-reports.py --install-push-hook
@@ -400,6 +400,10 @@ git hook list pre-push
 ```
 
 Run the installer from a reviewed checkout. It copies the checker, compilers, verifier, public key configuration and public-suffix data into Git’s private directory and records absolute paths to the installed tools. Switching branches cannot replace the code the hook runs. Run the same installation command after reviewing changes to these tools or rotating the signing key.
+
+The offline secret check covers outgoing Git objects for every destination, including intermediate commits and annotated tags. A new branch or tag can require scanning its entire history. The checker looks for private keys, credential files, tokens, connection strings and likely passwords. It reads Git objects only and never sends matches to a service. It can miss secrets, including those inside compressed archives. Each checkout needs its own installation. GitHub's scanning and push protection operate separately.
+
+On a match, the hook stops and reports the object type, abbreviated ID and line number without printing the matching text. For a file, use `git log --all --find-object=<object-id> --oneline` locally to identify the affected commits. Remove the secret from every outgoing commit before retrying. Rotate any credential that was exposed.
 
 Before preparing new signatures, the hook checks the existing threat evidence and the signed publisher metadata behind the ad snapshots. On pushes to `main`, it also checks the advertised GitHub revision for a rollback or conflicting update. Commit intended changes to the maintained ad inputs before pushing. The hook rejects linked output paths and tracked checkpoints or recovery files.
 
