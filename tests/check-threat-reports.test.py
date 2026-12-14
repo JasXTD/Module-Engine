@@ -329,14 +329,48 @@ class OutgoingSecrets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             self.scanner["inspect"](io.BytesIO(b"x"), b"a" * 40, b"blob", 100)
 
-    def test_installed_hook_blocks_intermediate_secrets_and_tag_messages_before_upload(self):
+    def test_home_paths_across_chunks_and_safe_web_routes(self):
+        inspect = self.scanner["inspect"]
+        home = "D:" + "\\Users\\" + "ExampleProfile"
+        for sample in (home, home.swapcase() + "\\Desktop\\app", json.dumps(home), home.replace("\\", "/"),
+                       "file:///" + home.replace("\\", "/"), "/" + "Users/ExampleProfile/app",
+                       "/" + "home/ExampleProfile/build", "/" + "mnt/d/Users/ExampleProfile"):
+            with self.subTest(variant=sample[:2]):
+                payload = b"one\n" + b"." * (65536 - 10) + b"\n" + sample.encode()
+                with self.assertRaisesRegex(ValueError, r"privacy.*Git blob a{12}, line 3") as raised:
+                    inspect(io.BytesIO(payload), b"a" * 40, b"blob", len(payload))
+                self.assertNotIn("exampleprofile", str(raised.exception).lower())
+        for encoding in ("utf-16-le", "utf-16-be"):
+            data = ("first\n" + home).encode(encoding)
+            with self.assertRaisesRegex(ValueError, r"privacy.*line 2"):
+                inspect(io.BytesIO(data), b"a" * 40, b"blob", len(data))
+        safe = (b'https://example.test/users/example/profile https://example.test/home/page '
+                b'"/home/ads/*" C:\\Projects\\BlockAds %USERPROFILE%/app ~/projects')
+        inspect(io.BytesIO(safe), b"a" * 40, b"blob", len(safe))
+
+    def test_account_boundaries_and_filenames(self):
+        name = b"FixtureLocalAccount"
+        with patch.object(os, "environ", {**os.environ, "USERNAME": name.decode()}):
+            inspect = runpy.run_path(str(ROOT / "scripts/push_secrets.py"))["inspect"]
+        # Neither end of a read nor the start of its overlap is a word boundary.
+        for safe in (b"." * (65536 - len(name)) + name + b"Suffix",
+                     b"a" * (65536 - 2048) + name + b"." * 2049,
+                     b"." * (65536 - 9) + b'"/home/ads/*"'):
+            inspect(io.BytesIO(safe), b"a" * 40, b"blob", len(safe))
+        for kind, data in ((b"blob", b"." * (65536 - 4) + name + b"\n"),
+                           (b"tree", b"100644 " + name + b"-notes.md\0" + bytes(20))):
+            with self.assertRaisesRegex(ValueError, "privacy leak in Git " + kind.decode()):
+                inspect(io.BytesIO(data), b"a" * 40, kind, len(data))
+
+    def test_installed_hook_blocks_secrets_and_private_data_before_upload(self):
         with tempfile.TemporaryDirectory() as folder:
             root, bare = Path(folder) / "checkout", Path(folder) / "receiver.git"
             root.mkdir()
 
-            def git(*args, blocked=False):
+            def git(*args, blocked=False, **environment):
                 result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
-                                         *args], cwd=root, text=True, capture_output=True)
+                                         *args], cwd=root, text=True, capture_output=True,
+                                        env={**os.environ, "GIT_ALLOW_PROTOCOL": "file", **environment})
                 self.assertEqual(result.returncode != 0, blocked, result.stderr)
                 return result.stdout + result.stderr if blocked else result.stdout.strip()
 
@@ -369,6 +403,39 @@ class OutgoingSecrets(unittest.TestCase):
             self.assertIn(f"Git blob {blob[:12]}, line 2", error)
             self.assertNotIn(secret, error)
             self.assertEqual(git("ls-remote", "--refs", "fixture").split(), [baseline, "refs/heads/main"])
+
+            # Start each privacy case from the clean receiver, independent of the secret above.
+            login = "FixtureLocalAccount"
+
+            def commit(message, **identity):
+                return git("commit-tree", baseline + "^{tree}", "-p", baseline, "-m", message, **identity)
+
+            for tip in (commit("Author", GIT_AUTHOR_NAME=login),
+                        commit("Committer", GIT_COMMITTER_NAME=login.lower()),
+                        commit("Built by " + login), commit("Output at " + "C:" + "\\Users\\ExampleProfile\\log")):
+                error = git("push", "-q", "fixture", tip + ":refs/heads/main", blocked=True, USERNAME=login)
+                self.assertIn("privacy", error)
+                self.assertIn("Git commit " + tip[:12], error)
+                self.assertNotIn(login.lower(), error.lower())
+                self.assertNotIn("ExampleProfile", error)
+            git("tag", "-a", "privacy-tag", baseline, "-m", "Release", GIT_COMMITTER_NAME=login)
+            error = git("push", "-q", "fixture", "refs/tags/privacy-tag", blocked=True, USERNAME=login)
+            self.assertIn("Git tag", error)
+            self.assertNotIn(login, error)
+            error = git("push", "-q", "fixture", baseline + ":refs/tags/" + login, blocked=True, USERNAME=login)
+            self.assertIn("privacy leak in destination ref", error)
+
+            file.write_text(json.dumps({"log": "C:" + "\\Users\\ExampleProfile\\build.log"}))
+            git("add", "test.py")
+            bad = git("commit-tree", git("write-tree"), "-p", baseline, "-m", "Temporary log")
+            clean = git("commit-tree", baseline + "^{tree}", "-p", bad, "-m", "Remove log")
+            error = git("push", "-q", "fixture", clean + ":refs/heads/main", blocked=True)
+            self.assertIn("Git blob " + git("rev-parse", bad + ":test.py")[:12], error)
+            self.assertNotIn("ExampleProfile", error)
+            self.assertEqual(git("ls-remote", "--refs", "fixture").split(), [baseline, "refs/heads/main"])
+            good = commit("Other contributor and unrelated word " + login + "Suffix", GIT_AUTHOR_NAME="Contributor")
+            git("push", "-q", "fixture", good + ":refs/heads/main", USERNAME=login)
+            self.assertEqual(git("ls-remote", "--refs", "fixture").split(), [good, "refs/heads/main"])
 
 
 class LocalPublication(unittest.TestCase):

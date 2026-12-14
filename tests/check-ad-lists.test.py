@@ -170,12 +170,18 @@ class Ads(unittest.TestCase):
             # Calling check_push directly skips the secret check and CLI namespace.
             args = [*hook, "origin", "https://github.com/JasXTD/Module-Engine.git"]
             refs = f"HEAD {previous} refs/heads/main {'0' * 40}\n"
+            private = git("commit-tree", "HEAD^{tree}", "-p", previous, "-m", "Log at " + "C:" + "\\Users\\ExampleProfile")
             with patch.object(Path, "cwd", return_value=root), patch.object(sys, "argv", args), \
                     patch.object(sys, "stdin", StringIO(refs)), patch.object(sys, "stdout", StringIO()) as output, \
-                    patch("http.client.HTTPSConnection", side_effect=SystemExit("offline publisher boundary")):
+                    patch("http.client.HTTPSConnection", side_effect=SystemExit("offline publisher boundary")) as publisher:
+                with patch.object(sys, "stdin", StringIO(f"HEAD {private} refs/heads/main {previous}\n")):
+                    with self.assertRaisesRegex(SystemExit, "privacy leak in Git commit"):
+                        runpy.run_path(hook[0], run_name="__main__")
+                publisher.assert_not_called()
                 with self.assertRaisesRegex(SystemExit, "offline publisher boundary"):
                     runpy.run_path(hook[0], run_name="__main__")
                 self.assertIn("Local secret check passed", output.getvalue())
+                self.assertIn("Local privacy check passed", output.getvalue())
             # A branch can have different or missing helper scripts. Only the
             # installed converter and signer should run against this checkout.
             (root / "scripts/update-signing.cjs").unlink()
