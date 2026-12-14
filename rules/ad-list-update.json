@@ -1,13 +1,13 @@
 {
   "payload": {
     "format": "module-engine-ad-lists-v1",
-    "revision": 15,
+    "revision": 16,
     "files": {
       "ads.json": "9e824086797f284ed53f1149609cb8ca3cbf1ed4dc54f6cd62841adc20ef979f",
-      "community.json": "aa94ad2de03e67ae579b6093f350823e87ad46424621c97bf84d11125412c982",
-      "community-cosmetic.json": "26ba5a17bc3f36c558cdbf480d02768aae3c59d6c2e5a476b142e7b759c41a8d",
-      "community-info.json": "25c26473b247e42ef7d6d61222c9c17799d1547c58f3fdae7e76a1c88bb4d9ea"
+      "community.json": "fe17fd24bae01146f9346d04a81500612f7770d1edc155a27f8fc037f9b73981",
+      "community-cosmetic.json": "7c90c25ff39159303824efad21c09a44f5b00057d3c7a6d8587c1fb035083a8f",
+      "community-info.json": "460a7f9fb0ba1007abc8e814b4d85a6aa1b372e48bb0777bc091f26d8a66d903"
     }
   },
-  "signature": "zEc3JyBVHsFR2ZR3sWROf+B+iMIEgt51LpcXFrskgaUppQQ1O2Z17dwkmVXH0Lea1HQ7Yhz0FTqYgser5v1qTQ=="
+  "signature": "PjJ/wc/GOHpklC0xVlnb1xLAuHHQqbMeHqaZ3SZOsqtttqnifGwHsy2LcXdabVvnyQUMSEYTjI8Z58UZ7gIHtA=="
 }
