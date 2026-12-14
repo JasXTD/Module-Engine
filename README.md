@@ -21,6 +21,8 @@
   <a href="#features">Features</a> ·
   <a href="#getting-started">Install</a> ·
   <a href="#using-the-modules">Quick start</a> ·
+  <a href="#translator">Translator</a> ·
+  <a href="#strict-mode">Strict mode</a> ·
   <a href="docs/USER_GUIDE.md">User guide</a> ·
   <a href="#how-it-compares">Comparison</a> ·
   <a href="PRIVACY.md">Privacy</a>
@@ -30,7 +32,7 @@
   <strong>Chrome &amp; Edge 121+ · Firefox 142+</strong> · MIT-licensed source
 </p>
 
-Module Engine uses the browser's Manifest V3 APIs and bundled filter data. Ad blocking and userscripts run entirely in the extension. An optional local MCP server provides explicitly approved debugging that is read-only by default; it needs an installed Node runtime but no packages.
+Module Engine blocks ads and trackers using the browser's Manifest V3 APIs and bundled filters. Run userscripts on sites you choose, translate a passage or a whole page, and turn on extra protection for sites that open unwanted tabs or downloads.
 
 ## Getting started
 
@@ -39,6 +41,8 @@ Install Module Engine from the official store for your browser.
 - [Chrome Web Store](https://chromewebstore.google.com/detail/module-engine/nenkcgabkannbbenodjfgpigjfbdblhj)
 - [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/module-engine/)
 - [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf)
+
+Your browser updates store installations after each release is approved. This README describes the current source, which may include changes still awaiting release. [Test a local build](#install-from-source-for-development).
 
 To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module Engine's extension details. In versions without that switch, including Chrome before 138, turn on **Developer mode**.
 
@@ -57,21 +61,22 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 ## Features
 
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
-- **[Translator](docs/USER_GUIDE.md#translator)** translates highlighted text, a range of paragraphs or the page. Use your browser's translator or built-in AI, or [connect your own local LLM server](docs/USER_GUIDE.md#connect-your-own-local-llm). The connector needs no API key and installs no software. By default, **Translate page once** translates the current text in place. Sites can read in-page results. Choose **Private translation** for a separate result tab or opt into automatic translation for a trusted site.
+- **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** bundled EasyList, EasyList China and uBlock filters, plus custom network rules, page hiding and a visual element picker.
-- **Page protection** includes controls for pop-ups, unwanted prompts and deceptive play/download buttons. Optional Strict mode restricts new tabs, windows and downloads from selected sites and their frames. The popup warns when a site's service worker may limit protection. With Reported Threats on, the extension checks for a signed list once on browser launch or extension reload. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope).
+- **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Strict mode](#strict-mode) also restricts new tabs, windows and downloads on sites you choose.
+- **Signed list updates** run once on browser launch or extension reload. You can switch ad filter updates and the optional Reported Threats list on or off under **Rules**. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
 - **Backup & restore:** export settings and scripts to local JSON; preview a replacement before restoring. Restored scripts start disabled.
 - **Local diagnostics:** the Log of blocks and extension events, and optional network metadata capture, with filters and JSON export.
-- **Optional MCP:** share approved diagnostics with a local client and review proposed script changes before applying them. [MCP setup](docs/MCP.md).
+- **Optional MCP** lets you share approved diagnostics with a local client and review proposed script changes. The server is read-only by default and runs on Node.js without extra packages. [MCP setup](docs/MCP.md)
 
 See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibility details.
 
 ## Install from source for development
 
-Use a local checkout or extract the [GitHub release package for your browser](https://github.com/JasXTD/Module-Engine/releases/latest).
+Download a [release package](https://github.com/JasXTD/Module-Engine/releases/latest) or build the current checkout with `node scripts/package-extension.cjs build` (Node.js 22+). The build writes browser-specific ZIPs to `dist/`. Extract the **chromium** ZIP for Chrome or Edge, or the **firefox** ZIP for Firefox. Each package contains the manifest for that browser.
 
 ### Chrome and Edge
 
@@ -80,7 +85,7 @@ Use a local checkout or extract the [GitHub release package for your browser](ht
 3. Select **Load unpacked** and choose the folder containing `manifest.json`.
 4. Open **Module Engine** from the extensions menu.
 
-After pulling or editing source files, select **Reload** on the extension's browser page, then reload affected website tabs.
+**To update an unpacked copy**, put the new files in the same folder you loaded. On the extensions page, select **Reload** on Module Engine, then refresh open websites. Reload reads that folder. It does not fetch changes from GitHub. [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload-the-extension) · [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading#locally-updating-an-extension-reload)
 
 ### Firefox
 
@@ -88,18 +93,38 @@ After pulling or editing source files, select **Reload** on the extension's brow
 2. Select **Load Temporary Add-on**.
 3. Choose the folder's `manifest.json`.
 
-Use **Reload** on that page after source changes. A temporary add-on must be loaded again after Firefox restarts; permanent distribution requires Mozilla signing.
+After updating the extracted files, select **Reload** and refresh open websites. Firefox removes [temporary add-ons](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) on restart.
 
 ## Using the modules
 
 Ad blocking and userscripts have separate switches. Userscripts start disabled.
+
+### Translator
+
+On an HTTPS page, open **Module Engine → This site** and turn on **Translator**. It starts with **Auto-detect → English**. You can use the browser's translator or built-in AI where available. Translate the page, highlight a passage, or choose **Select A to B** and click the first and last paragraphs.
+
+If you [connect your own local LLM server](docs/USER_GUIDE.md#connect-your-own-local-llm), each option sends the text to your local app. The connector needs no API key and installs no software.
+
+- **Translate page once** is the default. It replaces the current text in place. New text and later visits need another click. Choose **Restore original** to undo it.
+- **Private translation** shows the result in a separate extension tab. **Translate selection** and **Select A to B** also use that tab.
+- **Auto-translate this site with local LLM** translates new text and future visits for the exact site you approve. Enable it only on sites you trust.
+
+The local model connection is isolated from userscripts. The site and its scripts can still change the source text and read translations displayed on the page. Choose **Private translation** to keep the result off the site.
+
+### Strict mode
+
+Open **This site → Site settings**, turn on **Block pop-ups and redirects**, then enable **Strict mode** and reload the page. It restricts new tabs, windows and downloads from the site and its frames. Ordinary same-tab links still work.
+
+**Limited protection** means a site's service worker may have supplied the page without the browser sandbox. Module Engine still checks links, form submissions and download clicks. Some actions can get through, including a download returned by a same-tab link. If a trusted sign-in or download is blocked, turn off Strict mode and reload. [How protection works](docs/USER_GUIDE.md#controls-and-scope)
+
+### Userscripts
 
 1. Open **Modules & scripts**, allow userscript access and turn on the module.
 2. Create a script, import a `.user.js` file or choose **Install from URL**.
 3. Review the code, site matches and requested access. Save the script, then prepare and review any dependencies.
 4. Enable **Run this script** and reload a matching page.
 
-Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
+The library holds up to 32 scripts. Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
 
 [Editing and organization](docs/USER_GUIDE.md#editing-and-organizing-scripts) · [Installs and updates](docs/USER_GUIDE.md#installing-and-updating-scripts) · [Compatibility and APIs](docs/USER_GUIDE.md#modules-and-userscripts)
 
@@ -128,28 +153,15 @@ The others go further in their own areas:
 - uBlock Origin Lite refreshes its rules with every store release.
 - Tampermonkey and Violentmonkey cover more of the userscript API and sync scripts through cloud storage.
 
-The maintainer’s Git push refreshes EasyList, EasyList China and uBlock filters. The extension checks the signed project feed once on browser launch or extension reload. It holds up to 32 scripts and installs from source.
+The maintainer’s Git push refreshes EasyList, EasyList China and uBlock filters.
 
 ## Browser support and verification
 
 Module Engine supports Chrome and Edge 121 and later, and Firefox 142 and later.
 
-On **19 November 2026** the current code passed:
+On **14 December 2026**, all **853 Node tests** passed. The offline browser suites passed **184 Strict mode checks** (62 in Chrome, 62 in Edge and 60 in Firefox), **616 headless Chrome userscript checks** and **37 package checks** across the three browsers.
 
-- **737 Node tests**;
-- **68 cosmetic, 241 rule/import, 342 threat and 41 requested-host assertions**;
-- **827 Chrome, 827 Edge and 820 Firefox** blocker checks, plus **61 signed-update** and **27 filter-list update** checks in each browser, run offline with disposable profiles and local test pages.
-
-That run covered the bundled uBlock filters and its scriptlet rules, which start as each page loads, scriptlet filters, started both before and after a page's own scripts, the Reported Threats expiry switch, the update-security fixes, automatic userscript updates, release packages (also loaded in each browser), filter-list updates from the EasyList publishers, Reported Threats being off by default, signed reported-threat updates and generic hiding registered as static stylesheets. See the [verification records](docs/VERIFICATION.md) for it and for earlier dated passes, each with its own scope and limits:
-
-- the 180-day reported-threat window and the website-theme detection fix;
-- Appearance;
-- same-tab MCP navigation;
-- network capture and localhost MCP;
-- button and prompt protection;
-- page and execution compatibility;
-- URL matching;
-- Reddit repairs.
+In Chrome and Edge, a test userscript received an empty control connection and **zero Translator connections**. We used fixed server replies in all three browsers to test access and cancellation. Translation quality was outside the test scope. [Test details and earlier results](docs/VERIFICATION.md)
 
 ## Privacy and limits
 
@@ -173,7 +185,7 @@ That run covered the bundled uBlock filters and its scriptlet rules, which start
 
 ## Development quick start
 
-Extension source lives in `src/`, grouped into background coordination, blocking, userscripts, UI and shared code. `manifest.json` stays at the repository root, which remains the folder to load in your browser. See the [project layout and development guide](docs/DEVELOPMENT.md).
+Extension source lives in `src/`, grouped into background coordination, blocking, userscripts, UI and shared code. The packager reads the root `manifest.json` and generates a [browser-specific package](#install-from-source-for-development). See the [project layout and development guide](docs/DEVELOPMENT.md).
 
 The tests use installed **Node.js 22+** and **PowerShell 7+**, with no third-party test packages. Run these from the repository root:
 

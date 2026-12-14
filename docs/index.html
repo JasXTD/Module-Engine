@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Module Engine</title>
 <link rel="canonical" href="https://jasxtd.github.io/Module-Engine/">
-<meta name="description" content="Module Engine is a local browser extension for Chrome, Edge and Firefox that blocks ads and trackers and runs reviewed userscripts, each with its own switch.">
+<meta name="description" content="Block ads and trackers, run userscripts and translate pages locally with Module Engine for Chrome, Edge and Firefox. Choose stronger pop-up protection by site.">
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAEXklEQVR42u2cv4sTQRTH5w9IOzDNNCKSIoXFIvHIIViJV7hFBC38D/KH2KW4IqUoYut/IOpaCFcIHtYpAqKFIF6R4oqVBxNZ1Muv3dnM7HwefNvM473PTmZ233tKNWja2IE2dqKNnWljC23sXBu71MaWaC8tXQwLF1OJ7UCFZNrYTBs71cYuSFhrWriYZ4dMfK6NPSMZB5fkIG8z8UMSHywIQ5+J72ljTwl08JIc9ZpOfl8be05wo5Hkqt9U8kfa2AuCGp0kZ6O6yR9rYy8JZrSS3I3rPPkkvxsQjPb5z2fb79bfQX+X0z4Hvm4eDHvbAMBVr8NXxG1e8hCobmu4DgDe8CXwxnDdu30ClIZynn52gX8+6RKYtJRVAZgSkOQ0rQJAMUeCRSXVMi4CkqYGytWZeV3o/uMb5dOXN8vX57fKj7+OvErWkLVkzab8f/joSfnsxavy0+cv5Y+fF14la8hasmYLAEyUKzb0skB2fK18/j7znvSrJGuLD/v6f3R8t3zz7oP3pF8lWVt88AjATLmK08Z//M7J9fLtt9sHS/5K4oP4sqv/904elIuv3w+W/JXEB/HFEwCFcmXHjT/5ISS/CsEuO4E8dSEkvwqBp51grnzU7R9y21/3d7Ct/4fc9tf9HfjoO1A+DnyhJX+lbQ6GcvgKLfkr+TgYNg6AnMBDBUB82+S/nMBDBUB8Cx6ANq56da6Im/xv46pX54oYPAChJn+lTf6HmvyVAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaAyhMYTWMFrD/ABAc2jizaG0h0fVHu4HAAZERDMgwg8AjIiJZkSMPwAYEhXFkCi/ADAmLvgxce0AgMIVAAAAQQAABAAIABAAIABAAMCLoG75z6vgRP3nY1CNj0Gx+8/n4Bqfg2P3n4KQmgUhsftPSViNkrDY/acotGZRaOz+UxZesyw8dv9pDKnZGBK7/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADSG0BhCaxitYTSHptIcuqQ9PNn28KUAMGdARLIDIuYCQMGImGRHxBQCwIwhUckOiZoJABPGxCU7Jm4iAAwYmJisBkpMG7sgGMlpoVamjZ0SkOQ0rQKQEZDklKmqaWPPCEoyOlN/mzY2JzDJKFf/M3aBRJ/+CgBDAtR5DdU608aeEqTO6lRtMm1sTxt7TrA6J8lpT21j2ti+NvaCoHVGksu+2sW0sSNt7CXBi16Sw5Hax7SxYyCIPvljVcfcTsDfQZzb/kg1Ye5MwMEwrgNfXzVp7nbAFTGCq97Wp/09QRjyxjDMN3wbX/I0DEIOCMEkPleHMvcpeUpRSbvFHC7mmQrJXHnZxBWaFq7kfEnC9q/bdzEsXEwnf8q4GrLfMhRiRahqlk4AAAAASUVORK5CYII=">
 <style>
 /* Layout: a control-panel landing page. Full-width bands hold a 1120px
@@ -173,6 +173,8 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
 /* Privacy, tests, footer */
 .limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 40px; margin: 28px 0 0; padding: 0; list-style: none; }
 .limits li { padding-top: 14px; border-top: 1px solid var(--line); }
+.limits li[id] { scroll-margin-top: 24px; }
+.limits li:target { border-color: var(--accent-ink); }
 .limits strong { display: block; margin-bottom: 4px; }
 .limits span { color: var(--muted); }
 .tests-title { margin-top: 48px; }
@@ -189,6 +191,8 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
   .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-block: 32px 56px; }
   .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compare-intro, .site-foot .wrap { grid-template-columns: minmax(0, 1fr); }
+  .tests { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .tests div { justify-content: flex-end; }
 }
 @media (max-width: 600px) {
   section > .wrap { padding-block: 52px; }
@@ -223,7 +227,7 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
         <a class="button primary" href="https://addons.mozilla.org/en-US/firefox/addon/module-engine/">Firefox Add-ons</a>
         <a class="button primary" href="https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf">Microsoft Edge Add-ons</a>
       </div>
-      <p class="lede">Module Engine filters ads and trackers with the browser's built-in rule engine and runs only the userscripts you have reviewed. Turn either one off without touching the other. There is no account and no telemetry, and the filter lists ship inside the extension.</p>
+      <p class="lede">Block ads and trackers with bundled filters. Run scripts on sites you choose. Translate a passage or a whole page with your browser or a local model. No account or telemetry.</p>
       <dl class="facts">
         <div><dt>bundled network rules</dt><dd>12,096</dd></div>
         <div><dt>site hiding rules</dt><dd>29,873</dd></div>
@@ -253,7 +257,7 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
         </div>
         <p class="popup-note" id="demoNote" aria-live="polite">Both modules are on.</p>
       </div>
-      <figcaption>A working copy of the idea, not the real popup. Switch ad blocking off and the script keeps running.</figcaption>
+      <figcaption>Try the demo. Switch ad blocking off and the script keeps running.</figcaption>
     </figure>
   </div>
 </section>
@@ -261,23 +265,23 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
 <section class="band" id="features" aria-labelledby="features-title">
   <div class="wrap">
     <h2 id="features-title">What it does</h2>
-    <p class="section-lede">Ad blocking and userscripts, with separate controls and optional tools.</p>
+    <p class="section-lede">Choose what runs on each site from the Module Engine toolbar popup.</p>
     <div class="feature-grid">
       <article class="feature">
         <h3>Ad and tracker blocking</h3>
         <p>Block ads and trackers with bundled filters. Add custom rules, allow trusted sites or hide unwanted elements.</p>
       </article>
       <article class="feature">
-        <h3>Page protection</h3>
-        <p>Reduce unwanted pop-ups, redirects and notification prompts. Add protection against deceptive play and download buttons.</p>
-      </article>
-      <article class="feature">
         <h3>Userscript manager</h3>
-        <p>Create or import scripts and review their code and permissions before enabling them. Updates that need more access wait for approval.</p>
+        <p>Create or import scripts. Review site access, dependencies and permissions for storage, downloads and notifications. Updates that request more access wait for approval.</p>
       </article>
       <article class="feature">
-        <h3>Script tools</h3>
-        <p>Use saved values, downloads, notifications and other script helpers. Review permissions and choose when to download dependencies.</p>
+        <h3>Translator</h3>
+        <p>Translate a selection, a range of paragraphs or the whole page. Use a supported browser engine or connect your own local LLM. <a href="#translator">Choose where results appear</a>.</p>
+      </article>
+      <article class="feature">
+        <h3>Page protection</h3>
+        <p>Reduce pop-ups, redirects, unwanted prompts and deceptive buttons. To restrict new tabs and downloads, enable <b>Block pop-ups and redirects</b>, turn on <a href="#strict-mode">Strict mode</a> and reload.</p>
       </article>
       <article class="feature">
         <h3>Appearance</h3>
@@ -285,7 +289,7 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
       </article>
       <article class="feature">
         <h3>Logs and optional AI help</h3>
-        <p>View local logs and network details. Optionally share approved information with an AI client through MCP; proposed script changes need your review.</p>
+        <p>View local logs and network details. Share only the information you approve with an AI client through MCP. Review proposed script changes before applying them.</p>
       </article>
     </div>
     <p class="section-lede"><a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md">Read the user guide</a> for setup, permissions and compatibility.</p>
@@ -357,10 +361,11 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
       <a class="button" href="https://addons.mozilla.org/en-US/firefox/addon/module-engine/">Firefox Add-ons</a>
       <a class="button" href="https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf">Microsoft Edge Add-ons</a>
     </div>
-    <p class="requirements">Needs Chrome or Edge 121 or later, or Firefox 142 or later. The optional MCP server also needs Node.js.</p>
+    <p class="requirements">Requires Chrome or Edge 121+ or Firefox 142+. The optional MCP server also needs Node.js.</p>
+    <p class="section-lede">Store installations update automatically after approval. This page describes the current source, so some changes may arrive in your store later.</p>
     <details class="source-install">
-      <summary>Install from source for development</summary>
-      <p class="section-lede">Download and extract the <a href="https://github.com/JasXTD/Module-Engine/releases/latest">GitHub release package for your browser</a>, then load the folder that contains <code>manifest.json</code>.</p>
+      <summary>Install or update a local build</summary>
+      <p class="section-lede">Download a <a href="https://github.com/JasXTD/Module-Engine/releases/latest">release package</a> or <a href="https://github.com/JasXTD/Module-Engine#install-from-source-for-development">build the current source</a>. Extract the Chromium ZIP for Chrome or Edge, or the Firefox ZIP for Firefox.</p>
       <div class="install-grid">
         <article class="install" aria-labelledby="install-chromium">
           <h3 id="install-chromium">Chrome and Edge</h3>
@@ -370,7 +375,8 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
             <li>Select <strong>Load unpacked</strong> and choose the folder that contains <code>manifest.json</code>.</li>
             <li>Open <strong>Module Engine</strong> from the extensions menu.</li>
           </ol>
-          <p class="note">To run userscripts, also turn on <strong>Allow User Scripts</strong> on the extension's details page. After updating the source, select <strong>Reload</strong> on the extensions page, then reload open tabs.</p>
+          <p class="note">To run userscripts, turn on <strong>Allow User Scripts</strong> in the extension details if the switch is available.</p>
+          <p class="note">To update, extract the new files into the same folder. Select <strong>Reload</strong> on Module Engine’s card, then refresh open websites. Reload reads local files and does not download updates.</p>
         </article>
         <article class="install" aria-labelledby="install-firefox">
           <h3 id="install-firefox">Firefox</h3>
@@ -379,7 +385,7 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
             <li>Select <strong>Load Temporary Add-on</strong>.</li>
             <li>Choose the folder's <code>manifest.json</code>.</li>
           </ol>
-          <p class="note">A temporary add-on is removed when Firefox restarts.</p>
+          <p class="note">After updating the files, select <strong>Reload</strong> and refresh open websites. Firefox removes temporary add-ons on restart.</p>
         </article>
       </div>
     </details>
@@ -390,24 +396,26 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
   <div class="wrap">
     <h2 id="privacy-title">Privacy and limits</h2>
     <ul class="limits">
-      <li><strong>No telemetry</strong><span>Settings, scripts, cached dependencies and logs are stored in the browser's extension storage. Nothing is sent to the project.</span></li>
+      <li id="translator"><strong>Who can read a translation?</strong><span>With a <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#connect-your-own-local-llm">local LLM server</a>, <b>Translate page once</b> shows the result on the page, where the site and its scripts can read it. <b>Private translation</b> keeps the result in a separate extension tab. Both options send text to your local server.</span></li>
+      <li id="strict-mode"><strong>Why does Strict mode say “Limited protection”?</strong><span>A site’s service worker may supply the page without the browser sandbox. Module Engine still checks links, forms and download clicks. Some new tabs, windows or downloads can get through. <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#controls-and-scope">How Strict mode works</a>.</span></li>
+      <li><strong>No telemetry</strong><span>Module Engine stores settings, scripts, cached dependencies and logs in the browser. It does not send them to the project.</span></li>
       <li><strong>Ad-list updates</strong><span>EasyList, EasyList China and uBlock filters refresh on pushes to the project. Your browser checks the signed feed once on launch or extension reload. You can turn this off on the Rules page.</span></li>
       <li><strong>Reported threats are opt-in and dated</strong><span>Version 1.9.5 bundles 26 exact hosts from dated public reports. With Reported Threats on, the extension blocks listed hosts and checks for a signed update once on browser launch or extension reload. The Rules page shows the evidence expiry date and lets you choose whether blocking stops at expiry.</span></li>
       <li><strong>Filtering is never complete</strong><span>Lists can miss ads or affect legitimate pages, and sites change. Video sites can show ads that rules cannot separate from the video.</span></li>
-      <li><strong>Scripts can see what they match</strong><span>An enabled script can read its pages, and a network grant lets it send data. Review the code and access before you turn one on.</span></li>
+      <li><strong>Userscripts and your local model</strong><span>Module Engine keeps the Translator connection separate from userscripts. Scripts can still change page text and send data if granted access. Enable automatic translation only on sites you trust.</span></li>
       <li><strong>MCP sharing needs approval</strong><span>Optional MCP sessions share only approved scopes with your local client, which may forward the data to its configured AI provider. Firefox also asks for optional data-sharing permission. Disconnecting or revoking permission stops further sharing.</span></li>
       <li><strong>Backups are local files</strong><span>Backup &amp; restore exports unencrypted JSON to a location you choose. Files can contain script source and saved values; keep them private. The extension does not upload them.</span></li>
       <li><strong>Dark websites are an approximation</strong><span>The website theme inverts colours with a filter, so some images, logos and dimming layers look different from a site's own dark design.</span></li>
     </ul>
 
-    <h3 class="tests-title">Latest test run</h3>
+    <h3 class="tests-title">Checks passed on 14 December 2026</h3>
     <dl class="tests">
-      <div><dt>unit tests</dt><dd>737</dd></div>
-      <div><dt>Chrome checks</dt><dd>827</dd></div>
-      <div><dt>Edge checks</dt><dd>827</dd></div>
-      <div><dt>Firefox checks</dt><dd>820</dd></div>
+      <div><dt>Node tests</dt><dd>853</dd></div>
+      <div><dt>Strict mode checks</dt><dd>184</dd></div>
+      <div><dt>Chrome userscript checks</dt><dd>616</dd></div>
+      <div><dt>browser package checks</dt><dd>37</dd></div>
     </dl>
-    <p class="section-lede">19 November 2026. Browser checks run offline, with throwaway profiles and local test pages only. Dated records are in <code>docs/VERIFICATION.md</code> in the source folder.</p>
+    <p class="section-lede">We tested offline in Chrome, Edge and Firefox with local pages and a test server. In Chrome and Edge, a userscript received our test connection and zero Translator connections. <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/VERIFICATION.md">Test details</a></p>
   </div>
 </section>
 </main>
