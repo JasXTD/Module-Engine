@@ -2884,7 +2884,7 @@
 {"id":2883,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||indiatimes.com/lgads_"}},
 {"id":2884,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||indiatimes.com/manageads/"}},
 {"id":2885,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||indiatimes.com/toiads_"}},
-{"id":2886,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||infinitybuilds.gg/s/pcyy/sdk.js"}},
+{"id":2886,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||infinitybuilds.gg/s/ygle/emppni.js"}},
 {"id":2887,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||infobetting.com/bookmaker/"}},
 {"id":2888,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||instagram.com/api/v1/injected_story_units/"}},
 {"id":2889,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||interestingengineering.com/js/recovery.js"}},

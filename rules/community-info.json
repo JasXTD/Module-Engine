@@ -4,14 +4,14 @@
     {
       "id": "easylist",
       "title": "EasyList",
-      "version": "202612140130",
-      "lastModified": "14 Dec 2026 01:30 UTC",
+      "version": "202612140135",
+      "lastModified": "14 Dec 2026 01:35 UTC",
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "file": "community/easylist.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-14T01:39:50Z",
-      "sha256": "1b1168f051905a5e0b7d53e4419696f8473fb746ab205cfde23fc4785b8f7fe8"
+      "downloadedAtUtc": "2026-12-14T01:42:17Z",
+      "sha256": "13c3ea93ef46be317c98723c7bd7d9059153301a13619815128fc9b54207d9ab"
     },
     {
       "id": "easylist-china",
