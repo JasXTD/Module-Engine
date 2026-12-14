@@ -7,6 +7,62 @@
   const describe = error => error instanceof ServerError ? error.message :
     'Cannot reach the local LLM. Check that your server is running and accepts requests from this extension.';
 
+  function webOrigin(url) {
+    try {
+      const parsed = new URL(url);
+      return ['https:', 'http:'].includes(parsed.protocol) ? parsed.origin : '';
+    } catch { return ''; }
+  }
+
+  function pageOrigin(api, sender) {
+    const id = sender?.tab?.id, origin = webOrigin(sender?.url);
+    if (sender?.id !== api.runtime.id || sender.userScriptWorldId !== undefined ||
+        !Number.isInteger(id) || id < 0 || sender.frameId !== 0 ||
+        !origin || origin !== webOrigin(sender.tab.url) || (sender.origin && sender.origin !== origin) ||
+        (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return '';
+    return origin;
+  }
+
+  // Targeting a document with tabs.connect also reaches messaging-enabled
+  // userscripts. Give only our isolated script a fresh name and accept its
+  // outbound connection once, on the ordinary content-script event.
+  async function connectSnapshot(api, { tabId, documentId, origin, expires }, kind, signal) {
+    const unavailable = new ServerError('The source page is unavailable. Start a new translation from that page.');
+    signal?.throwIfAborted();
+    if (!documentId || !origin || !(expires > Date.now())) throw unavailable;
+    const name = crypto.randomUUID();
+    const { onConnect } = api.runtime;
+    let accept, fail, timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        fail = () => reject(unavailable);
+        accept = port => {
+          if (port.name !== name) return;
+          const { sender } = port;
+          if (Date.now() >= expires || signal?.aborted || pageOrigin(api, sender) !== origin ||
+              sender.tab.incognito || sender.tab.id !== tabId || sender.documentId !== documentId) {
+            port.disconnect();
+            fail();
+            return;
+          }
+          resolve(port);
+        };
+        onConnect.addListener(accept);
+        signal?.addEventListener('abort', fail, { once:true });
+        timer = setTimeout(fail, expires - Date.now());
+        api.scripting.executeScript({
+          target:{ tabId, documentIds:[documentId] }, world:'ISOLATED', injectImmediately:true,
+          func:(name, kind) => globalThis.ModuleEngineTranslator?.connectSnapshot(name, kind),
+          args:[name, kind]
+        }).then(results => { if (!results[0]?.result) fail(); }, fail);
+      });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', fail);
+      onConnect.removeListener(accept);
+    }
+  }
+
   function settings(address, model) {
     // Normalize localhost without DNS. Reject credentials, arbitrary routes,
     // encoded hosts, suffixes, query strings and non-loopback destinations.
@@ -65,5 +121,5 @@
     } finally { clearTimeout(timer); }
   }
 
-  globalThis.ModuleEngineTranslationServer = Object.freeze({ settings, translate, describe });
+  globalThis.ModuleEngineTranslationServer = Object.freeze({ settings, translate, describe, webOrigin, pageOrigin, connectSnapshot });
 })();

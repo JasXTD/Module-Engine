@@ -6,10 +6,11 @@ const { strict: assert } = require('node:assert');
 const fs = require('node:fs/promises'), path = require('node:path'), http = require('node:http'), os = require('node:os');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
-const { chromium, firefox, navigationContextError } = require('./browser-smoke.cjs');
+const { chromium, firefox, navigationContextError, userScriptsToggle } = require('./browser-smoke.cjs');
 const { files } = require('../scripts/extension-files.cjs');
 const { manifestFor, checkReferences } = require('../scripts/package-extension.cjs');
 const name = process.argv[2] || 'chrome';
+const withUserscript = process.argv.includes('--userscript');
 const html = `<!doctype html><html lang="es"><meta charset="utf-8"><title>Translation fixture</title>
 <style>body{margin:22px;font:18px/1.5 system-ui}p{margin:15px 0}</style>
 <main>
@@ -90,7 +91,51 @@ async function until(label, probe, timeout = 12000) {
   throw new Error('Timed out waiting for ' + label);
 }
 
+// Enable a passive listener in a real messaging-enabled USER_SCRIPT world in
+// this disposable Chromium profile. It counts ports and never reads a payload.
+async function installObserver(b) {
+  assert(['chrome','edge'].includes(name));
+  const manager = await b.open(await b.evaluate('api.runtime.getURL("src/ui/manager/manager.html")'));
+  const grant = await until('userscript permission button', () => b.evaluate(`(() => {
+    const el = document.getElementById('grantAccess');
+    if (!el || el.disabled) return;
+    el.scrollIntoView({block:'center',behavior:'instant'});
+    const r = el.getBoundingClientRect();
+    if (r.width) return {x:r.x+8,y:r.y+8};
+  })()`, manager));
+  await b.clickAt(grant.x,grant.y,manager);
+  await until('userscript permission', () => b.evaluate("chrome.permissions.contains({permissions:['userScripts']})",manager));
+  const details = await b.open(name+'://extensions/?id='+b.id);
+  const toggle = userScriptsToggle(name);
+  const point = await until('Allow User Scripts switch', () => b.evaluate(toggle,details));
+  await b.clickAt(point.x,point.y,details);
+  if (name === 'edge') await until('switch enabled',async () => (await b.evaluate(toggle,details))?.checked);
+  await b.front(manager);
+  await until('userscript world access', () => b.evaluate(
+    '(async()=>{try{await chrome.userScripts.getScripts();return true;}catch{return false;}})()',manager));
+  function observe() {
+    const counters = document.documentElement.dataset;
+    counters.incoming = '0';
+    chrome.runtime.onConnect.addListener(port => {
+      if (port.name === 'observer-control') counters.control = 'ready';
+      else counters.incoming = String(Number(counters.incoming) + 1);
+    });
+  }
+  const registration = {
+    id:'translator-observer', matches:['http://127.0.0.1/translator*'], runAt:'document_end',
+    world:'USER_SCRIPT', worldId:'translator-observer', js:[{code:'('+observe.toString()+')()'}]
+  };
+  await b.evaluate(`(async () => {
+    const script = ${JSON.stringify(registration)};
+    await chrome.userScripts.configureWorld({worldId:script.worldId,messaging:true});
+    await chrome.userScripts.register([script]);
+  })()`,manager);
+  await b.closePage(details);
+  await b.closePage(manager);
+}
+
 async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
+  if (withUserscript) await installObserver(b);
   const page = await b.open(url);
   const read = expression => b.evaluate(expression, page);
   // For polls only: a read that lands while its page commits a reload or navigation
@@ -102,6 +147,25 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   const [tab] = await b.evaluate('api.tabs.query({active:true,currentWindow:true}).then(tabs=>tabs.map(t=>({id:t.id,url:t.url})))');
   assert.equal(tab.url, url);
   const isolated = func => b.evaluate('chrome.scripting.executeScript({target:{tabId:' + tab.id + '},func:' + func.toString() + '}).then(r=>r[0].result)');
+  // An unrelated listener in the target document must never be offered a
+  // Translator port. Count connections only, without reading their data.
+  async function watchPorts() {
+    if (withUserscript) {
+      await until('userscript observer', () => read('document.documentElement.dataset.incoming === "0"'));
+      // A harmless, empty control port proves that the listener actually receives broadcasts.
+      await b.evaluate('chrome.tabs.connect('+tab.id+',{name:"observer-control"});true');
+      await until('userscript control port', () => read('document.documentElement.dataset.control === "ready"'));
+    }
+    await isolated(() => {
+      globalThis.inboundPorts = 0;
+      chrome.runtime.onConnect.addListener(() => { globalThis.inboundPorts++; });
+    });
+  }
+  async function checkPorts() {
+    if (withUserscript) assert.equal(await read('document.documentElement.dataset.incoming'),'0','Userscript received a port');
+    assert.equal(await isolated(() => globalThis.inboundPorts), 0,
+      'Manual translation must not open a port to the whole document');
+  }
   const card = () => isolated(() => {
     const host = document.querySelector('html > div[translate="no"]');
     const root = host && chrome.dom.openOrClosedShadowRoot(host);
@@ -260,6 +324,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   await choose('translateFrom','zh-Hant');
   await read('document.getElementById("a").textContent="早安"');
   const readers = () => b.evaluate('api.tabs.query({}).then(tabs=>tabs.filter(t=>t.url===api.runtime.getURL("src/ui/translator/reader.html")).length)');
+  await watchPorts();
   // Change a later passage during the first model response, then add new
   // text after completion. Neither change belongs to this click.
   await read(`(()=>{
@@ -279,6 +344,7 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   if (name === 'firefox') await b.front(page);
   await until('one-time page translation', () => read('document.getElementById("end").textContent.includes("LOCAL")'));
   assert.equal(await readers(),0);
+  await checkPorts();
   assert.equal(await read('document.getElementById("a").textContent'),'Good morning');
   assert.equal(await read('document.querySelector("#start").childElementCount'),1);
   assert.match(await read('document.querySelector("#start").textContent'),/<b>text only<\/b>/);
@@ -321,10 +387,12 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   assert.equal(await read('document.getElementById("a").textContent'),'Buenos días');
   llm.waiting = llm.cancelled = false;
   console.log('In-place default, one snapshot, no reader or automatic access, edits, undo and cancellation passed.');
+  await watchPorts();
   await read('document.getElementById("a").textContent="早安"');
   await panel();
   await press('translatePrivate');
   const onePage = await privateResult('reader-page');
+  await checkPorts();
   assert.match(onePage,/早安/);
   assert.match(onePage,/Hasta mañana/);
   assert.doesNotMatch(onePage,/Privado|Secreto|Usuario|Borrador/);
@@ -341,11 +409,13 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   assert.equal(llm.requests.length,manualCount);
   assert.equal((await settings()).translatorSites?.[new URL(url).origin],undefined);
   const selectFirst = () => read('(()=>{ const range=document.createRange();range.selectNodeContents(document.getElementById("a"));getSelection().removeAllRanges();getSelection().addRange(range);return true; })()');
+  await watchPorts();
   await selectFirst();
   await panel();
   assert.equal(llm.requests.length,manualCount);
   await press('translateSelected');
   assert.equal(await privateResult('reader-selection'),'LOCAL Buenos días');
+  await checkPorts();
   assert.equal(llm.requests.length,manualCount+1);
   await read('document.getElementById("a").textContent="Wait here"');
   await selectFirst();
@@ -365,11 +435,19 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   await read('document.getElementById("a").textContent="早安"');
   await panel();
   if (name !== 'firefox') {
+    const beforePick = llm.requests.length;
+    await press('translateRange');
+    await until('pending range selection', async () => (await card())?.status.includes('first paragraph'));
+    await b.closePage(await privateReader());
+    await until('closing the reader stops range selection', async () => !await isolated(() => ModuleEngineTranslator.run('status').working));
+    assert.equal(llm.requests.length,beforePick);
+    await panel();
     await press('translateRange');
     await until('server range active', async () => (await card())?.status.includes('first paragraph'));
     await clickText('start');
     await clickText('end');
     const result = await privateResult('reader-range');
+    await checkPorts();
     assert.match(result,/LOCAL Fuera\. 早安/);
     assert.match(result,/Hasta mañana Fin\./);
     assert.equal(await read('document.getElementById("a").textContent'),'早安');
@@ -380,6 +458,8 @@ async function verify(b, url, dir, otherOrigin, releaseImage, llm) {
   if (name === 'firefox') await b.front(page);
   await until('local server translation', () => read('document.getElementById("a").textContent==="Good morning"'));
   await until('last passage', () => read('document.getElementById("end").textContent.includes("LOCAL")'));
+  await checkPorts();
+  if (withUserscript) console.log('Userscript received control ports but no manual, private or automatic Translator ports.');
   assert.equal(await read('document.getElementById("keep").textContent'),'Privado');
   assert.equal(await read('document.querySelector("#middle b").textContent'),'el libro');
   assert.equal(await read('document.querySelector("#start").childElementCount'),1);

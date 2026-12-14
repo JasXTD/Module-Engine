@@ -5,7 +5,27 @@ const path = require('node:path');
 const csv = 'item,count\nsample,1\n';
 
 function serve(req, res) {
-  const match = /^\/guard\/(page|frame|help|save|next|ready|clicked-help|clicked-save)\/(standard|strict|restored|dotted|paused)$/.exec(req.url);
+  if (req.url === '/guard/worker/sw.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(`
+      const page = mode => new Response('<!doctype html><title>' + mode + '</title>' +
+        '<a id="help" target="_blank" rel="noopener" href="/guard/help/' + mode + '"><span>Open help</span></a> ' +
+        '<a id="save" download href="/guard/save/' + mode + '">Save sample CSV</a> ' +
+        '<form action="/guard/form/' + mode + '"><button id="submit" formtarget="other">Send to a new window</button></form>' +
+        '<iframe id="choices" width="310" height="138" style="border:0;display:block" src="http://localhost:${req.socket.localPort}/guard/frame/' + mode + '"></iframe>' +
+        '<a id="next" href="/guard/next/' + mode + '">Continue in this tab</a>',
+        { headers: { 'Content-Type': 'text/html' } });
+      self.addEventListener('install', event => event.waitUntil(
+        caches.open('guard').then(cache => cache.put('/guard/worker/cached', page('cached')))));
+      self.addEventListener('fetch', event => {
+        const path = new URL(event.request.url).pathname;
+        if (path === '/guard/worker/generated') event.respondWith(page('generated'));
+        if (path === '/guard/worker/cached') event.respondWith(caches.match(event.request));
+      });
+    `);
+    return true;
+  }
+  const match = /^\/guard\/(page|frame|help|save|next|ready|clicked-help|clicked-save)\/(standard|strict|restored|dotted|paused|generated|cached)$/.exec(req.url);
   if (!match) return false;
   const [, route, mode] = match;
   res.setHeader('Cache-Control', 'no-store');
@@ -76,7 +96,7 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
     await fs.writeFile(file, Buffer.from(shot.data, 'base64'));
   };
   const frameOrigin = 'http://localhost:' + new URL(origin).port;
-  const helpOpened = mode => browser.evaluate(`api.tabs.query({}).then(tabs => tabs.some(tab => tab.url === ${JSON.stringify(`${frameOrigin}/guard/help/${mode}`)}))`);
+  const helpOpened = (mode, host = frameOrigin) => browser.evaluate(`api.tabs.query({}).then(tabs => tabs.some(tab => tab.url === ${JSON.stringify(`${host}/guard/help/${mode}`)}))`);
   async function waitForResult(observed, label) {
     const deadline = Date.now() + 10000;
     do {
@@ -86,17 +106,21 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
     throw new Error('Timed out: ' + label + '. Fixture requests: ' + requests.filter(url => url.startsWith('/guard/')).join(', '));
   }
 
+  async function clickFrameLinks(page, mode) {
+    await browser.front(page);
+    await waitForResult(() => requests.includes('/guard/ready/' + mode), 'visible iframe in ' + mode);
+    for (const [index, id] of ['help', 'save'].entries()) {
+      if (browser.clickFrameLink) await browser.clickFrameLink(page, frameOrigin + '/guard/frame/' + mode, '#' + id);
+      else await click('#choices', page, index);
+      await waitForResult(() => requests.includes('/guard/clicked-' + id + '/' + mode), 'trusted click on ' + id + ' in ' + mode);
+      check(true, `${mode}: the cross-origin iframe received a trusted click on ${id}`);
+    }
+  }
+
   async function tryLinks(mode, topOrigin = origin) {
     const page = await browser.open(`${topOrigin}/guard/page/${mode}`);
     try {
-      await browser.front(page);
-      await waitForResult(() => requests.includes('/guard/ready/' + mode), 'visible iframe in ' + mode);
-      for (const [index, id] of ['help', 'save'].entries()) {
-        if (browser.clickFrameLink) await browser.clickFrameLink(page, frameOrigin + '/guard/frame/' + mode, '#' + id);
-        else await click('#choices', page, index);
-        await waitForResult(() => requests.includes('/guard/clicked-' + id + '/' + mode), 'trusted click on ' + id + ' in ' + mode);
-        check(true, `${mode}: the cross-origin iframe received a trusted click on ${id}`);
-      }
+      await clickFrameLinks(page, mode);
       // Allow the positive download control to finish before unloading its frame.
       if (mode !== 'strict' && mode !== 'dotted') {
         await waitForResult(async () => await helpOpened(mode) && await saved(mode), 'help tab and sample file in ' + mode);
@@ -128,10 +152,78 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
     'enabling the standard guard reveals the unchecked Strict switch within the popup');
   await tryLinks('standard');
 
+  // This already-open document has no Strict receiver. Hold the channel
+  // open like a slow page, then deliver its answer after the setting changes.
+  await browser.evaluate(`api.scripting.executeScript({ target: { tabId: activeTabId }, func: () => {
+    const runtime = (globalThis.browser || chrome).runtime;
+    const held = [];
+    function delay(message, sender, reply) {
+      if (message.type === 'GET_STRICT_COVERAGE') {
+        held.push(reply);
+        return true;
+      }
+      if (message.type === 'RELEASE_STRICT_TEST') {
+        runtime.onMessage.removeListener(delay);
+        for (const respond of held) respond({host:location.hostname, limited:true});
+        reply(held.length);
+      }
+    }
+    runtime.onMessage.addListener(delay);
+  }}).then(() => true)`);
   await click('#toggleStrictGuard');
   await wait('toggleStrictGuard.checked && !toggleStrictGuard.disabled && currentSettings.strictGuardDomains.includes("127.0.0.1")');
+  check(await browser.evaluate("strictGuardScope.textContent.includes('Reload the page')"),
+    'the saved selection does not claim to protect the already-open document');
   await browser.screenshot(path.join(temporary, 'strict-popup.png'));
+  await click('#toggleStrictGuard');
+  await wait('!toggleStrictGuard.checked && !toggleStrictGuard.disabled');
+  check(await browser.evaluate("api.tabs.sendMessage(activeTabId, {type:'RELEASE_STRICT_TEST'}, {frameId:0}).then(count => count > 0)"),
+    'a slow page did not prevent turning Strict mode off');
+  check(await browser.evaluate("!strictGuardScope.classList.contains('warning')"),
+    'late coverage results cannot restore an obsolete warning');
+  await click('#toggleStrictGuard');
+  await wait('toggleStrictGuard.checked && !toggleStrictGuard.disabled');
   await tryLinks('strict');
+
+  await browser.evaluate("navigator.serviceWorker.register('/guard/worker/sw.js').then(() => true)", home);
+  await wait("navigator.serviceWorker.getRegistration('/guard/worker/').then(reg => reg?.active?.state === 'activated')", home);
+  for (const mode of ['generated', 'cached']) {
+    const page = await browser.open(origin + '/guard/worker/' + mode);
+    try {
+      const info = await browser.evaluate(`({title:document.title, worker:!!navigator.serviceWorker.controller})`, page);
+      check(info.title === mode && info.worker && !requests.includes('/guard/worker/' + mode),
+        mode + ': service worker supplied the document without a network request');
+      await browser.front(page);
+      await browser.reload(popup);
+      await wait("!busy && toggleStrictGuard.checked && strictGuardScope.textContent.includes('Limited protection')");
+      check(await browser.evaluate("strictGuardScope.textContent.includes('service worker')"),
+        mode + ': popup warns that service worker coverage is limited');
+      if (mode === 'generated') await browser.screenshot(path.join(temporary, 'strict-worker-popup.png'));
+      await browser.evaluate(`(() => {
+        window.actions = [];
+        for (const type of ['click','submit']) document.addEventListener(type, event => {
+          if (event.isTrusted && event.defaultPrevented) window.actions.push(event.type);
+        });
+      })()`, page);
+      for (const selector of ['#help span', '#save', '#submit']) await click(selector, page);
+      check((await browser.evaluate('window.actions', page)).join() === 'click,click,submit',
+        mode + ': native new-tab, download and form actions were canceled');
+      await browser.evaluate(`(() => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['sample'], {type: 'text/csv'}));
+        link.download = 'sample-${mode}-generated.csv';
+        link.click();
+      })()`, page);
+      await clickFrameLinks(page, mode);
+      await click('#next', page);
+      await wait(`location.pathname === '/guard/next/${mode}'`, page);
+      check(requests.includes('/guard/next/' + mode), mode + ': normal same-tab links still work');
+      await browser.front(page);
+      await browser.reload(popup);
+      await wait("!busy && toggleStrictGuard.checked && strictGuardScope.textContent.includes('Also blocks')");
+      check(true, mode + ': the worker warning clears on a network document');
+    } finally { await browser.closePage(page); }
+  }
 
   const lists = await browser.open(await browser.evaluate('api.runtime.getURL("src/ui/lists/lists.html#listStrict")'));
   const row = '#listStrict tbody button';
@@ -147,6 +239,21 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
   await click(row, lists);
   await wait('!toggleStrictGuard.checked && togglePopups.checked && !toggleStrictGuard.disabled');
   await tryLinks('restored');
+  for (const mode of ['generated', 'cached']) {
+    check(!await helpOpened(mode, origin) && !await helpOpened(mode) && !requests.includes('/guard/help/' + mode) &&
+      !requests.some(url => url.startsWith('/guard/form/' + mode)), mode + ': no new tab or form request from the page or its frame');
+    check(!requests.includes('/guard/save/' + mode) && !(await fs.readdir(downloadDirectory)).some(file => file.includes('sample-' + mode)),
+      mode + ': no download request or partial file from the page or its frame');
+  }
+
+  // Same worker, same links and real clicks after the user removed Strict mode.
+  const ordinary = await browser.open(origin + '/guard/worker/generated');
+  try {
+    await click('#help', ordinary);
+    await click('#save', ordinary);
+    await waitForResult(async () => await helpOpened('generated', origin) && await saved('generated'), 'worker page after restoring standard mode');
+    check(true, 'standard mode leaves the worker page’s visible links and download usable');
+  } finally { await browser.closePage(ordinary); }
 
   const change = async message => {
     const result = await send(message);

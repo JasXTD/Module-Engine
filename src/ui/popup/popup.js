@@ -49,6 +49,7 @@ let currentSettings = null;
 let activeHostname = "";
 let activeTabId = null;
 let activeTabPrivate = false;
+let strictStatusFor = null;
 let pickerError = '';
 let busy = false;
 let lastError = "";
@@ -67,6 +68,33 @@ async function detectActiveTabDomain() {
   }
   currentDomainEl.textContent = activeHostname || "Browser / unsupported page";
   currentDomainEl.title = activeHostname;
+}
+
+// A slow page must never hold up the popup controls. Ask the top document
+// once per settings snapshot and ignore replies after a new snapshot arrives.
+async function showStrictCoverage(settings, strictScope, paused) {
+  if (strictStatusFor === settings) return;
+  strictStatusFor = settings;
+  const info = byId("strictGuardScope");
+  const inherited = strictScope && strictScope !== activeHostname;
+  function show(warning = "") {
+    const parent = inherited ? `Turning this off changes ${strictScope} and its subdomains` : "";
+    info.classList.toggle("warning", Boolean(warning));
+    info.textContent = paused ? "Inactive while protection is paused"
+      : [warning, parent].filter(Boolean).join(" ") || "Also blocks new tabs, windows and downloads from this page";
+  }
+  if (paused || !strictScope) return show();
+  show("Protection unconfirmed. Reload the page to apply Strict mode.");
+  if (activeTabId === null) return;
+  let result;
+  try {
+    result = await api.tabs.sendMessage(activeTabId, { type: "GET_STRICT_COVERAGE" }, { frameId: 0 });
+  } catch {
+    // Already-open pages, restricted tabs and a navigation can leave no receiver.
+    return;
+  }
+  if (settings !== currentSettings || result?.host !== activeHostname || typeof result.limited !== "boolean") return;
+  show(result.limited ? "Limited protection. A service worker may bypass the sandbox. Some tabs or downloads may still open." : "");
 }
 
 // The website theme belongs to Appearance, not protection: its switch follows
@@ -189,9 +217,7 @@ function renderUI() {
   byId("strictGuardRow").hidden = !popupScope;
   toggleStrictGuard.checked = Boolean(strictScope);
   toggleStrictGuard.disabled = busy || !settings.enabled || !popupScope || Boolean(scope);
-  byId("strictGuardScope").textContent = !settings.enabled || scope ? "Inactive while protection is paused"
-    : strictScope && strictScope !== activeHostname ? `Turning this off changes ${strictScope} and its subdomains`
-    : "Also blocks new tabs, windows and downloads from this page";
+  void showStrictCoverage(settings, strictScope, !settings.enabled || Boolean(scope));
   const customNetworkBlocks = BlockAdsNetwork.parse(settings.customNetworkFilters ?? "").some(rule => rule.action.type === "block");
   const anyFilters = Boolean(popupScope) || settings.cosmeticFiltering || promptsEnabled && !promptScope || settings.customBlockedDomains.length > 0 || customNetworkBlocks ||
     settings.rulesets.ads_ruleset || settings.rulesets.trackers_ruleset || settings.rulesets.community_ruleset || (settings.rulesets.threats_ruleset && threatStatus?.available);

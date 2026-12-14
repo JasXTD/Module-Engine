@@ -6,6 +6,20 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Local LLM translation and userscripts — 14 December 2026
+
+Before the fix, a passive listener in the source document received one connection when **Translate page once** ran in Chrome 159. After the fix, a messaging-enabled userscript in Chrome 159 and Edge 159 received the empty control connection on each test document and zero Translator connections. The tests covered a single pass, private page, selection, A to B and opt-in automatic translation. Closing the private tab while picking a range stopped the picker without sending a model request.
+
+The offline server tests also passed in Firefox 162 for a single pass, private page, selection, cancellation, navigation and opt-in automatic translation. The native userscript observer and A-to-B checks ran only in Chromium. The loopback HTTP server returned fixed replies. Chrome's separate built-in LLM availability check timed out. No live model or external site was used to test isolation. In-page results remain readable by scripts on the site.
+
+## Strict mode on service worker pages — 14 December 2026
+
+Before the change, Chrome opened a new tab and saved a sample CSV on two local Strict mode pages. A service worker generated one page and returned the other from Cache Storage. Both documents loaded without a request to the fixture server.
+
+The offline `--strict-guard-only` suite passed in Chrome 159 (62 checks), Edge 159 (62) and Firefox 162 (60). The fixtures exercised trusted clicks, a form with a named target, a detached download link, a cross-origin frame, and ordinary same-tab navigation. The popup showed limited protection on both worker pages. A delayed reply left controls usable and could not restore a warning after Strict mode was switched off. The visible link and download worked again under standard protection. These checks cover common page actions. They cannot establish that a service worker response received the browser sandbox.
+
+All 849 Node tests and 37 browser package checks passed. The full Chrome suite passed 858 checks on rerun. The first run stopped on the Appearance exception input after storage had updated. The focused Appearance suite passed all 30 checks without changes.
+
 ## Same-tab and Translator suites use the shared navigation check — 13 December 2026
 
 The same-tab redirect and Translator suites had their own copies of the navigation-error test, without `Inspected target navigated or closed`. Seven more of their waits read a page right after a reload or navigation with no tolerance at all. Each suite now reads such pages through one poll helper that uses the harness's `navigationContextError`. A read that lands while its page commits is read again, and any other error still fails at once. In the same-tab suite this covers the committed-document waits and the tab and popup reloads. In Translator it covers ten page navigations and four reloads. The same-tab suite still also retries `Not attached to an active page`, as it has since it was written. The extension is unchanged.

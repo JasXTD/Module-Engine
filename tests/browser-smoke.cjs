@@ -503,7 +503,37 @@ async function until(browser, expression, target) {
   throw new Error(`Condition timed out: ${expression}${lastError ? '\n' + lastError : ''}`);
 }
 
-module.exports = { chromium, firefox, navigationContextError };
+// Browser-owned switch in the disposable Chromium profile's extension details.
+function userScriptsToggle(browser) {
+  function locate(edge) {
+    function find(root, selector) {
+      const found = root.querySelector(selector);
+      if (found) return found;
+      for (const el of root.querySelectorAll('*')) {
+        const nested = el.shadowRoot && find(el.shadowRoot, selector);
+        if (nested) return nested;
+      }
+    }
+    let toggle;
+    if (edge) {
+      const section = find(document, 'access-section')?.shadowRoot;
+      if (!section) return null;
+      const row = [...section.querySelectorAll('standard-row')].find(row =>
+        row.querySelector('[slot="title"]')?.textContent.trim() === 'Allow User Scripts');
+      toggle = row?.querySelector('fluent-switch');
+    } else {
+      const details = document.querySelector('extensions-manager')?.shadowRoot.querySelector('extensions-detail-view');
+      toggle = details?.shadowRoot.querySelector('#allow-user-scripts');
+    }
+    if (!toggle) return null;
+    toggle.scrollIntoView({block:'center',behavior:'instant'});
+    const r = toggle.getBoundingClientRect();
+    return r.width ? {x:edge ? r.x+r.width/2 : r.right-24,y:r.y+r.height/2,checked:toggle.checked} : null;
+  }
+  return '(' + locate.toString() + ')(' + (browser === 'edge') + ')';
+}
+
+module.exports = { chromium, firefox, navigationContextError, userScriptsToggle };
 
 if (require.main === module) (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-verify-${browserName}-`));

@@ -363,7 +363,7 @@ test('a local server accepts only opted-in top documents and the exact saved mod
   assert((await h.send({...optIn,resumeSite:true})).ok,'an authorized site can resume after Restore');
   assert((await run()).error,'the page port is only for opted-in page translation');
   request.page = true;
-  for (const patch of [{frameId:3},{id:'other'},{origin:'null'},{documentLifecycle:'cached'},
+  for (const patch of [{frameId:3},{id:'other'},{origin:'null'},{documentLifecycle:'cached'},{userScriptWorldId:'test'},
     {url:'https://other.example/'},{tab:{...tab,incognito:true}}]) assert((await run({},patch)).error);
   for (const patch of [{from:'en'},{to:'de'},{page:false},{text:'a'.repeat(2401)},{text:''},{serverId:'stale'}]) {
     assert((await run(patch)).error);
@@ -452,21 +452,32 @@ test('Translate page once needs a popup click, consumes one document snapshot an
   const rule = {engine:'server',serverId:server.id,from:'auto',to:'en',origin,follow:false};
   const h = harness({translatorServer:server},5000,undefined,{translatorTabs:{1:rule}});
   await h.ready;
+  // A pending snapshot spans multiple event turns. The harness normally
+  // compresses every timeout to a single turn, including the 30s deadline.
+  Object.assign(h.context,{setTimeout,clearTimeout});
   const tab = h.state.tabs[1];
   tab.active = true;
   const page = {id:'test',url:tab.url,tab,frameId:0,documentId:'clicked'};
   const request = {type:'TRANSLATOR_ONCE',...rule,tabId:1,documentId:page.documentId,mode:'page'};
   const sent = [], calls = [];
-  let receive, disconnect;
-  h.api.tabs.connect = (id, details) => {
-    assert.equal(id,tab.id);
-    assert.equal(details.documentId,page.documentId);
-    assert.equal(details.name,'ME_TRANSLATE_ONCE');
-    return {
+  let receive, disconnect, accept;
+  h.api.runtime.onConnect = {
+    addListener(fn) { assert.equal(accept,undefined); accept=fn; },
+    removeListener(fn) { assert.equal(accept,fn); accept=undefined; }
+  };
+  h.api.scripting.executeScript = async ({target,world,args}) => {
+    assert.equal(target.tabId,tab.id);
+    assert.deepEqual([...target.documentIds],[page.documentId]);
+    assert.equal(world,'ISOLATED');
+    const [name,kind] = args;
+    assert.equal(kind,'once');
+    accept({
+      name, sender:page, disconnect(){ disconnect(); },
       onMessage:{addListener(fn){receive=fn;},removeListener(fn){if(receive===fn) receive=null;}},
       onDisconnect:{addListener(fn){disconnect=fn;}},
       postMessage(message){sent.push(clone(message));}
-    };
+    });
+    return [{result:true}];
   };
   h.context.fetch = async (url, init) => {
     calls.push({url,body:JSON.parse(init.body)});
@@ -482,6 +493,7 @@ test('Translate page once needs a popup click, consumes one document snapshot an
   tab.incognito = false;
   assert.equal(sent.length,0);
   assert((await h.send(request)).ok);
+  assert.equal(accept,undefined,'the port is single-use');
   assert.equal(sent.length,1);
   assert.doesNotMatch(JSON.stringify(sent),/127\.0\.0\.1/);
   await receive([['Hola'],['Hola']]);
@@ -533,6 +545,28 @@ test('Translate page once needs a popup click, consumes one document snapshot an
   assert(sent.at(-1).rateLimited);
   assert.deepEqual(sent.at(-2),{values:['bonjour']});
   disconnect();
+});
+
+test('revoking a manual choice while the document connects prevents the snapshot request', async () => {
+  const origin = 'https://www.example.com', server = {id:'test',address:'http://127.0.0.1:11434/v1',model:'one'};
+  const rule = {engine:'server',serverId:server.id,from:'auto',to:'en',origin,follow:false};
+  const h = harness({translatorServer:server},5000,undefined,{translatorTabs:{1:rule}});
+  await h.ready;
+  Object.assign(h.context,{setTimeout,clearTimeout});
+  const tab = h.state.tabs[1], documentId = 'pending';
+  const sender = {id:'test',url:tab.url,tab,frameId:0,documentId};
+  let accept, closed = false, posted = false;
+  const injected = Promise.withResolvers();
+  h.api.runtime.onConnect = {addListener(fn){accept=fn;}, removeListener(){accept=null;}};
+  h.api.scripting.executeScript = async ({args}) => { injected.resolve(args[0]); return [{result:true}]; };
+  const click = h.send({...rule,type:'TRANSLATOR_ONCE',tabId:1,documentId,mode:'page'});
+  const name = await injected.promise;
+  assert((await h.send({...rule,type:'TRANSLATOR_TAB',tabId:1,enabled:false})).ok);
+  accept({name,sender,disconnect(){closed=true;},postMessage(){posted=true;}});
+  assert.equal((await click).ok,false);
+  assert.equal(closed,true);
+  assert.equal(posted,false);
+  assert.equal(accept,null);
 });
 
 test('automatic translation limits are shared between tabs and survive a worker restart', async () => {
@@ -2065,16 +2099,21 @@ test('selected-site guard appends a browser sandbox without blocking media and f
 test('strict guard is opt-in, restricts only the selected site scope, and obeys both pauses', async () => {
   const h = harness({ popupBlockedDomains: ['example.test', 'other.test'] }); await h.ready;
   const policies = () => h.state.dynamic.filter(rule => rule.action.type === 'modifyHeaders');
+  const fallback = () => h.state.scripts.find(script => script.id === 'strict-guard');
   const strict = 'player.example.test';
   const setStrict = enabled => h.send({ type: 'SET_SITE_STRICT', domain: strict, enabled });
   const tokens = rule => rule.action.responseHeaders[0].value.split(' ');
   assert.deepEqual((await h.send({ type: 'GET_STATE' })).settings.strictGuardDomains, []);
+  assert.equal(fallback(), undefined);
   assert.equal(policies().length, 1);
   const standard = tokens(policies()[0]);
   const restricted = ['allow-popups', 'allow-popups-to-escape-sandbox', 'allow-downloads'];
   assert.ok(restricted.every(token => standard.includes(token)));
   assert.equal((await setStrict(true)).ok, true);
   assert.deepEqual(h.state.storage.strictGuardDomains, [strict]);
+  assert.deepEqual(fallback().matches, ['*://*.' + strict + '/*']);
+  assert.deepEqual([fallback().js, fallback().world, fallback().runAt, fallback().allFrames],
+    [['src/blocking/strict-guard.js'], 'ISOLATED', 'document_start', false]);
   assert.equal(policies().length, 2);
   const [ordinary, guarded] = policies();
   assert.deepEqual(ordinary.condition.excludedRequestDomains, [strict]);
@@ -2083,12 +2122,36 @@ test('strict guard is opt-in, restricts only the selected site scope, and obeys 
   assert.deepEqual(tokens(guarded), standard.filter(token => !restricted.includes(token)));
   await h.send({ type: 'SET_SITE_PAUSED', domain: 'paused.' + strict, paused: true });
   assert.ok(policies().every(rule => rule.condition.excludedRequestDomains.includes('paused.' + strict)));
+  assert.deepEqual(fallback().excludeMatches, ['*://*.paused.' + strict + '/*']);
   await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: false } }); assert.equal(policies().length, 0);
+  assert.equal(fallback(), undefined);
   await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: true } }); assert.equal(policies().length, 2);
+  assert.ok(fallback());
   assert.equal((await setStrict(false)).ok, true);
+  assert.equal(fallback(), undefined);
   assert.deepEqual(h.state.storage.strictGuardDomains, []);
   assert.deepEqual(tokens(policies()[0]), standard);
   assert.ok(h.state.storage.popupBlockedDomains.includes(strict));
+});
+
+test('strict frame backup follows the selected top site and targets only the requesting document', async () => {
+  const h = harness({ popupBlockedDomains: ['video.test', 'other.test'], strictGuardDomains: ['video.test'],
+    whitelistedDomains: ['paused.video.test'] });
+  await h.ready;
+  const ask = (site, frameId = 5, documentId = 'frame') =>
+    h.send({ type: 'GET_COSMETIC_STATE', installPopupGuard: true }, {
+      id: 'test', url: 'https://embed.test/info', frameId, documentId, tab: { id: 9, url: 'https://' + site + '/' }
+    });
+  assert.equal((await ask('www.video.test')).popupGuard, true);
+  const strict = () => h.state.executions.filter(call => call.files.includes('src/blocking/strict-guard.js'));
+  assert.deepEqual(strict(), [{ target: { tabId: 9, documentIds: ['frame'] }, files: ['src/blocking/strict-guard.js'], world: 'ISOLATED' }]);
+  await ask('paused.video.test');
+  await ask('other.test');
+  await ask('video.test', 0);
+  await ask('video.test', 5, '');
+  await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: false } });
+  await ask('video.test');
+  assert.equal(strict().length, 1, 'no duplicate top injection, guessed document, paused or standard-site injection');
 });
 
 test('Firefox guard rules and script registrations cover both DNS spellings and respect paused children', async () => {
@@ -2108,6 +2171,9 @@ test('Firefox guard rules and script registrations cover both DNS spellings and 
     assert.ok(h.state.dynamic.find(rule => rule.action.type === 'allowAllRequests').condition.requestDomains.includes(paused + suffix));
     assert.ok(h.state.dynamic.find(rule => rule.action.type === 'allow').condition.initiatorDomains.includes(paused + suffix));
     const script = h.state.scripts.find(script => script.id === 'popup-blocker');
+    const fallback = h.state.scripts.find(script => script.id === 'strict-guard');
+    assert.ok(fallback.matches.includes('*://*.' + strict + suffix + '/*'));
+    assert.ok(fallback.excludeMatches.includes('*://*.' + paused + suffix + '/*'));
     assert.ok(script.matches.includes('*://*.' + parent + suffix + '/*'));
     assert.ok(script.matches.includes('*://localhost' + suffix + '/*'));
     assert.ok(script.excludeMatches.includes('*://*.' + paused + suffix + '/*'));

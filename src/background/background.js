@@ -445,11 +445,14 @@ async function injectPopupFrame(sender, settings, active) {
   try {
     // Registered scripts cover matching frames at document_start. Targeting the
     // sending document also covers cross-origin children without following a navigation.
-    await api.scripting.executeScript({
-      target: { tabId: sender.tab.id, documentIds: [sender.documentId] },
-      files: ["src/blocking/popups.js"],
-      world: "MAIN"
-    });
+    const target = { tabId: sender.tab.id, documentIds: [sender.documentId] };
+    const injections = [api.scripting.executeScript({ target, files: ["src/blocking/popups.js"], world: "MAIN" })];
+    // Only the top document's selection applies to its children. Registering
+    // Strict in all matching frames would also affect unrelated embedding sites.
+    if (sender.frameId > 0 && settings.strictGuardDomains.some(domain => domainMatches(topHost, domain))) {
+      injections.push(api.scripting.executeScript({ target, files: ["src/blocking/strict-guard.js"], world: "ISOLATED" }));
+    }
+    await Promise.all(injections);
     return true;
   } catch (error) {
     // Restricted browser pages may reject injection; cosmetic filtering and
@@ -1536,18 +1539,24 @@ function makePageScripts(settings, data) {
       allFrames: true
     });
   }
-  if (settings.popupBlockedDomains.length) {
+  const addGuardScript = (domains, script) => {
+    if (!domains.length) return;
     scripts.push({
-      id: POPUP_SCRIPT_ID,
-      matches: settings.popupBlockedDomains.flatMap(guardPatterns),
-      excludeMatches: pausedWithin(settings.popupBlockedDomains).flatMap(guardPatterns),
-      js: ["src/blocking/popups.js"],
+      ...script,
+      matches: domains.flatMap(guardPatterns),
+      excludeMatches: pausedWithin(domains).flatMap(guardPatterns),
       css: [],
-      runAt: "document_start",
-      world: "MAIN",
-      allFrames: true
+      runAt: "document_start"
     });
-  }
+  };
+  addGuardScript(settings.popupBlockedDomains, {
+    id: POPUP_SCRIPT_ID, js: ["src/blocking/popups.js"], world: "MAIN", allFrames: true
+  });
+  // Service workers can supply a document without passing through the
+  // response-header rule. Start the independent guard before page scripts.
+  addGuardScript(settings.strictGuardDomains, {
+    id: "strict-guard", js: ["src/blocking/strict-guard.js"], world: "ISOLATED", allFrames: false
+  });
   if (settings.notificationPromptBlocking) {
     scripts.push({
       id: "notification-guard",
@@ -1973,12 +1982,7 @@ function updateTranslatorTab(id, change) {
   });
 }
 
-function translatorOrigin(url) {
-  try {
-    const parsed = new URL(url);
-    return ['https:', 'http:'].includes(parsed.protocol) ? parsed.origin : '';
-  } catch { return ''; }
-}
+const translatorOrigin = ModuleEngineTranslationServer.webOrigin;
 
 function validTranslationOptions({ engine, from, to, serverId }) {
   return (['browser', 'llm'].includes(engine) || (engine === 'server' && typeof serverId === 'string' &&
@@ -2008,7 +2012,8 @@ api.permissions?.onRemoved?.addListener(removed => {
 });
 
 function translatorPopup(sender) {
-  return sender.id === api.runtime.id && sender.url === api.runtime.getURL('src/ui/popup/popup.html') &&
+  return sender.id === api.runtime.id && sender.userScriptWorldId === undefined &&
+    sender.url === api.runtime.getURL('src/ui/popup/popup.html') &&
     (sender.frameId === undefined || sender.frameId === 0);
 }
 
@@ -2036,11 +2041,8 @@ async function saveTranslatorServer({ server, tabId, origin }, sender) {
   });
 }
 
-function translatorSender(sender) {
-  const id = sender?.tab?.id, origin = translatorOrigin(sender?.url);
-  return sender?.id === api.runtime.id && Number.isInteger(id) && id >= 0 && sender.frameId === 0 &&
-    origin && origin === translatorOrigin(sender.tab.url) && (!sender.origin || sender.origin === origin) &&
-    (!sender.documentLifecycle || sender.documentLifecycle === 'active');
+function translatorSenderOrigin(sender) {
+  return ModuleEngineTranslationServer.pageOrigin(api, sender);
 }
 
 // The popup chooses one document and one destination. A private reader
@@ -2048,8 +2050,8 @@ function translatorSender(sender) {
 const readerURL = api.runtime.getURL('src/ui/translator/reader.html');
 const readerJobs = new Map();
 async function snapshotRequest(message, sender) {
-  if (sender.id !== api.runtime.id) return { ok:false };
-  return queueTranslator(async () => {
+  if (sender.id !== api.runtime.id || sender.userScriptWorldId !== undefined) return { ok:false };
+  const result = await queueTranslator(async () => {
     if (message.type === 'TRANSLATOR_READER' && sender.url === readerURL &&
         sender.tab && !sender.tab.incognito && sender.frameId === 0) {
       const job = readerJobs.get(sender.tab.id);
@@ -2068,13 +2070,16 @@ async function snapshotRequest(message, sender) {
         choice.from !== from || choice.to !== to) return { ok:false };
     if (message.type === 'TRANSLATOR_ONCE') {
       if (mode !== 'page' || choice.follow || serverRequests.size >= serverConcurrency) return { ok:false };
-      connectPageOnce(tabId, documentId, choice);
-      return { ok:true };
+      return { choice };
     }
     const reader = await api.tabs.create({ url:readerURL, active:false });
     readerJobs.set(reader.id, { tabId, documentId, origin, mode, serverId, from, to, expires:Date.now() + 30000 });
     return { ok:true };
   });
+  if (!result.choice) return result;
+  // A suspended page must not hold up settings changes or revocation.
+  await connectPageOnce(message.tabId, message.documentId, result.choice);
+  return { ok:true };
 }
 
 // Bound in-place use across all tabs, including after worker suspension.
@@ -2116,8 +2121,9 @@ async function translateInPlace(id, origin, { serverId, from, to, text }, contro
 }
 
 async function translateOnServer(sender, request, controller) {
-  if (!translatorSender(sender) || sender.tab.incognito || request?.page !== true) return serverDenied;
-  return translateInPlace(sender.tab.id, translatorOrigin(sender.url), request, controller);
+  const origin = translatorSenderOrigin(sender);
+  if (!origin || sender.tab.incognito || request?.page !== true) return serverDenied;
+  return translateInPlace(sender.tab.id, origin, request, controller);
 }
 
 function validPageSnapshot(groups) {
@@ -2132,17 +2138,26 @@ function validPageSnapshot(groups) {
   return true;
 }
 
-// Only the worker opens this port. Consume one bounded snapshot before any
+// Only the selected isolated script gets this job. Consume one snapshot before any
 // model call. All splitting, deduplication and formatting retries use that
 // same input, so a page cannot feed the model new text through the replies.
-function connectPageOnce(tabId, documentId, choice) {
+async function connectPageOnce(tabId, documentId, choice) {
   const { origin, serverId, from, to } = choice;
-  const port = api.tabs.connect(tabId, { documentId, name:'ME_TRANSLATE_ONCE' });
-  const controller = new AbortController();
   const expires = Date.now() + 30000;
-  port.onDisconnect.addListener(() => { void api.runtime.lastError; controller.abort(); });
+  const port = await ModuleEngineTranslationServer.connectSnapshot(api, { tabId, documentId, origin, expires }, 'once');
+  if (translatorTabs[tabId] !== choice || translatorServer?.id !== serverId || Date.now() >= expires) {
+    port.disconnect();
+    throw new Error('Translation request expired.');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    port.onMessage.removeListener(receive);
+    port.disconnect();
+  }, expires - Date.now());
+  port.onDisconnect.addListener(() => { void api.runtime.lastError; clearTimeout(timer); controller.abort(); });
   async function receive(groups) {
     port.onMessage.removeListener(receive);
+    clearTimeout(timer);
     if (controller.signal.aborted) return;
     if (Date.now() >= expires || serverRequests.size >= serverConcurrency || !validPageSnapshot(groups)) {
       port.postMessage({ error:'Could not translate this snapshot. Open Module Engine and try again.' });
@@ -2180,13 +2195,14 @@ function connectPageOnce(tabId, documentId, choice) {
 // its HTTP request. Never hold the settings queue open during model inference.
 api.runtime.onConnect?.addListener(port => {
   if (port.name !== 'ME_TRANSLATE') return;
-  if (!translatorSender(port.sender) || port.sender.tab.incognito) { port.disconnect(); return; }
+  const origin = translatorSenderOrigin(port.sender);
+  if (!origin || port.sender.tab.incognito) { port.disconnect(); return; }
   let controller;
   port.onDisconnect.addListener(() => controller?.abort());
   port.onMessage.addListener(async request => {
     if (controller || serverRequests.size >= serverConcurrency) { controller?.abort(); port.disconnect(); return; }
     controller = new AbortController();
-    serverRequests.set(controller, translatorOrigin(port.sender.url));
+    serverRequests.set(controller, origin);
     let response;
     try { response = await translateOnServer(port.sender, request, controller); }
     catch (error) { response = { error:ModuleEngineTranslationServer.describe(error) }; }
@@ -2200,8 +2216,8 @@ async function rememberTranslator(message, sender) {
   if (message.type === 'TRANSLATOR_STOP') {
     // The on-page Restore button can stop automatic translation for its own
     // top document. It cannot opt in, select a tab or set model options.
-    const id = sender.tab?.id, origin = translatorOrigin(sender.url);
-    if (!translatorSender(sender)) return false;
+    const id = sender.tab?.id, origin = translatorSenderOrigin(sender);
+    if (!origin) return false;
     await updateTranslatorTab(id, current => {
       const active = current || siteTranslation(origin, sender.tab);
       return active?.origin === origin && active.follow ? { ...active, follow:false } : current;
@@ -2512,10 +2528,11 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "GET_TRANSLATOR_SETTINGS") {
-    if (!translatorSender(sender)) { sendResponse({ ok: false }); return false; }
+    const origin = translatorSenderOrigin(sender);
+    if (!origin) { sendResponse({ ok: false }); return false; }
     const keys = message.serverId ? ["showTranslationNotifications", "translatorSites", "translatorServer"] : ["showTranslationNotifications"];
     api.storage.local.get(keys).then(saved => {
-      const site = !sender.tab.incognito && saved.translatorSites?.[translatorOrigin(sender.url)];
+      const site = !sender.tab.incognito && saved.translatorSites?.[origin];
       sendResponse({ ok: true, notifications: saved.showTranslationNotifications !== false,
         serverValid: Boolean(message.serverId && saved.translatorServer?.id === message.serverId),
         autoValid: Boolean(site?.serverAuto && site.serverId === message.serverId && site.from === message.from && site.to === message.to) });

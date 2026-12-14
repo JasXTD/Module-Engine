@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
-const { chromium, navigationContextError } = require('./browser-smoke.cjs');
+const { chromium, navigationContextError, userScriptsToggle } = require('./browser-smoke.cjs');
 const { runCompatibility, files, scriptSource } = require('./userscripts-compatibility.cjs');
 const { fixtureHandler } = require('./userscripts-network-fixtures.cjs');
 const { runAssetsAndNetwork } = require('./userscripts-assets-network.cjs');
@@ -172,9 +172,7 @@ function gmFloodFixture() {
       }
       await b.send('Target.activateTarget', { targetId: details.id });
       await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))', details);
-      const expression = browserName === 'edge'
-        ? "(()=>{function find(root,selector){const found=root.querySelector(selector);if(found)return found;for(const e of root.querySelectorAll('*')){if(e.shadowRoot){const result=find(e.shadowRoot,selector);if(result)return result;}}return null;}const section=find(document,'access-section');if(!section?.shadowRoot)return null;const row=[...section.shadowRoot.querySelectorAll('standard-row')].find(row=>row.querySelector('[slot=\"title\"]')?.textContent.trim()==='Allow User Scripts');const t=row?.querySelector('fluent-switch');if(!t)return null;t.scrollIntoView({block:'center',behavior:'instant'});const r=t.getBoundingClientRect();return r.width?{x:r.x+r.width/2,y:r.y+r.height/2,checked:t.checked}:null;})()"
-        : "(()=>{const d=document.querySelector('extensions-manager')?.shadowRoot.querySelector('extensions-detail-view');const t=d?.shadowRoot.querySelector('#allow-user-scripts');if(!t)return null;t.scrollIntoView({block:'center',behavior:'instant'});const r=t.getBoundingClientRect();return {x:r.right-24,y:r.y+r.height/2};})()";
+      const expression = userScriptsToggle(browserName);
       const point = await until(expression, details);
       await b.clickAt(point.x, point.y, details);
       const toggle = { before: point, after: await b.evaluate(expression, details) };

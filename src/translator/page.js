@@ -167,10 +167,7 @@
 
   function disable() {
     stopFollowing();
-    if (globalThis.chrome?.runtime?.id) {
-      chrome.runtime.onMessage.removeListener(onPreferenceChange);
-      chrome.runtime.onConnect.removeListener(readForExtension);
-    }
+    if (globalThis.chrome?.runtime?.id) chrome.runtime.onMessage.removeListener(onPreferenceChange);
     listeners?.abort();
     listeners = null;
     options = {};
@@ -336,67 +333,53 @@
     return { parts, sample, limited };
   }
 
-  // A worker-opened port is pinned to this document. Only the popup can
-  // request it. The private reader has a separate, input-only channel.
-  function readForExtension(port) {
-    if (port.name === 'ME_TRANSLATE_ONCE') {
-      if (port.sender?.id !== chrome.runtime.id || port.sender.tab || window !== window.top) {
+  // Called only by a document-targeted injection into this isolated world.
+  // Wait for the worker or private reader to verify the port before collecting.
+  function connectSnapshot(name, kind) {
+    if (!alive() || window !== window.top || !['once','reader'].includes(kind)) return false;
+    const port = chrome.runtime.connect({ name });
+    function begin({ mode, origin, serverId, from, to }) {
+      port.onMessage.removeListener(begin);
+      if (!alive() || picking || operation || options.engine !== 'server' || !serverId ||
+          options.serverId !== serverId || origin !== location.origin || options.from !== from ||
+          options.to !== to || (kind === 'once' ? follow : !['selection','range','page'].includes(mode))) {
         port.disconnect();
         return;
       }
-      function begin({ origin, serverId, from, to }) {
-        port.onMessage.removeListener(begin);
-        if (!alive() || follow || operation || picking || origin !== location.origin ||
-            options.engine !== 'server' || !serverId || options.serverId !== serverId ||
-            options.from !== from || options.to !== to) {
-          port.disconnect();
-          return;
-        }
-        void start(null, undefined, port);
-      }
-      port.onMessage.addListener(begin);
-      return;
+      if (kind === 'once') void start(null, undefined, port);
+      else void readForReader(port, mode);
     }
-    if (port.name !== 'ME_TRANSLATION_READER') return;
-    if (port.sender?.id !== chrome.runtime.id || port.sender.url !== chrome.runtime.getURL('src/ui/translator/reader.html')) {
-      port.disconnect();
-      return;
-    }
+    port.onMessage.addListener(begin);
+    return true;
+  }
+
+  async function readForReader(port, mode) {
     const controller = new AbortController();
-    let started = false, pick;
+    let pick;
     port.onDisconnect.addListener(() => {
       controller.abort();
       if (pick && privateRange === pick) dismiss();
     });
-    port.onMessage.addListener(async ({ mode, origin, serverId, from, to }) => {
-      if (started || !alive() || options.engine !== 'server' || !serverId || options.serverId !== serverId ||
-          origin !== location.origin || options.from !== from || options.to !== to || picking || operation ||
-          !['selection','range','page'].includes(mode)) {
-        port.disconnect();
-        return;
-      }
-      started = true;
-      const original = options;
-      let reply;
-      try {
-        let range = mode === 'selection' ? selection() : null;
-        if (mode === 'range') {
-          dismiss();
-          picking = true;
-          show();
-          panel.status('Click the first paragraph (A). Press Escape to cancel.');
-          range = await new Promise(resolve => { privateRange = pick = resolve; });
-          if (!range) {
-            if (!controller.signal.aborted) port.postMessage({ cancelled:true });
-            return;
-          }
+    const original = options;
+    let reply;
+    try {
+      let range = mode === 'selection' ? selection() : null;
+      if (mode === 'range') {
+        dismiss();
+        picking = true;
+        show();
+        panel.status('Click the first paragraph (A). Press Escape to cancel.');
+        range = await new Promise(resolve => { privateRange = pick = resolve; });
+        if (!range) {
+          if (!controller.signal.aborted) port.postMessage({ cancelled:true });
+          return;
         }
-        if (!range && mode !== 'page') throw new TranslationError('Select readable page text and try again.');
-        const { sample, limited } = await collect(range, controller.signal, { snapshot:true });
-        reply = original === options ? { text:sample, limited } : { cancelled:true };
-      } catch (error) { reply = { error:describe(error) }; }
-      if (!controller.signal.aborted) port.postMessage(reply);
-    });
+      }
+      if (!range && mode !== 'page') throw new TranslationError('Select readable page text and try again.');
+      const { sample, limited } = await collect(range, controller.signal, { snapshot:true });
+      reply = original === options ? { text:sample, limited } : { cancelled:true };
+    } catch (error) { reply = { error:describe(error) }; }
+    if (!controller.signal.aborted) port.postMessage(reply);
   }
 
   function isInline(el) {
@@ -681,7 +664,6 @@
   function enable() {
     if (listeners) return;
     chrome.runtime.onMessage.addListener(onPreferenceChange);
-    chrome.runtime.onConnect.addListener(readForExtension);
     listeners = new AbortController();
     const opts = { capture: true, signal: listeners.signal };
     window.addEventListener('pointerdown', onDown, opts);
@@ -732,5 +714,5 @@
       selection: Boolean(listeners && selection()), follow, ...options
     };
   }
-  globalThis.ModuleEngineTranslator = Object.freeze({ run });
+  globalThis.ModuleEngineTranslator = Object.freeze({ run, connectSnapshot });
 })();

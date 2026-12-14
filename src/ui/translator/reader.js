@@ -11,9 +11,13 @@
   stop.addEventListener('click', cancel);
   window.addEventListener('pagehide', cancel, { once:true });
 
-  function read(job) {
+  async function read(job) {
+    const port = await connector.connectSnapshot(api, job, 'reader', signal);
+    if (signal.aborted) {
+      port.disconnect();
+      signal.throwIfAborted();
+    }
     return new Promise(resolve => {
-      const port = api.tabs.connect(job.tabId, { documentId:job.documentId, name:'ME_TRANSLATION_READER' });
       const finish = message => {
         signal.removeEventListener('abort', abort);
         port.disconnect();
