@@ -28,6 +28,8 @@ If you choose **Always translate this site** or **Auto-translate this site with 
 
 Settings, custom filters, userscript source, cached dependencies, script values and activity records are stored locally in the browser. Both the Log and network capture exclude private-tab observations. Optional network capture is off by default and records bounded request metadata, such as URLs, timing and errors. It does not capture request headers or bodies.
 
+In Chrome and Edge store builds, opening the toolbar popup checks the current tab’s rule matches. The Log records the current site's hostname, tab ID, time, rule ID and blocking list. Detailed logging is a separate option that starts off. If enabled, it records client-blocked URLs, request types and initiating sites from regular tabs for this browser session. Credentials, query strings and fragments are removed, but paths may contain private information. These optional URL observations are excluded from MCP activity logs. The Log holds up to 1,000 entries locally. Turn off Detailed logging to stop new observations and use Clear log to remove existing entries.
+
 ## Downloads and userscripts
 
 Enabled ad-list updates contact the project’s GitHub feed once per browser launch or extension reload, or when you select **Check for updates**. Requests omit cookies and the referrer. The maintainer’s push hook contacts the list publishers. Script installation and enabled update checks contact the script's configured hosts. Preparing dependencies downloads the resources named by the script. These hosts receive normal connection information, including your IP address. The extension's list updates, script update checks and dependency downloads omit cookies and referrer information.

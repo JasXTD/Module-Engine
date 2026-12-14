@@ -29,7 +29,7 @@
       <header class="page-head">
         <div>
           <h1>Log</h1>
-          <p class="muted">Recent blocks and extension events on this computer: up to 1,000 entries, cleared when the browser closes. Nothing is sent anywhere.</p>
+          <p class="muted">The last 1,000 entries stay on this computer and clear when the browser closes.</p>
         </div>
         <div class="actions">
           <label class="check"><input type="checkbox" id="liveToggle" checked /> Live update</label>
@@ -41,7 +41,16 @@
       <p id="notice" class="notice" role="status" hidden></p>
       <p id="actionNotice" class="notice" role="status" hidden></p>
 
-      <section class="card">
+      <section class="card" id="ruleLogging" hidden>
+        <h2>Rule matches</h2>
+        <p class="muted">Open Module Engine from the toolbar on a website to check that tab. <strong>Blocked</strong> rows show the rule and list that matched. The browser leaves out the request URL.</p>
+        <div id="clientLogging" hidden>
+          <label class="check"><input type="checkbox" id="detailsToggle" aria-describedby="detailsHelp" /> Detailed logging</label>
+          <p class="muted" id="detailsHelp">Record client-blocked URLs from regular tabs for this browser session. <strong>Client</strong> rows can come from other blockers. Query strings are removed, but paths may contain private information.</p>
+        </div>
+      </section>
+
+      <section class="card" id="blockedServers">
         <h2>Blocked servers <span id="summaryCount" class="muted"></span></h2>
         <div class="table-wrap">
           <table id="summaryTable">
@@ -55,9 +64,10 @@
       <section class="card">
         <div class="toolbar">
           <h2>All entries <span id="entryCount" class="muted"></span></h2>
-          <select id="kindFilter" aria-label="Entry kind">
-            <option value="">All kinds</option>
+          <select id="kindFilter" aria-label="Entry type">
+            <option value="">All types</option>
             <option value="blocked">Blocked</option>
+            <option value="client" hidden>Client blocks</option>
             <option value="event">Events</option>
             <option value="error">Errors</option>
           </select>
@@ -65,7 +75,7 @@
         </div>
         <div class="table-wrap">
           <table id="entryTable">
-            <thead><tr><th>Time</th><th>Kind</th><th>Site</th><th>Details</th><th>Layer</th></tr></thead>
+            <thead><tr><th>Time</th><th>Type</th><th>Site</th><th>Details</th><th>Layer</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

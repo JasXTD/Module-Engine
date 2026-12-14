@@ -32,10 +32,14 @@ td.time, td.count { color: var(--text-2); font-family: var(--mono); font-size: 1
 #summaryTable th:nth-child(2) { width: 72px; }
 #summaryTable th:nth-child(3) { width: 140px; }
 #summaryTable th:nth-child(5) { width: 190px; }
-/* Kind: the word after a dot of its colour. The dot is drawn by CSS, so the cell stays plain text. */
+#clientLogging { margin-top: 14px; }
+#clientLogging .check { font-weight: 600; }
+#detailsHelp { margin: 4px 0 0; }
+/* Draw the dot with CSS so the type stays plain text. */
 .kind { font-weight: 600; white-space: nowrap; }
 .kind::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 0; background: currentColor; border-radius: 50%; vertical-align: middle; }
 .kind-blocked { color: var(--accent-text); }
+.kind-client { color: var(--warn); }
 .kind-event { color: var(--text); }
 .kind-error { color: var(--danger); }
 .path { display: block; margin-top: 2px; color: var(--text-2); font-family: var(--mono); font-size: 12px; }

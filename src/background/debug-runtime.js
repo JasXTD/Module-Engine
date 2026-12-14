@@ -199,7 +199,8 @@
       }
       if (name === 'module_engine_get_logs') {
         const kind = args.kind || 'all', limit = args.limit || 50, entries = [];
-        if (kind !== 'userscript' && !args.scriptId) for (const entry of (await activity()).slice(-100)) {
+        // A logs grant does not authorize the Log page's optional client URLs.
+        if (kind !== 'userscript' && !args.scriptId) for (const entry of (await activity()).filter(row => row.kind !== 'client').slice(-100)) {
           // Field names follow background.js's activity log: blocked requests and
           // closed pop-ups record the server as host, plus a query-free path.
           const item = { kind: 'activity', time: entry.time, event: text(entry.kind, 32), message: text(entry.message),

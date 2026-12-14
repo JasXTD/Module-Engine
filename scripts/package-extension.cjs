@@ -14,6 +14,10 @@
      from that address. The archives are deterministic: the same source gives
      the same bytes.
 
+   node scripts/package-extension.cjs unpacked [--out <new folder>]
+     Creates dist/v<version>/chrome-unpacked for local Chrome and Edge testing
+     with blocked-request logging. Never replaces an existing folder.
+
    node scripts/package-extension.cjs version <x.y.z>
      Sets manifest.json's version, which must be higher than the current one.
 
@@ -132,14 +136,14 @@ function checkReferences(manifest, files) {
   if (missing.length) throw new Error(`The manifest names files that are not packaged: ${[...new Set(missing)].join(', ')}`);
 }
 
-// Store manifests keep only their browser's keys and supported permissions.
+// Keep only the selected browser's keys and supported permissions.
 function manifestFor(target, manifest, firefoxUpdateUrl) {
   const copy = JSON.parse(JSON.stringify(manifest));
-  if (target === 'chromium') {
+  if (target === 'chromium' || target === 'chromium-unpacked') {
     delete copy.browser_specific_settings;
     delete copy.background.scripts;
     // Our feedback consumer is onRuleMatchedDebug, available only unpacked.
-    copy.permissions = copy.permissions.filter(permission => permission !== 'declarativeNetRequestFeedback');
+    if (target === 'chromium') copy.permissions = copy.permissions.filter(permission => permission !== 'declarativeNetRequestFeedback');
     // Blocking webRequest listeners are used only by the Firefox helpers.
     if (copy.optional_permissions) copy.optional_permissions = copy.optional_permissions.filter(permission => permission !== 'webRequestBlocking');
   } else {
@@ -153,21 +157,36 @@ function manifestFor(target, manifest, firefoxUpdateUrl) {
   return copy;
 }
 
-function build(args) {
-  const out = path.resolve(option(args, '--out') || path.join(root, 'dist'));
+function build(args, unpacked) {
   const updateUrl = option(args, '--firefox-update-url');
   const manifest = readManifest();
   versionParts(manifest.version);
+  const out = path.resolve(option(args, '--out') || path.join(root, 'dist', unpacked ? `v${manifest.version}/chrome-unpacked` : ''));
   // Check each listed input and its parents for links on every build.
   delete require.cache[require.resolve('./extension-files.cjs')];
   const { files } = require('./extension-files.cjs');
   if (!files.includes('manifest.json')) throw new Error('The inventory has no manifest.json.');
-  const results = [];
-  for (const target of ['chromium', 'firefox']) {
+  function entriesFor(target) {
     const targetManifest = manifestFor(target, manifest, updateUrl);
     checkReferences(targetManifest, files);
-    const entries = files.map(file => ({ name: file, data: file === 'manifest.json'
+    return files.map(file => ({ name: file, data: file === 'manifest.json'
       ? Buffer.from(JSON.stringify(targetManifest, null, 2) + '\n') : fs.readFileSync(path.join(root, file)) }));
+  }
+  if (unpacked) {
+    if (updateUrl) throw new Error('--firefox-update-url cannot be used with unpacked Chromium.');
+    const entries = entriesFor('chromium-unpacked');
+    if (!fs.mkdirSync(out, { recursive: true })) throw new Error(`${out} already exists. Choose a new folder with --out.`);
+    for (const { name, data } of entries) {
+      const file = path.join(out, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data, { flag: 'wx' });
+    }
+    console.log(`Load unpacked in Chrome or Edge from ${out}`);
+    return;
+  }
+  const results = [];
+  for (const target of ['chromium', 'firefox']) {
+    const entries = entriesFor(target);
     const name = `module-engine-${manifest.version}-${target}.zip`, archive = zip(entries);
     results.push({ name, archive, sha256: crypto.createHash('sha256').update(archive).digest('hex'), files: entries.length });
   }
@@ -227,9 +246,9 @@ module.exports = { zip, unzip, crc32, compareVersions, manifestFor, checkReferen
 if (require.main === module) {
   try {
     const [command, ...args] = process.argv.slice(2);
-    if (command === 'build') build(args);
+    if (command === 'build' || command === 'unpacked') build(args, command === 'unpacked');
     else if (command === 'version') setVersion(args);
     else if (command === 'firefox-update') firefoxUpdate(args);
-    else throw new Error('Use build, version or firefox-update. See the comment at the top of this file.');
+    else throw new Error('Use build, unpacked, version or firefox-update. See the comment at the top of this file.');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

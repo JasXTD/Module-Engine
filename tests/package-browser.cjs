@@ -24,6 +24,80 @@ const pause = milliseconds => new Promise(resolve => setTimeout(resolve, millise
 const UPDATE_URL = 'https://raw.githubusercontent.com/owner/Module-Engine/main/updates/firefox/updates.json';
 const listed = process.argv.includes('--listed');
 
+async function verifyStoreLog(browser, send, until, check, temporary) {
+  const log = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/log/log.html')"));
+  const ui = expression => browser.evaluate(expression, log);
+  await until('the store build Log', () => ui("!!document.querySelector('#entryCount').textContent"));
+  check(await ui(`document.querySelector('#entryTable th:nth-child(2)').textContent === 'Type' &&
+    document.querySelector('#kindFilter option').textContent === 'All types' &&
+    !!document.querySelector('#entryTable .kind-event') && !document.querySelector('#ruleLogging').hidden &&
+    document.querySelector('#blockedServers').hidden && !document.querySelector('#detailsToggle').checked`),
+    'the store Log offers tab rule checks and detailed logging starts off');
+  const reads = async () => (await send({ type: 'GET_LOG' })).entries;
+  const toggle = async enabled => {
+    await browser.front(log);
+    const point = await ui(`(() => { const box = document.getElementById('detailsToggle');
+      box.scrollIntoView({block:'center'}); const r = box.getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]; })()`);
+    await browser.clickAt(...point, log);
+    await until('detailed logging ' + enabled, async () => (await send({type:'GET_LOG'})).detailsEnabled === enabled);
+  };
+  const requests = [];
+  const fixture = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.writeHead(200, { 'Content-Type':'text/html', 'Access-Control-Allow-Origin':'*', 'Cache-Control':'no-store' });
+    res.end('<!doctype html><title>Store log fixture</title>');
+  });
+  fixture.listen(0, '127.0.0.1'); await once(fixture, 'listening');
+  try {
+    const port = fixture.address().port, url = 'http://127.0.0.1:' + port + '/';
+    const page = await browser.open(url);
+    const fetchLocal = name => browser.evaluate(`fetch('http://localhost:${port}/${name}').then(r => r.status, () => false)`, page);
+    check(await fetchLocal('allowed') === 200 && requests.includes('/allowed'), 'the local server is reachable before blocking');
+    check((await send({ type: 'ADD_CUSTOM_DOMAIN', domain: 'localhost' })).ok, 'the custom block is installed');
+    check(await fetchLocal('before') === false && !requests.includes('/before'), 'blocking works with detailed logging off');
+    await toggle(true);
+    check(await fetchLocal('during?secret=1') === false && !requests.some(name => name.startsWith('/during')),
+      'capture preserves blocking');
+    await browser.front(log);
+    await until('client entry through Live update', () => ui("!!document.querySelector('#entryTable .kind-client')"));
+    const client = (await reads()).filter(entry => entry.kind === 'client');
+    check(client.length === 1 && client[0].url === 'http://localhost:' + port + '/during' &&
+      client[0].type === 'xmlhttprequest' && !client[0].layer && !client[0].ruleId &&
+      !JSON.stringify(client).includes('secret') && await ui("document.querySelector('#entryTable').innerText.includes('Source unknown')"),
+      'client blocks have redacted URLs, no ownership and no pre-opt-in entries');
+    await toggle(false);
+    check(await fetchLocal('after') === false && !requests.includes('/after'), 'turning off logging keeps blocking active');
+    // The deny proxy prevents all external traffic even if the bundled rule fails.
+    await browser.evaluate("fetch('https://doubleclick.net/fixture.js', {mode:'no-cors'}).catch(() => null)", page);
+    // Run the real toolbar action to grant activeTab on the fixture. The
+    // browser-level tab target differs from its renderer page target.
+    await browser.front(page);
+    const { targetInfos } = await browser.send('Target.getTargets', { filter: [{type:'tab'}, {exclude:true}] });
+    const tab = targetInfos.find(info => info.url === url);
+    await browser.send('Extensions.triggerAction', { id: browser.id, targetId: tab.targetId });
+    await until('the toolbar to import rule matches', async () => (await reads()).filter(e => e.kind === 'blocked').length >= 4, 10000);
+    const confirmed = (await reads()).filter(e => e.kind === 'blocked');
+    check(confirmed.length === 4 && confirmed.every(e => e.tabSite === '127.0.0.1' && Number.isInteger(e.ruleId) && !e.host && !e.url && !e.path) &&
+      confirmed.filter(e => e.rulesetId === '_dynamic' && e.layer === 'Custom block').length === 3 &&
+      confirmed.some(e => e.rulesetId === 'ads_ruleset' && e.layer === 'Ads') && (await reads()).filter(e=>e.kind==='client').length === 1,
+      'the toolbar imports both native blocking layers without attaching observed URLs');
+    await browser.front(log);
+    await until('confirmed rules displayed', () => ui("document.querySelectorAll('#entryTable .kind-blocked').length === 4"));
+    check(await ui(`document.querySelector('#blockedServers').hidden && !document.querySelector('#summaryTable button') &&
+      document.querySelector('#entryTable').innerText.includes('Rule #1')`), 'rule IDs are visible with no inferred server or Allow control');
+    for (const width of [1180, 380]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {width, height:900, deviceScaleFactor:1, mobile:false}, log);
+      await ui('window.scrollTo(0,0)');
+      check(await ui('document.documentElement.scrollWidth <= innerWidth'), 'the store Log fits a ' + width + 'px viewport');
+      const shot = await browser.send('Page.captureScreenshot', { format: 'png' }, log);
+      await fs.writeFile(path.join(temporary, 'store-log-' + width + '.png'), Buffer.from(shot.data, 'base64'));
+    }
+    check(await ui(`(() => { const filter=document.getElementById('kindFilter'); filter.value='client';
+      filter.dispatchEvent(new Event('change')); return document.querySelectorAll('#entryTable tbody tr').length===1 &&
+      !!document.querySelector('#entryTable .kind-client'); })()`), 'the Client blocks filter separates unverified requests');
+  } finally { fixture.close(); }
+}
+
 (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-package-${browserName}-`));
   const dist = path.join(temporary, 'dist'), extension = path.join(temporary, 'extension');
@@ -86,6 +160,7 @@ const listed = process.argv.includes('--listed');
     check(JSON.stringify(enabled) === JSON.stringify(['ads_ruleset', 'community_ruleset', 'trackers_ruleset']), 'a new profile enables the ad, tracker and community rulesets, with Reported Threats off');
     const match = await browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url: 'https://doubleclick.net/test.js', type: 'script', initiator: 'https://fixture.example' })})`);
     check(match.matchedRules.length > 0, 'packaged rules block a bundled ad host');
+    if (target === 'chromium') await verifyStoreLog(browser, send, until, check, temporary);
     check(state.communityStatus.lists.length === 3 && state.communityStatus.source === 'bundled', 'the packaged list description is readable');
     const lists = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/lists/lists.html')"));
     await until('Rules page', () => browser.evaluate("Boolean(settings) && document.getElementById('filterListsStatus').textContent.includes('bundled with this version')", lists));

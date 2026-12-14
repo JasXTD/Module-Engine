@@ -1,11 +1,15 @@
-/* Module Engine Log page: a read-only view of the background's session log.
+/* Module Engine Log page and session-local capture controls.
  * Entries contain page-controlled URLs, so they are only ever set as text. */
 "use strict";
 const api = typeof browser !== "undefined" ? browser : chrome;
 const byId = id => document.getElementById(id);
-const KIND_LABELS = { blocked: "Blocked", event: "Event", error: "Error" };
+const KIND_LABELS = { blocked: "Blocked", client: "Client", event: "Event", error: "Error" };
 let entries = [];
 let allowedDomains = [];
+let blockLogging = false;
+let tabRuleLogging = false;
+let detailsEnabled = false;
+let revision = 0;
 let loading = false;
 const isAllowed = host => allowedDomains.some(domain => BlockAds.domainMatches(host, domain));
 
@@ -42,14 +46,21 @@ function showNotice(text, isError = false, id = "notice") {
 }
 
 function render() {
-  const kind = byId("kindFilter").value;
+  const filter = byId("kindFilter");
+  const anyBlocked = entries.some(entry => entry.kind === "blocked" && entry.host);
+  byId("blockedServers").hidden = !blockLogging && !anyBlocked;
+  filter.querySelector('[value="blocked"]').hidden = !blockLogging && !tabRuleLogging && !anyBlocked;
+  filter.querySelector('[value="client"]').hidden = !detailsEnabled && !entries.some(entry => entry.kind === "client");
+  if (filter.selectedOptions[0]?.hidden) filter.value = "";
+  const kind = filter.value;
   const text = byId("textFilter").value.trim().toLowerCase();
-  const matchesText = entry => !text || [entry.site, entry.host, entry.path, entry.message, entry.layer]
+  const matchesText = entry => !text || [entry.site, entry.tabSite, entry.host, entry.path, entry.message, entry.layer,
+    entry.url, entry.type, entry.ruleId, entry.rulesetId, entry.tabId, entry.error]
     .some(value => String(value || "").toLowerCase().includes(text));
 
   const servers = new Map();
   for (const entry of entries) {
-    if (entry.kind !== "blocked" || !matchesText(entry)) continue;
+    if (entry.kind !== "blocked" || !entry.host || !matchesText(entry)) continue;
     const item = servers.get(entry.host) || { host: entry.host, count: 0, layers: new Set(), sites: new Set() };
     item.count++;
     item.layers.add(entry.layer);
@@ -90,7 +101,6 @@ function render() {
     summary.append(row);
   }
   byId("summaryCount").textContent = servers.size ? `(${servers.size})` : "";
-  const anyBlocked = entries.some(entry => entry.kind === "blocked");
   byId("summaryEmpty").textContent = anyBlocked ? "No blocked servers match the filter." : "No blocked requests recorded yet.";
   byId("summaryEmpty").hidden = servers.size > 0;
 
@@ -102,21 +112,29 @@ function render() {
     const row = document.createElement("tr");
     addCell(row, timeLabel(entry.time), "time").title = new Date(entry.time).toLocaleString();
     addCell(row, KIND_LABELS[entry.kind] || String(entry.kind), `kind kind-${entry.kind}`);
-    addCell(row, entry.site || "", "site");
-    const details = addCell(row, entry.kind === "blocked" ? entry.host : entry.message || "", "details");
-    if (entry.kind === "blocked") {
-      // The path, then the request type as a tag.
+    const site = addCell(row, entry.site || entry.tabSite || "", "site");
+    if (entry.tabSite) site.title = `Tab ${entry.tabId} when checked · ${entry.tabSite}`;
+    const details = addCell(row, entry.kind === "blocked" ? entry.host || "" : entry.message || "", "details");
+    if (entry.kind === "client") {
+      details.textContent = entry.url;
+      details.append(" ", tag(entry.type || "request", "tag-type"));
+      details.title = entry.error;
+    } else if (entry.kind === "blocked" && !entry.host) {
+      details.textContent = `Rule #${entry.ruleId}`;
+      details.title = entry.rulesetId;
+    } else if (entry.kind === "blocked") {
       const path = document.createElement("span");
       path.className = "path";
       path.append(entry.path || "", " ", tag(entry.type || "request", "tag-type"));
+      if (entry.ruleId) path.append(` · Rule #${entry.ruleId}`);
       details.append(path);
     }
-    const layer = addCell(row, "", "layer");
+    const layer = addCell(row, entry.kind === "client" ? "Source unknown" : "", "layer");
     if (entry.layer) layer.append(layerTag(entry.layer));
     body.append(row);
   }
   byId("entryCount").textContent = filtered ? `(${shown.length} of ${entries.length})` : `(${entries.length})`;
-  byId("entryEmpty").textContent = entries.length ? "No entries match the filter." : "Nothing logged yet. Blocks and extension events appear here as you browse.";
+  byId("entryEmpty").textContent = entries.length ? "No entries match the filter." : "Nothing logged yet.";
   byId("entryEmpty").hidden = shown.length > 0;
 }
 
@@ -140,15 +158,22 @@ async function allowServer(host, button) {
 }
 
 async function refresh() {
-  if (loading) return;
+  if (loading || byId("detailsToggle").disabled) return;
   loading = true;
+  const atStart = revision;
   try {
     const response = await request("GET_LOG");
+    if (atStart !== revision) return;
     entries = response.entries;
     allowedDomains = Array.isArray(response.allowedDomains) ? response.allowedDomains : [];
-    showNotice(response.blockLogging ? "" :
-      "This browser does not report individual blocked requests to extensions, so only events are listed. " +
-      "Chrome and Edge report them while Module Engine is loaded unpacked; Firefox does not provide this.");
+    blockLogging = response.blockLogging;
+    tabRuleLogging = response.tabRuleLogging;
+    byId("ruleLogging").hidden = !tabRuleLogging;
+    byId("clientLogging").hidden = !response.clientLogging;
+    detailsEnabled = response.detailsEnabled;
+    byId("detailsToggle").checked = detailsEnabled;
+    showNotice(response.ruleLogError || (blockLogging || tabRuleLogging ? "" :
+      "This browser provides extension events and errors only."), Boolean(response.ruleLogError));
     render();
   } catch (error) {
     showNotice(`Could not read the log: ${error.message || error}`, true);
@@ -159,8 +184,26 @@ async function refresh() {
 
 byId("kindFilter").addEventListener("change", render);
 byId("textFilter").addEventListener("input", render);
+byId("detailsToggle").addEventListener("change", async event => {
+  const toggle = event.currentTarget;
+  if (!event.isTrusted || toggle.disabled) { toggle.checked = detailsEnabled; return; }
+  revision++;
+  toggle.disabled = true;
+  try {
+    const result = await request("SET_LOG_DETAILS", { enabled: toggle.checked });
+    detailsEnabled = result.detailsEnabled;
+    showNotice("", false, "actionNotice");
+    render();
+  } catch (error) {
+    showNotice(error.message, true, "actionNotice");
+  } finally {
+    toggle.checked = detailsEnabled;
+    toggle.disabled = false;
+  }
+});
 byId("clearButton").addEventListener("click", async () => {
   if (!confirm("Clear the Module Engine log?")) return;
+  revision++;
   try {
     entries = (await request("CLEAR_LOG")).entries;
     render();

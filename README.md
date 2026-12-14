@@ -69,23 +69,25 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
 - **Backup & restore:** export settings and scripts to local JSON; preview a replacement before restoring. Restored scripts start disabled.
-- **Local diagnostics:** the Log of blocks and extension events, and optional network metadata capture, with filters and JSON export.
+- **Local diagnostics** include extension events, tab rule matches in Chrome and Edge, optional network metadata capture and JSON export.
 - **Optional MCP** lets you share approved diagnostics with a local client and review proposed script changes. The server is read-only by default and runs on Node.js without extra packages. [MCP setup](docs/MCP.md)
 
 See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibility details.
 
 ## Install from source for development
 
-Download a [release package](https://github.com/JasXTD/Module-Engine/releases/latest) or build the current checkout with `node scripts/package-extension.cjs build` (Node.js 22+). The build writes browser-specific ZIPs to `dist/`. Extract the **chromium** ZIP for Chrome or Edge, or the **firefox** ZIP for Firefox. Each package contains the manifest for that browser.
+To test a store build, download a [release package](https://github.com/JasXTD/Module-Engine/releases/latest) or run `node scripts/package-extension.cjs build` (Node.js 22+). Extract the **chromium** ZIP for Chrome or Edge, or the **firefox** ZIP for Firefox.
 
 ### Chrome and Edge
+
+For **Log → Blocked servers**, run `node scripts/package-extension.cjs unpacked` from the source folder with Node.js 22+. Load the folder it prints, `dist/v<version>/chrome-unpacked`. Only the development build receives the exact request and rule together.
 
 1. Open `chrome://extensions` or `edge://extensions`.
 2. Enable **Developer mode**.
 3. Select **Load unpacked** and choose the folder containing `manifest.json`.
 4. Open **Module Engine** from the extensions menu.
 
-**To update an unpacked copy**, put the new files in the same folder you loaded. On the extensions page, select **Reload** on Module Engine, then refresh open websites. Reload reads that folder. It does not fetch changes from GitHub. [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload-the-extension) · [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading#locally-updating-an-extension-reload)
+**To update an unpacked copy**, build into a fresh folder with `node scripts/package-extension.cjs unpacked --out dist/next` and copy its contents into the folder you loaded. On the extensions page, select **Reload** on Module Engine, then refresh open websites. Reload reads that folder. It does not fetch changes from GitHub. [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload-the-extension) · [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading#locally-updating-an-extension-reload)
 
 ### Firefox
 
@@ -129,6 +131,8 @@ The library holds up to 32 scripts. Saving code changes pauses the script until 
 [Editing and organization](docs/USER_GUIDE.md#editing-and-organizing-scripts) · [Installs and updates](docs/USER_GUIDE.md#installing-and-updating-scripts) · [Compatibility and APIs](docs/USER_GUIDE.md#modules-and-userscripts)
 
 ## Logs, network capture and MCP
+
+In Chrome and Edge, open **Module Engine** from the toolbar on a website, then open **Log**. The store build shows **Blocked** rows for verified Module Engine rules on that tab. Turn on **Detailed logging** to see new client-blocked URLs in regular tabs until you turn it off or close the browser. **Client** rows can come from other blockers. A request can appear in both views, so their counts cannot be added together.
 
 Open **Modules & scripts → Network** for optional request/response metadata capture. Choose all regular traffic or one regular tab, then **Start new capture**. Filter requests, inspect timing/errors, pause the live view or export filtered JSON. Capture is local, off by default and bounded; it does not collect headers or bodies. See [network capture and its limits](docs/USER_GUIDE.md#network-log).
 

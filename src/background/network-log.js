@@ -37,7 +37,7 @@
       error: value.error ? errorCode(value.error) : '', partial: value.partial === true
     };
   }
-  function create(api, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, regularTransfer = () => false } = {}) {
+  function create(api, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, regularTransfer = () => false, onRequestError } = {}) {
     let rows = [], bytes = 0, dropped = 0, sequence = 0, revision = 0;
     let capture = null, scope = null, reason = 'Capture is off.', restored = false, restoring = null, legacyStored = false;
     let dirty = false, saving = null, saveTimer = null, storageError = '', closed = false;
@@ -268,7 +268,11 @@
     api.runtime.onInstalled?.addListener(onInstalled);
     if (available) try {
       for (const stage of stages) {
-        const listener = details => { observe(stage, details); };
+        const listener = details => {
+          observe(stage, details);
+          // The activity Log has its own consent and never starts Network capture.
+          if (stage === 'onErrorOccurred') onRequestError?.(details);
+        };
         // No blocking, requestBody, requestHeaders, responseHeaders or extraHeaders.
         api.webRequest[stage].addListener(listener, { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] });
         listeners.push([api.webRequest[stage], listener]);
@@ -279,7 +283,7 @@
       listeners.length = 0;
     }
     return {
-      regularTab,
+      regularTab, tabSnapshot, available,
       // Internal read capability only: the MCP adapter validates arguments and
       // separate consent before invoking it. Do not route through UI commands:
       // even expiry observation here must not stop capture or schedule a save.

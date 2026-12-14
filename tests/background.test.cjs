@@ -156,6 +156,18 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
     };
   }
   if (options.noRuleFeedback) delete api.declarativeNetRequest.onRuleMatchedDebug;
+  if (options.store) {
+    delete api.declarativeNetRequest.onRuleMatchedDebug;
+    api.runtime.onConnect = event('connect');
+    for (const name of ['onSendHeaders', 'onBeforeRedirect', 'onCompleted']) api.webRequest[name] = event(name);
+    state.tabs[1].active = true;
+    state.ruleChecks = [];
+    api.declarativeNetRequest.getMatchedRules = async filter => {
+      state.ruleChecks.push(clone(filter));
+      await fault('matches');
+      return { rulesMatchedInfo: clone(state.matches || []) };
+    };
+  }
   if (options.firefox) {
     api.runtime.getBrowserInfo = async () => ({ name: 'Firefox' });
     delete api.declarativeNetRequest.onRuleMatchedDebug;
@@ -2009,6 +2021,124 @@ test('only extension pages read or clear the log; content scripts add only fixed
   assert.deepEqual((await h.send({ type: 'CLEAR_LOG' })).entries, []);
   assert.equal('activityLog' in h.state.session, false);
   assert.deepEqual((await h.send({ type: 'GET_LOG' })).entries, []);
+});
+
+const logSender = { id: 'test', url: 'chrome-extension://test/src/ui/log/log.html' };
+const checkRules = { type: 'LOG_TAB_RULES', tabId: 1 };
+const storeLogHarness = (session = {}) => harness({}, 5000, undefined, session, {
+  store: true, rulesets: { ads_ruleset: [
+    { id: 1, action: { type: 'block' } }, { id: 2, action: { type: 'allow' } }, { id: 3, action: { type: 'modifyHeaders' } }
+  ] }
+});
+
+test('store Log checks only a regular active tab from the popup, verifies block actions and never invents URLs', async () => {
+  const h = storeLogHarness();
+  await h.ready;
+  for (const sender of [youtubeTab, logSender, { ...logSender, url:h.api.runtime.getURL('src/ui/popup/popup.html'), userScriptWorldId:'other' }]) {
+    assert.equal((await h.send(checkRules, sender)).ok, false);
+  }
+  for (const change of [{ active:false },{ incognito:true },{ incognito:undefined },{ url:'chrome://extensions/' }]) {
+    const original = h.state.tabs[1];
+    h.state.tabs[1] = { ...original,...change };
+    assert.equal((await h.send(checkRules)).ok, false);
+    h.state.tabs[1] = original;
+  }
+  assert.equal(h.state.ruleChecks.length, 0);
+  const match = { rule:{ ruleId:1, rulesetId:'ads_ruleset' }, tabId:1, timeStamp:h.state.now - 10 };
+  h.state.matches = [match, { ...match, tabId:2 }, ...[2,3,42].map(ruleId => ({ ...match,rule:{ ...match.rule,ruleId } }))];
+  h.state.faults.matches = 1;
+  assert.equal((await h.send(checkRules)).ok, false);
+  await Promise.all([h.send(checkRules),h.send(checkRules)]);
+  const log = await h.send({type:'GET_LOG'});
+  assert.ok(h.state.ruleChecks.every(filter => filter.tabId === 1));
+  assert.deepEqual(log.entries.filter(row => row.kind === 'blocked'), [
+    { kind:'blocked', time:match.timeStamp, ruleId:1, rulesetId:'ads_ruleset', tabId:1, tabSite:'www.example.com', layer:'Ads' }
+  ]);
+  await settle();
+  const restart = storeLogHarness(h.state.session);
+  restart.state.matches = h.state.matches;
+  await restart.send(checkRules);
+  assert.equal((await restart.send({type:'GET_LOG'})).entries.filter(row => row.kind === 'blocked').length,1);
+  await restart.send({type:'CLEAR_LOG'});
+  const cleared = storeLogHarness(restart.state.session);
+  cleared.state.matches = h.state.matches;
+  await cleared.send(checkRules);
+  assert.deepEqual((await cleared.send({type:'GET_LOG'})).entries,[]);
+});
+
+test('store Log skips stale dynamic rule IDs, preserves same-time matches and ignores in-flight results after clear', async () => {
+  const h = storeLogHarness();
+  await h.ready;
+  const oldTime = h.state.now - 100;
+  await h.send({type:'ADD_CUSTOM_DOMAIN',domain:'custom.example'});
+  h.state.now += 20;
+  const match = { rule:{ruleId:1,rulesetId:'_dynamic'},tabId:1,timeStamp:h.state.now-2 };
+  h.state.matches = [{...match,timeStamp:oldTime},match,match];
+  await h.send(checkRules);
+  await h.send(checkRules);
+  assert.deepEqual((await h.send({type:'GET_LOG'})).entries.filter(e=>e.kind==='blocked').map(e=>e.layer),['Custom block','Custom block']);
+  const started = Promise.withResolvers(), pending = Promise.withResolvers();
+  h.api.declarativeNetRequest.getMatchedRules = () => { started.resolve(); return pending.promise; };
+  const inFlight = h.send(checkRules);
+  await started.promise;
+  await h.send({type:'CLEAR_LOG'});
+  pending.resolve({rulesMatchedInfo:[{...match,timeStamp:h.state.now}]});
+  await inFlight;
+  assert.deepEqual((await h.send({type:'GET_LOG'})).entries,[]);
+});
+
+test('detailed Log is session-only, opt-in, redacted, and never attributes a client failure to an extension', async () => {
+  const h = storeLogHarness();
+  await h.ready;
+  const observe = (changes={}) => h.listeners.requestError({
+    tabId:1, url:'https://user:pass@blocked.example/ad.png?secret=1#private', initiator:'https://news.example/path',
+    type:'image',error:'net::ERR_BLOCKED_BY_CLIENT',...changes
+  });
+  const toggle = {type:'SET_LOG_DETAILS',enabled:true};
+  assert.equal((await h.send({type:'GET_LOG'})).detailsEnabled,false);
+  observe();
+  for (const sender of [youtubeTab, { ...logSender,userScriptWorldId:'script' },{ ...logSender,id:'other' }]) {
+    assert.equal((await h.send(toggle,sender)).ok,false);
+  }
+  assert.equal((await h.send({...toggle,enabled:1},logSender)).ok,false);
+  h.state.faults.session = 1;
+  assert.equal((await h.send(toggle,logSender)).ok,false);
+  assert.equal((await h.send(toggle,logSender)).ok,true);
+  for(const change of [{tabId:-1},{tabId:2},{incognito:true},{error:'net::ERR_FAILED'},{url:'data:text/plain,private'}]) observe(change);
+  observe();
+  await settle();
+  const restarted = storeLogHarness(h.state.session);
+  const {entries,detailsEnabled} = await restarted.send({type:'GET_LOG'});
+  assert.equal(detailsEnabled,true);
+  assert.equal(entries.length,1);
+  const row=entries[0];
+  assert.equal(row.kind,'client');
+  assert.equal(row.url,'https://blocked.example/ad.png');
+  assert.equal(row.site,'news.example');
+  assert.equal(row.type,'image');
+  assert.equal(row.layer,undefined);
+  assert.equal(row.ruleId,undefined);
+  assert.doesNotMatch(JSON.stringify(h.state.session),/user:pass|secret|private/);
+  assert.equal((await h.send({...toggle,enabled:false},logSender)).ok,true);
+  observe();
+  await settle();
+  assert.equal((await h.send({type:'GET_LOG'})).entries.length,1);
+  for (const opts of [{},{firefox:true}]) {
+    const other=harness({},5000,undefined,{},opts);
+    assert.equal((await other.send(toggle,logSender)).ok,false);
+  }
+});
+
+test('a client block that wakes the worker waits for restored consent and regular tab classification', async () => {
+  const h = storeLogHarness({activityLogDetails:true});
+  for (const tabId of [1,2]) h.listeners.requestError({
+    tabId, url:'https://blocked.example/image', type:'image', error:'net::ERR_BLOCKED_BY_CLIENT'
+  });
+  await h.ready;
+  await settle();
+  const {entries} = await h.send({type:'GET_LOG'});
+  assert.deepEqual(entries.map(e=>e.tabId),[1]);
+  assert.equal((await h.send({type:'GET_LOG'},{...logSender,userScriptWorldId:'script'})).ok,false);
 });
 
 test('the log survives a service-worker restart within the browser session', async () => {

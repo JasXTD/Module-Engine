@@ -448,6 +448,13 @@ api.storage.onChanged.addListener((changes, area) => {
   renderUI();
   try { await detectActiveTabDomain(); }
   catch { currentDomainEl.textContent = "Current page unavailable"; }
+  // One tab-scoped lookup per toolbar invocation. Never poll rule history
+  // on settings refreshes or while the Log is open.
+  if (activeTabId !== null && activeTabPrivate === false && !api.runtime.getBrowserInfo &&
+      api.declarativeNetRequest?.getMatchedRules && !api.declarativeNetRequest.onRuleMatchedDebug) {
+    void api.runtime.sendMessage({ type: "LOG_TAB_RULES", tabId: activeTabId })
+      .catch(() => { byId("logLink").title = "Log · Could not check this tab’s rules"; });
+  }
   siteChecked = true;
   showDefaultTab();
   void ModuleEngineTranslatorPopup.attach(api, activeTabId, activeTabPrivate);

@@ -29,7 +29,9 @@ if (api.storage.local.setAccessLevel) {
   api.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(error =>
     console.error("[Module Engine] Could not restrict local storage to trusted extension contexts:", error));
 }
-const networkLog = ModuleEngineNetworkLog.create(api, { regularTransfer: BlockAdsUserScriptNetwork.regularTransfer });
+const networkLog = ModuleEngineNetworkLog.create(api, {
+  regularTransfer: BlockAdsUserScriptNetwork.regularTransfer, onRequestError: logClientBlock
+});
 // Automatic userscript updates are recorded in the activity log.
 const userscriptHost = BlockAdsUserScripts.create(api, { log: entry => addLog(entry) });
 const moduleHost = BlockAdsModules.create({
@@ -136,6 +138,14 @@ let operationQueue = Promise.resolve();
 // failure must never affect protection, so every path here catches its errors.
 const LOG_KEY = "activityLog";
 const LOG_LIMIT = 1000;
+const isFirefox = typeof api.runtime.getBrowserInfo === "function";
+const tabRuleLogging = !isFirefox && !api.declarativeNetRequest.onRuleMatchedDebug &&
+  typeof api.declarativeNetRequest.getMatchedRules === "function";
+const clientLogging = tabRuleLogging && networkLog.available;
+const LOG_DETAILS_KEY = "activityLogDetails";
+let detailsEnabled = false, ruleLogError = "";
+let clearedAt = 0, dynamicChangedAt = 0;
+const lastTabMatch = new Map(), checkingRules = new Map();
 const LAYER_NAMES = { ads_ruleset: "Ads", trackers_ruleset: "Trackers", threats_ruleset: "Reported threat", community_ruleset: "Community lists" };
 // Fixed messages that content scripts may add; they never supply free text.
 const CONTENT_EVENTS = {
@@ -166,7 +176,16 @@ function loadLog() {
   logLoad ??= (async () => {
     try {
       const stored = (await api.storage.session.get(LOG_KEY))[LOG_KEY];
-      if (stored?.schemaVersion === 2 && Array.isArray(stored.entries)) return stored.entries.slice(-LOG_LIMIT);
+      if (stored?.schemaVersion === 2 && Array.isArray(stored.entries)) {
+        if (tabRuleLogging) {
+          if (Number.isFinite(stored.clearedAt)) clearedAt = stored.clearedAt;
+          if (Number.isFinite(stored.dynamicChangedAt)) dynamicChangedAt = Math.max(dynamicChangedAt, stored.dynamicChangedAt);
+          for (const [id, time] of Object.entries(stored.lastTabMatch || {}).slice(-LOG_LIMIT)) {
+            if (Number.isInteger(+id) && Number.isFinite(time)) lastTabMatch.set(+id, time);
+          }
+        }
+        return stored.entries.slice(-LOG_LIMIT);
+      }
       if (Array.isArray(stored)) {
         // The installation event writes the filtered log. A read through MCP
         // must neither disclose unclassified browsing activity nor write data.
@@ -180,17 +199,26 @@ function loadLog() {
   return logLoad;
 }
 
+async function saveLog() {
+  const entries = await loadLog();
+  const history = tabRuleLogging ? { clearedAt, dynamicChangedAt, lastTabMatch: Object.fromEntries(lastTabMatch) } : {};
+  await api.storage.session.set({ [LOG_KEY]: { schemaVersion: 2, entries, ...history } });
+}
+
+function scheduleLogSave() {
+  // Batch writes: a busy page can produce many blocks per second.
+  logSaveTimer ??= setTimeout(() => {
+    logSaveTimer = null;
+    void saveLog().catch(error => console.warn("[Module Engine] Could not save the activity log:", error));
+  }, 500);
+}
+
 async function addLog(entry) {
   try {
     const entries = await loadLog();
     entries.push({ time: Date.now(), ...entry });
     if (entries.length > LOG_LIMIT) entries.splice(0, entries.length - LOG_LIMIT);
-    // Batch writes: a busy page can produce many blocks per second.
-    logSaveTimer ??= setTimeout(async () => {
-      logSaveTimer = null;
-      try { await api.storage.session.set({ [LOG_KEY]: { schemaVersion: 2, entries: await loadLog() } }); }
-      catch (error) { console.warn("[Module Engine] Could not save the activity log:", error); }
-    }, 500);
+    scheduleLogSave();
   } catch (error) {
     console.warn("[Module Engine] Could not record a log entry:", error);
   }
@@ -311,7 +339,14 @@ async function editFlag(site, action) {
 
 async function clearLog() {
   (await loadLog()).length = 0;
-  await api.storage.session.remove(LOG_KEY);
+  clearTimeout(logSaveTimer);
+  logSaveTimer = null;
+  if (!tabRuleLogging) return api.storage.session.remove(LOG_KEY);
+  // Chrome retains its own match history. Never re-import a cleared entry.
+  clearedAt = Date.now() + 1;
+  lastTabMatch.clear();
+  ruleLogError = "";
+  await saveLog();
 }
 
 function loadCommunityCosmetic() {
@@ -710,7 +745,6 @@ const BLOCKED_POPUP_TTL = 10000;
 const BLOCKED_POPUP_LIMIT = 64;
 // Firefox has no native match event. Its ordinary DNR read APIs do not require
 // the debugging-only extensions.dnr.feedback preference.
-const isFirefox = typeof api.runtime.getBrowserInfo === "function";
 const firefoxPopupCleanup = isFirefox && !api.declarativeNetRequest.onRuleMatchedDebug;
 let networkRuleUpdates = 0;
 const blankTabUrl = url => !url || /^about:blank(?:#|$)/.test(url);
@@ -783,6 +817,82 @@ async function matchedBlockLayer(rule) {
   }
   const resource = api.runtime.getManifest().declarative_net_request.rule_resources.find(item => item.id === rule.rulesetId);
   return resource && (await readPackagedPopupRules(resource)).blockIds.has(rule.ruleId) ? LAYER_NAMES[resource.id] || resource.id : null;
+}
+
+// A toolbar invocation grants activeTab for one tab. Unlike debug events,
+// getMatchedRules supplies no URL, request ID or initiator. Never join this
+// history to webRequest errors on timing or infer a host from a rule pattern.
+async function importTabRules(tabId) {
+  const tab = await api.tabs.get(tabId);
+  if (tab.id !== tabId || !tab.active || tab.incognito !== false || !/^https?:\/\//i.test(tab.url || "")) return { ok: false };
+  const tabSite = urlParts(tab.url).host; // Context at toolbar open, never the blocked destination.
+  const entries = await loadLog();
+  const since = Math.max(clearedAt, lastTabMatch.get(tabId) || 0);
+  const { rulesMatchedInfo } = await api.declarativeNetRequest.getMatchedRules({ tabId, minTimeStamp: since });
+  const matches = rulesMatchedInfo.filter(info => info.tabId === tabId && Number.isFinite(info.timeStamp) &&
+    info.timeStamp > since && info.rule).slice(-LOG_LIMIT);
+  const blocks = [];
+  for (const { rule, timeStamp } of matches) {
+    if (rule.rulesetId === "_dynamic" && timeStamp <= dynamicChangedAt) continue;
+    const layer = await matchedBlockLayer(rule);
+    if (layer) blocks.push({ kind: "blocked", time: timeStamp, tabId, tabSite, ruleId: rule.ruleId, rulesetId: rule.rulesetId, layer });
+  }
+  if (since < clearedAt) return { ok: false };
+  ruleLogError = "";
+  if (matches.length) {
+    // Commit complete batches so matches with identical timestamps survive.
+    lastTabMatch.delete(tabId);
+    lastTabMatch.set(tabId, Math.max(...matches.map(info => info.timeStamp)));
+    if (lastTabMatch.size > LOG_LIMIT) lastTabMatch.delete(lastTabMatch.keys().next().value);
+    entries.push(...blocks.filter(row => row.rulesetId !== "_dynamic" || (!networkRuleUpdates && row.time > dynamicChangedAt)));
+    entries.sort((a, b) => a.time - b.time);
+    if (entries.length > LOG_LIMIT) entries.splice(0, entries.length - LOG_LIMIT);
+    scheduleLogSave();
+  }
+  return { ok: true };
+}
+
+function checkTabRules(tabId) {
+  if (!checkingRules.has(tabId)) {
+    const check = importTabRules(tabId).catch(() => {
+      ruleLogError = "Could not read this tab’s rule matches. Try opening Module Engine from the toolbar again later.";
+      return { ok: false, error: ruleLogError };
+    }).finally(() => checkingRules.delete(tabId));
+    checkingRules.set(tabId, check);
+  }
+  return checkingRules.get(tabId);
+}
+
+// Client-side errors are display-only. They cannot identify a blocking
+// extension and never feed the server summary, allow actions or MCP.
+let detailWrites = (async () => {
+  if (!clientLogging) return;
+  try {
+    const stored = await api.storage.session.get(LOG_DETAILS_KEY);
+    await networkLog.tabSnapshot;
+    detailsEnabled = stored[LOG_DETAILS_KEY] === true;
+  } catch { detailsEnabled = false; }
+})();
+function setLogDetails(enabled) {
+  const write = detailWrites.then(async () => {
+    if (enabled) await api.storage.session.set({ [LOG_DETAILS_KEY]: true });
+    else await api.storage.session.remove(LOG_DETAILS_KEY);
+    detailsEnabled = enabled;
+  });
+  detailWrites = write.catch(() => {});
+  return write;
+}
+function logClientBlock(details) {
+  if (!clientLogging || details.error !== "net::ERR_BLOCKED_BY_CLIENT" || details.incognito === true) return;
+  // The first failure may have woken the worker. Wait for its session choice
+  // and regular-tab snapshot, without waiting on any subsequent toggle.
+  void detailWrites.then(() => {
+    if (!detailsEnabled || !networkLog.regularTab(details.tabId)) return;
+    const url = ModuleEngineNetworkLog.safeURL(details.url);
+    if (!url) return;
+    void addLog({ kind: "client", tabId: details.tabId, url, type: details.type,
+      site: urlParts(details.initiator).host, error: details.error });
+  });
 }
 
 // Three-valued, deliberately partial DNR check: true, false, or unknown (null).
@@ -974,14 +1084,21 @@ function popupResponseStarted(details) {
     blockedPopupTabs.delete(details.tabId);
   }
 }
-async function changeNetworkRules(update) {
+async function changeNetworkRules(update, dynamic = false) {
   // Rule IDs may be reused. Never correlate a pending event against a different
   // rule action while settings are being applied or rolled back.
   blockedPopupTabs.clear();
   dynamicBlockLayers = null;
   networkRuleUpdates++;
   try { return await update(); }
-  finally { networkRuleUpdates--; }
+  finally {
+    networkRuleUpdates--;
+    // An older dynamic ID could now name a different action or blocking list.
+    if (dynamic && tabRuleLogging) {
+      dynamicChangedAt = Date.now() + 1;
+      scheduleLogSave();
+    }
+  }
 }
 
 function describeChanges(before, after, includeFilterCounts = true) {
@@ -1168,7 +1285,7 @@ async function retireInactiveThreats(status) {
   }
   const updated = (await api.declarativeNetRequest.getDynamicRules()).filter(isThreatRule);
   if (updated.length) {
-    await changeNetworkRules(() => api.declarativeNetRequest.updateDynamicRules({ removeRuleIds: updated.map(rule => rule.id), addRules: [] }));
+    await changeNetworkRules(() => api.declarativeNetRequest.updateDynamicRules({ removeRuleIds: updated.map(rule => rule.id), addRules: [] }), true);
     if ((await api.declarativeNetRequest.getDynamicRules()).some(isThreatRule)) {
       throw new Error("The browser did not remove inactive reported-threat rules.");
     }
@@ -1632,7 +1749,7 @@ async function applyRules(target, threatStatus) {
   if (!same(current.dynamic, target.dynamic)) {
     await changeNetworkRules(() => api.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: current.dynamic.map(rule => rule.id), addRules: target.dynamic
-    }));
+    }), true);
   }
   if (!same(current.scripts, target.scripts)) {
     const existing = new Map(current.scripts.map(script => [script.id, script]));
@@ -2011,7 +2128,7 @@ api.permissions?.onRemoved?.addListener(removed => {
   if (removed.data_collection?.includes('websiteContent')) abortServerRequests();
 });
 
-function translatorPopup(sender) {
+function fromPopup(sender) {
   return sender.id === api.runtime.id && sender.userScriptWorldId === undefined &&
     sender.url === api.runtime.getURL('src/ui/popup/popup.html') &&
     (sender.frameId === undefined || sender.frameId === 0);
@@ -2020,7 +2137,7 @@ function translatorPopup(sender) {
 // Replacing a server must not silently redirect an old tab or saved site's
 // text. Keep the connection ID on each grant, including across worker restarts.
 async function saveTranslatorServer({ server, tabId, origin }, sender) {
-  if (!translatorPopup(sender) || !Number.isInteger(tabId) || tabId < 0 || !origin) return { ok:false };
+  if (!fromPopup(sender) || !Number.isInteger(tabId) || tabId < 0 || !origin) return { ok:false };
   return queueTranslator(async () => {
     const tab = await api.tabs.get(tabId);
     if (tab.incognito || translatorOrigin(tab.url) !== origin) return { ok:false };
@@ -2060,7 +2177,7 @@ async function snapshotRequest(message, sender) {
       return { ok:true, job, server:translatorServer };
     }
     const { tabId, documentId, origin, mode, serverId, from, to } = message;
-    if (!translatorPopup(sender) ||
+    if (!fromPopup(sender) ||
         !Number.isInteger(tabId) || tabId < 0 || typeof documentId !== 'string' || !documentId ||
         !['page','selection','range'].includes(mode) || !origin || from === to) return { ok:false };
     const tab = await api.tabs.get(tabId);
@@ -2225,7 +2342,7 @@ async function rememberTranslator(message, sender) {
     return true;
   }
   const { tabId, origin, enabled, engine, from, to, follow, always } = message;
-  if (!translatorPopup(sender) || !Number.isInteger(tabId) || tabId < 0 ||
+  if (!fromPopup(sender) || !Number.isInteger(tabId) || tabId < 0 ||
       !origin || origin !== translatorOrigin(origin) || typeof enabled !== 'boolean' || typeof follow !== 'boolean' ||
       (always !== undefined && typeof always !== 'boolean') ||
       (always && (!enabled || !follow || from === to)) ||
@@ -2473,13 +2590,31 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     enqueue(() => pickerRequest(message, sender)).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
+  if (message?.type === "LOG_TAB_RULES") {
+    if (!tabRuleLogging || !fromPopup(sender) || sender.tab?.incognito === true || !Number.isInteger(message.tabId) || message.tabId < 0) {
+      sendResponse({ ok: false }); return false;
+    }
+    checkTabRules(message.tabId).then(sendResponse);
+    return true;
+  }
+  if (message?.type === "SET_LOG_DETAILS") {
+    if (!clientLogging || typeof message.enabled !== "boolean" || sender.id !== api.runtime.id ||
+        sender.userScriptWorldId !== undefined || sender.tab?.incognito === true ||
+        sender.url !== api.runtime.getURL("src/ui/log/log.html")) {
+      sendResponse({ ok: false, error: "Change detailed logging from the Log in a regular tab." }); return false;
+    }
+    setLogDetails(message.enabled).then(() => sendResponse({ ok: true, detailsEnabled }))
+      .catch(() => sendResponse({ ok: false, error: "Could not save the detailed logging setting." }));
+    return true;
+  }
   if (message?.type === "GET_LOG" || message?.type === "CLEAR_LOG") {
-    if (!fromExtensionPage(sender)) {
+    if (!fromExtensionPage(sender) || sender.userScriptWorldId !== undefined) {
       sendResponse({ ok: false, error: "The log is only available to the extension interface." });
       return false;
     }
     const work = message.type === "CLEAR_LOG" ? clearLog().then(() => []) : loadLog().then(entries => entries.slice());
     work.then(async entries => sendResponse({ ok: true, entries, blockLogging: Boolean(api.declarativeNetRequest.onRuleMatchedDebug),
+      tabRuleLogging, ruleLogError, clientLogging, detailsEnabled: await detailWrites.then(() => detailsEnabled),
       // The log must stay readable even when settings cannot be loaded.
       allowedDomains: await loadSettings().then(({ settings }) => settings.allowedDomains, () => []) }))
       .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));

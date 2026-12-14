@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
@@ -538,11 +538,15 @@ module.exports = { chromium, firefox, navigationContextError, userScriptsToggle 
 if (require.main === module) (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-verify-${browserName}-`));
   const extension = path.join(temporary, 'extension');
-  await fs.mkdir(extension);
-  for (const file of extensionFiles) {
-    await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
+  if (browserName === 'firefox') {
+    await fs.mkdir(extension);
+    for (const file of extensionFiles) {
+      await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
+    }
+  } else {
+    // Exercise the same manifest a developer loads, including rule feedback.
+    execFileSync(process.execPath, [path.join(root, 'scripts/package-extension.cjs'), 'unpacked', '--out', extension]);
   }
-  const testedManifest = JSON.parse(await fs.readFile(path.join(extension, 'manifest.json'), 'utf8'));
   const sourceHashes = {};
   for (const file of extensionFiles) {
     sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
@@ -1186,6 +1190,14 @@ if (require.main === module) (async () => {
       check(await browser.evaluate(`[...document.querySelectorAll('#summaryTable tbody tr')].some(row =>
         row.textContent.includes('localhost') && row.textContent.includes('Remove it from Custom Blocked Domains') && !row.querySelector('button'))`, logPage),
         'log page does not offer Allow for a custom-blocked server');
+      check(await browser.evaluate(`(() => {
+        const filter = document.querySelector('#kindFilter');
+        filter.value = 'blocked';
+        filter.dispatchEvent(new Event('change'));
+        const rows = [...document.querySelectorAll('#entryTable tbody tr')];
+        return !document.querySelector('#blockedServers').hidden && !filter.selectedOptions[0].hidden &&
+          rows.some(row => row.textContent.includes('/blocked-probe')) && rows.every(row => row.cells[1].textContent === 'Blocked');
+      })()`, logPage), 'the Blocked type filter shows the real blocked request and excludes events');
     }
     check(await browser.evaluate('document.getElementById("logLink").pathname === "/src/ui/log/log.html"'), 'popup links to the activity log');
     check(await browser.evaluate('document.getElementById("listsLink").pathname === "/src/ui/lists/lists.html"'), 'popup links to the lists page');

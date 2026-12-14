@@ -63,6 +63,21 @@ test('each manifest keeps only its browser\'s keys and permissions, and Firefox 
   assert.throws(() => packaging.manifestFor('firefox', manifest, 'http://example.com/updates.json'), /https/);
 });
 
+test('unpacked Chromium keeps rule feedback without Firefox keys or changes to the store package', () => {
+  const out = path.join(temp('module-engine-local-'), 'chrome-unpacked');
+  run(script, 'unpacked', '--out', out);
+  const store = packaging.unzip(buildOnce().read(names.chromium));
+  const local = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+  assert.ok(local.permissions.includes('declarativeNetRequestFeedback'));
+  assert.deepEqual(local, { ...JSON.parse(store.get('manifest.json')()), permissions: manifest.permissions });
+  for (const file of files) {
+    if (file !== 'manifest.json') assert.ok(fs.readFileSync(path.join(out, file)).equals(store.get(file)()), file);
+  }
+  fs.writeFileSync(path.join(out, 'manifest.json'), 'local edits');
+  assert.match(fails(script, 'unpacked', '--out', out), /already exists/);
+  assert.equal(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'), 'local edits');
+});
+
 test('archives are reproducible and SHA256SUMS lists them', () => {
   const first = buildOnce(), again = temp('module-engine-package-');
   run(script, 'build', '--out', again, '--firefox-update-url', UPDATE_URL);
