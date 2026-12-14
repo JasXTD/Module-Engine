@@ -26,11 +26,11 @@
       "id": "ublock-filters",
       "title": "uBlock filters",
       "file": "community/ublock-filters.txt",
-      "source": "https://github.com/uBlockOrigin/uAssets/tree/ed2a0d496727755656d42756d2dc5500ae2ee987/filters",
+      "source": "https://github.com/uBlockOrigin/uAssets/tree/ea5408800e067dd720a221d2fd11bf767fcdbc16/filters",
       "updates": "release",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-14T18:06:57Z",
-      "sha256": "25e2e3e0026a5414500fdea8d485e91a8afd81443fe947381c20c368e5be7a06"
+      "downloadedAtUtc": "2026-12-14T18:10:29Z",
+      "sha256": "f1ab6a4b201b789fa73377ad08bff1cae42bd199a404b274ea91058a16afbd5a"
     }
   ]
 }
