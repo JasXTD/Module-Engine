@@ -4,13 +4,15 @@ import importlib.util
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from email.utils import parsedate_to_datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -162,7 +164,18 @@ class Ads(unittest.TestCase):
             git("commit", "-qm", "Original signed fixtures")
             previous = git("rev-parse", "HEAD")
             reports.install_push_hook(root, NODE)
-            runtime = Path(shlex.split(git("config", "hook.module-engine-threat-reports.command"))[3]).parents[1]
+            hook = shlex.split(git("config", "hook.module-engine-threat-reports.command"))[3:]
+            runtime = Path(hook[0]).parents[1]
+            # Exercise the installed CLI, stopping at the first publisher request.
+            # Calling check_push directly skips the secret check and CLI namespace.
+            args = [*hook, "origin", "https://github.com/JasXTD/Module-Engine.git"]
+            refs = f"HEAD {previous} refs/heads/main {'0' * 40}\n"
+            with patch.object(Path, "cwd", return_value=root), patch.object(sys, "argv", args), \
+                    patch.object(sys, "stdin", StringIO(refs)), patch.object(sys, "stdout", StringIO()) as output, \
+                    patch("http.client.HTTPSConnection", side_effect=SystemExit("offline publisher boundary")):
+                with self.assertRaisesRegex(SystemExit, "offline publisher boundary"):
+                    runpy.run_path(hook[0], run_name="__main__")
+                self.assertIn("Local secret check passed", output.getvalue())
             # A branch can have different or missing helper scripts. Only the
             # installed converter and signer should run against this checkout.
             (root / "scripts/update-signing.cjs").unlink()

@@ -899,8 +899,7 @@ if __name__ == "__main__":
                 os.environ.pop(name, None)
             root, refs = Path.cwd().resolve(), list(sys.stdin)
             # Check every destination before the project-specific refresh can fetch or sign.
-            scan = runpy.run_path(str(ROOT / "scripts/push_secrets.py"))["check_outgoing"]
-            scan(root, GIT, refs)
+            runpy.run_path(str(ROOT / "scripts/push_secrets.py"))["check_outgoing"](root, GIT, refs)
             sys.exit(check_push(root, args.pre_push[1], refs, today, args.node, runtime=ROOT))
         result = refresh(ROOT, today, download, args.apply, args.node)
         print(json.dumps(result, indent=2))
