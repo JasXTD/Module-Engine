@@ -3648,7 +3648,7 @@
     "exporntoons.net": ["div[style]:has(> [id*=\"_ad_native_\"])","div[style]:has(> ins)","noindex"],
     "exportfromnigeria.info": ["#affs",".mytopads","[src^=\"http://storage.proboards.com/\"]","[src^=\"http://storage2.proboards.com/\"]","[src^=\"https://storage.proboards.com/\"]","[src^=\"https://storage2.proboards.com/\"]"],
     "expres.cz": ["#main > table[id][class*=\" \"]:has(td > div[class] > div[id] > script)","a[href^=\"https://servix.idnes.cz/data.aspx?\"]","div[id][class*=\" \"]:has(> div[class]:not([id]) > span:empty)","div[id^=\"fix-block-\"]"],
-    "express.co.uk": ["#mantis-recommender-placeholder","#mantis-recommender-top-placeholder","#ovp-primis","#web-strip-banner",".superbanner",".viafoura-standalone-mpu","div[id^=\"taboola-\"]"],
+    "express.co.uk": ["#mantis-recommender-placeholder","#mantis-recommender-top-placeholder","#ovp-primis","#web-strip-banner",".superbanner",".viafoura-standalone-mpu","div[id^=\"taboola-\"]","div[style^=\"bottom: 0px; left: 0px; position: fixed; width:\"][style*=\"z-index: \"]"],
     "expressnews.com": ["#modals",".ar16-9",".b-gray300.bt",".mnh90px",".x100.bg-gray100",".y100:has([data-block-type=\"ad\"])"],
     "expreview.com": [".babaBox",".colbaba",".crossAd",".crossBa",".mamaBox"],
     "extfans.com": [".b-ad-1"],

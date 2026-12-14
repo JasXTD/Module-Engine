@@ -1,13 +1,13 @@
 {
   "payload": {
     "format": "module-engine-ad-lists-v1",
-    "revision": 19,
+    "revision": 20,
     "files": {
       "ads.json": "9e824086797f284ed53f1149609cb8ca3cbf1ed4dc54f6cd62841adc20ef979f",
-      "community.json": "f2106cb7ccc2101c957011fab1ee86d851b765c09516bfe5b17f65cfad4cb2c9",
-      "community-cosmetic.json": "539dfc1730e4bd758436ae7766b5a752e58ed326ac6dd484510db80b7850b487",
-      "community-info.json": "f650eb235c5b18a9a4aa70371d3d05f16901a1bd0f4717de8a8b1c5da469c863"
+      "community.json": "8061a596bc4d20bbe364e4b06d6622d5c84ccf5813d5fe6f530ed4945dbe63e6",
+      "community-cosmetic.json": "63cd77f0325435bb776f0386394fcc34283cd8c3dd6ddba68195e4a2b875c22a",
+      "community-info.json": "755beb85448b407ee3436cc0dfde2f76099d8001ecf7e6d0f11ea3fc7107a977"
     }
   },
-  "signature": "SUa4gsQIpbZ1bzviLLbu5Ue5Hof7Cx71pMXrvsv60eHn0CdMoqOsK2dPIIItKouvVkFWfpo51nDqU4e+1FBh6Q=="
+  "signature": "7c/nA6D09J2jODlox30nh9SChU+0MilsGFs5pWaeU5JSppjXksaXXxk1hoNaZiuRH0RgjbkWfcwyeUWpuZe0Eg=="
 }
