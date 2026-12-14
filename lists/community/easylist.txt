@@ -1,9 +1,9 @@
 [Adblock Plus 2.0]
-! Version: 202612140024
+! Version: 202612140039
 ! Title: EasyList
-! Last modified: 14 Dec 2026 00:24 UTC
+! Last modified: 14 Dec 2026 00:39 UTC
 ! Expires: 4 days (update frequency)
-! Commit: 56dcda50d73afc69691e8aad3af2d08e1951a33d
+! Commit: 792631d96f1a9e3d8a0ef7157689d488dcea459e
 ! *** easylist:template_header.txt ***
 ! 
 ! Please report any unblocked adverts or problems
@@ -31800,6 +31800,7 @@ browsershots.org#@#.advert_area
 ||gnxfrlfjfbvel.website^
 ||gnxnfkdgadbkf.online^
 ||gnxnzqkkxetca.online^
+||gnxxgkdwrasgt.space^
 ||gnxzfqmoyvvjt.website^
 ||gnzfwdxtqbewy.site^
 ||gnzwwetudmvrd.space^
@@ -36581,6 +36582,7 @@ browsershots.org#@#.advert_area
 ||jptptukicludh.space^
 ||jpuwjffpkbcjk.online^
 ||jpvijgojgkgyk.online^
+||jpvudgcumfgff.website^
 ||jpwasxhgyrzjy.online^
 ||jpwcijkiobukr.site^
 ||jpwhcyeqaikoz.site^
@@ -42742,6 +42744,7 @@ browsershots.org#@#.advert_area
 ||nmdsxbxarvpuh.online^
 ||nmdthrgpykmpo.website^
 ||nmebheeajgqz.com^
+||nmeraclifaj.in^
 ||nmfglawsleujk.space^
 ||nmgdxeuophsqo.website^
 ||nmgneqqnnbtac.site^
@@ -55418,6 +55421,7 @@ browsershots.org#@#.advert_area
 ||tropeicdorymen.com^
 ||tropeicplied.com^
 ||trophondollies.com^
+||tropiacawker.com^
 ||troubled-mother.com^
 ||troubleduseful.com^
 ||troublesomemanifest.com^
