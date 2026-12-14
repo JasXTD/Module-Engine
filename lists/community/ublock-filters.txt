@@ -1,5 +1,5 @@
 ! Title: uBlock filters
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Expires: 5 days
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
@@ -5874,7 +5874,6 @@ maniac.de##[href^="https://www.maniac.de/linkout/"]
 nibelungen-kurier.de##+js(set, nlf.custom.userCapabilities, false)
 
 ! https://github.com/AdguardTeam/AdguardFilters/issues/61829
-coolsoft.altervista.org##+js(nostif, _0x)
 coolsoft.altervista.org###block-block-30
 coolsoft.altervista.org###content-right-floatbox
 
@@ -14922,7 +14921,7 @@ truyenqq.com.vn##+js(aeld, click, localStorage)
 !#include filters-2020.txt
 ! >>>>>>>> filters-2020.txt
 ! Title: uBlock filters (2020)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -18077,7 +18076,7 @@ xdld.pages.dev##+js(noeval-if, window.open)
 !#include filters-2021.txt
 ! >>>>>>>> filters-2021.txt
 ! Title: uBlock filters (2021)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -21931,7 +21930,7 @@ onlytech.com##+js(acs, $, test)
 !#include filters-2022.txt
 ! >>>>>>>> filters-2022.txt
 ! Title: uBlock filters (2022)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -25692,7 +25691,7 @@ euro2024direct.ru##+js(acs, document.documentElement, break;case $.)
 !#include filters-2023.txt
 ! >>>>>>>> filters-2023.txt
 ! Title: uBlock filters (2023)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -30318,7 +30317,7 @@ a-b-c-d-e-f9jeats0w5hf22jbbxcrpnq37qq6nbxjwypsy.fun##+js(acs, Math, localStorage
 !#include filters-2024.txt
 ! >>>>>>>> filters-2024.txt
 ! Title: uBlock filters (2024)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -34523,7 +34522,7 @@ flatai.org##+js(rmnt, script, adblock)
 !#include filters-2025.txt
 ! >>>>>>>> filters-2025.txt
 ! Title: uBlock filters (2025)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -38189,7 +38188,7 @@ adhs-zentrum.de###babasbmsgx
 !#include filters-2026.txt
 ! >>>>>>>> filters-2026.txt
 ! Title: uBlock filters (2026)
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
@@ -40875,7 +40874,7 @@ javeve.tv##.text-center.pb-e-lg-40.pb-3
 !#include ubo-link-shorteners.txt
 ! >>>>>>>> ubo-link-shorteners.txt
 ! Title: uBlock filters – Link shorteners
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Expires: 5 days
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
@@ -42834,10 +42833,9 @@ linegee.net,intercelestial.com,teknoasian.com,pahe.plus##+js(set, navigator.user
 linegee.net,intercelestial.com,teknoasian.com,pahe.plus##+js(acs, atob, /__|aHR/)
 pahe.ink,linegee.net,intercelestial.com,teknoasian.com,pahe.plus##[href*="adfractal.com"]
 pahe.ink,linegee.net,intercelestial.com,teknoasian.com,pahe.plus##[href*="admediacore.com"]
-intercelestial.com##^script[src*="~"]
-intercelestial.com,pahe.plus##^script[src*="/res/"]
-intercelestial.com,pahe.plus##^script[onerror*="iatserver"]
 intercelestial.com,pahe.plus##^script:has-text(/window\.__(?:s[a-z0-9]*|p[0-9]+)=/)
+intercelestial.com,pahe.plus##+js(rmnt, script, /_0x|-0x|0x1|duckduckbot|\'parentNode\'|\'apply\'|MpVjXvCFNKoeuUfU|isFinite|\]\[\'/)
+intercelestial.com,pahe.plus##^script:min-text-length(15500)
 intercelestial.com,pahe.plus,srnky.com,clksz.com,aii.sh,lnbzi.com,tpi.li,oii.la##+js(trusted-suppress-native-method, Element.prototype.attachShadow, /^/, abort, !/challenges\.cloudflare\.com|hcaptcha|recaptcha/)
 intercelestial.com,pahe.plus,srnky.com,clksz.com,aii.sh,lnbzi.com,tpi.li,oii.la##+js(trusted-suppress-native-method, URL.createObjectURL, /^/, abort)
 intercelestial.com,pahe.plus,srnky.com,clksz.com,aii.sh,lnbzi.com,tpi.li,oii.la##+js(trusted-suppress-native-method, Element.prototype.setHTMLUnsafe, /^/, abort)
@@ -42904,7 +42902,7 @@ $script,1p,replace=/(?<=[\w\x24]+=function\(\)\{)(?=return [\w\x24]+;\})/throw 0
 !#include filters-mobile.txt
 ! >>>>>>>> filters-mobile.txt
 ! Title: uBlock filters – Mobile
-! Last modified: 13 Dec 2026 23:32 UTC
+! Last modified: 14 Dec 2026 01:23 UTC
 ! Description: Filters optimized for uBlock, to be used along EasyList
 ! Homepage: https://github.com/uBlockOrigin/uAssets
 ! License: https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE
