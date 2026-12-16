@@ -252,6 +252,9 @@ async function verify({ browser, until, check, temporary, origin, url, popup }) 
     await click(appearance, '#exceptionInput');
     await browser.typeText('https://www.Example.org/path', appearance);
     await click(appearance, '#addException');
+    // Storage can update before the save reply clears the input. Removal also
+    // updates the visible list optimistically, before its write completes.
+    await wait('document.getElementById("status").textContent === "Saved. example.org keeps its own colours."', appearance);
     await wait(`(globalThis.browser||chrome).storage.local.get("appearance").then(saved=>JSON.stringify(saved.appearance?.websiteExceptions)==='["example.org"]')`, appearance);
     check(await browser.evaluate('document.getElementById("exceptionInput").value==="" && document.querySelector("#exceptionList li span").textContent==="example.org"', appearance),
       'a site typed into Appearance is saved as its hostname and listed');
@@ -262,6 +265,7 @@ async function verify({ browser, until, check, temporary, origin, url, popup }) 
     check(afterReset.mode === 'system' && afterReset.websites === true && JSON.stringify(afterReset.websiteExceptions) === '["example.org"]',
       'Reset restores the theme and colour but keeps the website setting and its sites');
     await click(appearance, '#exceptionList button[aria-label="Remove example.org"]');
+    await wait('document.getElementById("status").textContent === "Saved. example.org follows the website theme again."', appearance);
     await wait('!document.querySelector("#exceptionList li") && !document.getElementById("exceptionEmpty").hidden && getComputedStyle(document.getElementById("exceptionEmpty")).display !== "none"', appearance);
     check(JSON.stringify((await stored(appearance)).websiteExceptions) === '[]', 'Remove takes a site off the list');
     await click(appearance, '.website-switch');
