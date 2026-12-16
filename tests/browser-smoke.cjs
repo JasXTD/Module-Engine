@@ -455,7 +455,7 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
       },
       // The toolbar panel is outside BiDi's context tree, so its size and pixels
       // come from the chrome scope. openPopup needs a trusted click on a page.
-      async openToolbarPopup(target, file) {
+      async openToolbarPopup(target, file, loaded) {
         await evaluate(`(document.addEventListener('click', () => { browser.action.openPopup(); }, { once: true }), true)`, target);
         const { x, y } = await evaluate(`(r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(document.querySelector('h1').getBoundingClientRect())`, target);
         await this.clickAt(x, y, target);
@@ -465,6 +465,11 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
         const expectedURI = await evaluate('browser.runtime.getURL("src/ui/popup/popup.html")', target);
         const opened = `${popupBrowser}?.closest('panel').state === 'open' && ${popupBrowser}.currentURI.spec === ${JSON.stringify(expectedURI)} && !${popupBrowser}.webProgress.isLoadingDocument && ${popupBrowser}.getBoundingClientRect().height > 300`;
         for (let i = 0; i < 300 && !(await chromeEvaluate(opened)); i++) await pause(50);
+        // The panel can reach its final size before the theme and script summary
+        // arrive. Read the actual toolbar view before taking the shot and closing it.
+        await until({ evaluate }, `browser.extension.getViews({type:'popup'}).find(view =>
+          view.location.href === ${JSON.stringify(expectedURI)} && (doc => ${loaded})(view.document)
+        )?.ModuleEngineTheme.ready.then(result => result.ok)`, target);
         const panel = JSON.parse(await chromeEvaluate(`(() => { const node = ${popupBrowser}, box = node?.getBoundingClientRect();
           return JSON.stringify({ state: node?.closest('panel').state, width: node?.clientWidth, height: node?.clientHeight, bounds: [box?.width, box?.height], uri: node?.currentURI.spec }); })()`));
         if (panel.state === 'open') {

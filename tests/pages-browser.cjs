@@ -4,7 +4,7 @@
 const path=require('node:path');
 // Each page shows in its DOM that its first verified state has arrived.
 const loaded={
-  'src/ui/popup/popup.html':"doc.body.getAttribute('aria-busy') === 'false' && !doc.getElementById('masterToggle').disabled",
+  'src/ui/popup/popup.html':"doc.body.getAttribute('aria-busy') === 'false' && !doc.getElementById('masterToggle').disabled && doc.getElementById('scriptStatus').textContent.includes(' saved')",
   'src/ui/manager/manager.html':"!doc.getElementById('newScript').disabled",
   'src/ui/lists/lists.html':"doc.querySelectorAll('#siteHosts tbody tr').length > 0 && !doc.querySelector('section[data-list] input').disabled",
   'src/ui/log/log.html':"doc.querySelectorAll('#entryTable tbody tr').length > 0",
@@ -164,7 +164,7 @@ module.exports=async function verifyPages({browser,send,state,until,check,tempor
       await wait("document.getElementById('liveToggle').checked",log);
       check(true,'the space key toggles a focused restyled switch');
       // A tab shares the popup's code, not its container.
-      const panel=await browser.openToolbarPopup(log,path.join(temporary,'toolbar-popup.png'));
+      const panel=await browser.openToolbarPopup(log,path.join(temporary,'toolbar-popup.png'),loaded['src/ui/popup/popup.html']);
       check(panel.state==='open' && panel.uri===url('src/ui/popup/popup.html') && panel.width===350 && panel.height>300 && panel.height<=600,`the real toolbar popup opens at ${panel.width} by ${panel.height}`);
     }
 
@@ -175,6 +175,8 @@ module.exports=async function verifyPages({browser,send,state,until,check,tempor
       await browser.evaluate(`(() => {document.getElementById('layoutFrame')?.remove();const frame=document.createElement('iframe');frame.id='layoutFrame';
         frame.style.cssText='position:fixed;left:0;top:0;width:${width}px;height:900px;border:0';frame.src=${JSON.stringify(url(file))};document.body.append(frame);return true;})()`,host);
       await wait(`(doc => doc.location.pathname.endsWith(${JSON.stringify(file)}) && doc.readyState === 'complete' && ${loaded[file]})(document.getElementById('layoutFrame').contentDocument)`,host);
+      // A frame may show its cached colours while its storage read is still pending.
+      await wait("document.getElementById('layoutFrame').contentWindow.ModuleEngineTheme.ready.then(result => result.ok)",host);
       const layout=await browser.evaluate(`(() => {const frame=document.getElementById('layoutFrame'),view=frame.contentWindow,doc=frame.contentDocument,root=doc.documentElement,shell=doc.querySelector('.shell');
         doc.getAnimations().forEach(animation=>animation.finish());
         return {width:view.innerWidth,client:root.clientWidth,scroll:root.scrollWidth,columns:shell&&view.getComputedStyle(shell).gridTemplateColumns.split(' ').length,rail:shell&&view.getComputedStyle(doc.querySelector('.rail')).position};})()`,host);
