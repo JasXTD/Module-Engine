@@ -138,7 +138,7 @@ input[type="checkbox"].switch:disabled { cursor: not-allowed; }
 /* Comparison */
 .compare-intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 48px; align-items: end; }
 .checked { color: var(--muted); font-size: 0.9rem; }
-.table-scroll { margin-top: 28px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.table-scroll { container-type: inline-size; margin-top: 28px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 0.92rem; }
 .cmp caption { text-align: left; padding: 16px 18px 6px; font-family: var(--display); font-weight: 700; font-size: 1.1rem; }
 .cmp th, .cmp td { padding: 11px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
@@ -147,6 +147,16 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
 .cmp th:first-child { position: sticky; left: 0; background: var(--surface); }
 .cmp .me { background: var(--accent-soft); }
 .cmp thead .me { color: var(--accent-ink); }
+@container (width < 760px) {
+  .cmp caption::after { content: "Scroll sideways to compare →"; display: block; color: var(--muted); font: 0.85rem/1.6 var(--sans); }
+}
+/* Keep one full extension column visible beside the pinned row labels. */
+@container (width < 420px) {
+  table.cmp { --label: 7.25rem; min-width: 0; }
+  .cmp th, .cmp td { --cell: calc(100cqw - var(--label)); min-width: var(--cell); max-width: var(--cell); padding: 10px; overflow-wrap: anywhere; }
+  .cmp th:first-child { --cell: var(--label); }
+  .cmp thead th { white-space: normal; }
+}
 .yes, .no { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 5px; font-family: var(--mono); font-size: 0.75rem; line-height: 1.6; font-weight: 600; }
 .yes { background: var(--accent); color: var(--on-accent); }
 .no { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line-strong); }
@@ -229,12 +239,12 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
       </div>
       <p class="lede">Block ads and trackers with bundled filters. Run scripts on sites you choose. Translate a passage or a whole page with your browser or a local model. No account or telemetry.</p>
       <dl class="facts">
-        <div><dt>bundled network rules</dt><dd>12,097</dd></div>
-        <div><dt>site hiding rules</dt><dd>29,874</dd></div>
-        <div><dt>scriptlet rules</dt><dd>7,094</dd></div>
-        <div><dt>community filter lists</dt><dd>3</dd></div>
+        <div><dt>bundled network rules</dt><dd>22,299</dd></div>
+        <div><dt>site hiding rules</dt><dd>30,397</dd></div>
+        <div><dt>scriptlet rules</dt><dd>7,456</dd></div>
+        <div><dt>community filter lists</dt><dd>7</dd></div>
       </dl>
-      <p class="facts-note">Counts for Module Engine 1.9.5.</p>
+      <p class="facts-note">Counts for the current source build. Store versions may differ.</p>
     </div>
 
     <figure class="demo">
@@ -301,9 +311,9 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
     <div class="compare-intro">
       <div>
         <h2 id="compare-title">How it compares</h2>
-        <p class="section-lede">Module Engine is the only one here that blocks ads and runs userscripts in one extension. Each of the others does one of those jobs, and several do it more completely.</p>
+        <p class="section-lede">Module Engine combines built-in ad blocking and a userscript manager. Use either on its own or run both together.</p>
       </div>
-      <p class="checked">Checked against each project's own pages and recent reporting on 18 November 2026. Sources are listed at the foot of the page.</p>
+      <p class="checked">These tables describe the current Module Engine source build. Some features may reach the browser stores later. <a href="#comparison-sources">Comparison sources</a></p>
     </div>
 
     <div class="table-scroll" role="region" aria-labelledby="cmp-scripts" tabindex="0">
@@ -317,14 +327,19 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
           <tr><th scope="row">Firefox</th><td class="me"><span class="yes">Yes</span>Version 142+</td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
           <tr><th scope="row">Safari</th><td class="me"><span class="no">No</span></td><td>Not listed</td><td><span class="yes">Yes</span></td><td><span class="no">No</span></td></tr>
           <tr><th scope="row">How you get it</th><td class="me"><a href="#install">Chrome, Edge and Firefox stores</a></td><td>Chrome, Edge and Firefox stores</td><td>Browser stores and the App Store</td><td>Firefox Add-ons</td></tr>
-          <tr><th scope="row">Script updates</th><td class="me">Checked daily. Installed automatically when they need no new access, otherwise after your review</td><td>Automatic, from each script's metadata</td><td>Automatic</td><td>Automatic since version 4.7</td></tr>
-          <tr><th scope="row">Cloud sync</th><td class="me">None; scripts stay in this browser</td><td>Dropbox, OneDrive, Google Drive, WebDAV</td><td>Google Drive, Dropbox, OneDrive, WebDAV, browser sync</td><td>Not listed</td></tr>
+          <tr><th scope="row">Script updates</th><td class="me">Optional daily checks for linked scripts. New access requires review</td><td>Automatic, from each script's metadata</td><td>Automatic</td><td>Automatic since version 4.7</td></tr>
+          <tr><th scope="row">Cloud sync</th><td class="me"><span class="no">No</span>Move scripts and saved values with <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#backup--restore">Backup &amp; restore</a></td><td>Dropbox, OneDrive, Google Drive, WebDAV</td><td>Google Drive, Dropbox, WebDAV and browser sync where available</td><td>Not listed</td></tr>
           <tr><th scope="row">Built-in ad blocking</th><td class="me"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr>
           <tr><th scope="row">Licence</th><td class="me">MIT</td><td>MIT</td><td>Closed source</td><td>MIT</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="table-note">On Chrome and Edge, every Manifest V3 userscript manager, Module Engine included, needs the browser's Allow User Scripts switch (Chrome 138 and later) or Developer mode before scripts can run.</p>
+    <p class="table-note">For Module Engine on Chrome and Edge, turn on <strong>Allow User Scripts</strong> in the extension details. In versions without that switch, including Chrome before 138, use <strong>Developer mode</strong>.</p>
+
+    <ul class="fits" aria-label="Module Engine userscript compatibility">
+      <li><strong>Will my script run?</strong><span>Module Engine stores up to 32 scripts locally. It supports <code>GM_*</code> and <code>GM.*</code> APIs for storage, requests, notifications and downloads. Check the <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#modules-and-userscripts">supported grants and metadata</a> before importing.</span></li>
+      <li><strong>Where will it run?</strong><span>Use <code>@run-in</code> to target regular tabs, private tabs or a Firefox container such as <code>container-id-2</code>. Private tabs also require permission from the browser.</span></li>
+    </ul>
 
     <div class="table-scroll" role="region" aria-labelledby="cmp-blockers" tabindex="0">
       <table class="cmp">
@@ -333,22 +348,26 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
           <tr><th scope="col"><span class="sr-only">Compared</span></th><th scope="col" class="me">Module Engine</th><th scope="col">uBlock Origin</th><th scope="col">uBlock Origin Lite</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Chrome and Edge</th><td class="me"><span class="yes">Yes</span>Manifest V3</td><td><span class="no">No</span>Chrome removed Manifest V2 extensions, and Edge is switching them off</td><td><span class="yes">Yes</span>Manifest V3</td></tr>
-          <tr><th scope="row">Firefox</th><td class="me"><span class="yes">Yes</span></td><td><span class="yes">Yes</span>The full version</td><td><span class="yes">Yes</span></td></tr>
-          <tr><th scope="row">Filter lists</th><td class="me">EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes), plus Module Engine's own reviewed ad, tracker and reported-threat lists</td><td>uBlock filters, EasyList, EasyPrivacy, Peter Lowe's list and many optional lists</td><td>uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list by default; more can be turned on</td></tr>
-          <tr><th scope="row">List updates</th><td class="me">Signed ad lists checked once on browser launch or extension reload</td><td>Downloaded automatically</td><td>With each extension release</td></tr>
-          <tr><th scope="row">Element hiding</th><td class="me"><span class="yes">Yes</span>Including a supported subset of advanced (procedural) rules</td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
-          <tr><th scope="row">Scriptlet filters</th><td class="me"><span class="yes">Yes</span>26 packaged scriptlets for your own rules and the community lists. Filters that need a trusted scriptlet, one Module Engine lacks or arguments it does not support are skipped. The lists' rules start as each page loads; your own start before a page's scripts once userscript access is allowed</td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
+          <tr><th scope="row">Chrome and Edge</th><td class="me"><span class="yes">Yes</span>Manifest V3, version 121+</td><td>Requires Manifest V2 support</td><td><span class="yes">Yes</span>Manifest V3</td></tr>
+          <tr><th scope="row">Firefox</th><td class="me"><span class="yes">Yes</span>Version 142+</td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
+          <tr><th scope="row">Filter lists</th><td class="me">Supported filters from <a href="https://github.com/JasXTD/Module-Engine/blob/main/lists/README.md#community-list-snapshots-browser-only-layer">seven community lists</a>, plus built-in ad and tracker rules and optional Reported Threats</td><td>uBlock filters, EasyList, EasyPrivacy, Peter Lowe's list and optional lists</td><td>uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list by default, plus optional rulesets</td></tr>
+          <tr><th scope="row">List updates</th><td class="me">Signed updates between releases. When enabled, automatic checks run once on browser launch or extension reload</td><td>Automatic list downloads</td><td>Bundled with extension updates</td></tr>
+          <tr><th scope="row">Dynamic filtering</th><td class="me">Block by requesting site, destination and resource type, or skip an inherited block</td><td>Block, allow or skip a matching dynamic rule</td><td>Site filtering modes</td></tr>
+          <tr><th scope="row">Element hiding</th><td class="me"><span class="yes">Yes</span>CSS and <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#cosmetic-filtering">advanced hiding rules</a></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span>Generic hiding requires Complete mode</td></tr>
+          <tr><th scope="row">Scriptlet filters</th><td class="me"><span class="yes">Yes</span><a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#scriptlet-filters">26 built-in scriptlets</a> for supported <code>##+js</code> filters from lists and custom rules</td><td><span class="yes">Yes</span>Includes trusted scriptlets</td><td><span class="yes">Yes</span>Bundled with rulesets</td></tr>
+          <tr><th scope="row">HTML response filtering</th><td class="me"><span class="no">No</span></td><td><span class="yes">Yes</span>On Firefox, removes elements before the browser parses the page</td><td><span class="no">No</span></td></tr>
           <tr><th scope="row">Element picker</th><td class="me"><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
-          <tr><th scope="row">Userscripts</th><td class="me"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr>
+          <tr><th scope="row">Userscript manager</th><td class="me"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr>
           <tr><th scope="row">Licence</th><td class="me">MIT</td><td>GPLv3</td><td>GPLv3</td></tr>
         </tbody>
       </table>
     </div>
 
-    <ul class="fits" aria-label="When another extension fits better">
-      <li><strong>You use Firefox and want the strongest blocker.</strong><span>uBlock Origin supports more scriptlets, more advanced dynamic rules and HTML response filtering. Module Engine converts supported filters from seven lists and offers site and global blocking controls.</span></li>
-      <li><strong>You run many scripts, rare GM APIs or several computers.</strong><span>Tampermonkey and Violentmonkey offer cloud sync. Module Engine stores up to 32 scripts locally. Check the supported APIs before importing scripts that require manager-specific grants.</span></li>
+    <p class="table-note">The maintainer’s pre-push check refreshes EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes). Module Engine skips unsupported filters, including trusted scriptlets.</p>
+
+    <ul class="fits" aria-label="Module Engine filtering examples">
+      <li><strong>Make an exception for one site</strong><span>Use <a href="https://github.com/JasXTD/Module-Engine/blob/main/docs/USER_GUIDE.md#dynamic-filtering">dynamic filtering</a> to block third-party scripts globally. If a site breaks, choose <b>Skip inherited block</b> for that site. Other filters still apply.</span></li>
+      <li><strong>Hide a sponsored card</strong><span>Advanced page hiding can match a “Sponsored” label and hide the whole card around it. The original HTML response stays intact.</span></li>
     </ul>
   </div>
 </section>
@@ -430,13 +449,13 @@ table.cmp { width: 100%; min-width: 760px; border-collapse: collapse; font-size:
       <p>This page loads nothing from other sites.</p>
     </div>
     <div>
-      <h2>Comparison sources (18 November 2026)</h2>
+      <h2 id="comparison-sources">Comparison sources</h2>
       <ul>
-        <li><a href="https://violentmonkey.github.io/" rel="noopener">Violentmonkey site</a> and <a href="https://github.com/violentmonkey/violentmonkey" rel="noopener">repository</a></li>
-        <li>Tampermonkey FAQ on <a href="https://www.tampermonkey.net/faq.php?q=Q406" rel="noopener">browsers</a>, <a href="https://www.tampermonkey.net/faq.php?q=Q209" rel="noopener">Allow User Scripts</a> and <a href="https://www.tampermonkey.net/faq.php?q=Q105" rel="noopener">sync</a>; <a href="https://en.wikipedia.org/wiki/Tampermonkey" rel="noopener">licence history</a></li>
+        <li><a href="https://violentmonkey.github.io/" rel="noopener">Violentmonkey</a>, <a href="https://violentmonkey.github.io/api/metadata-block/" rel="noopener">script metadata</a> and <a href="https://github.com/violentmonkey/violentmonkey" rel="noopener">repository</a></li>
+        <li>Tampermonkey <a href="https://www.tampermonkey.net/faq.php?q=Q406" rel="noopener">browser support</a>, <a href="https://www.tampermonkey.net/faq.php?q=Q105" rel="noopener">script sync</a> and <a href="https://www.tampermonkey.net/eula.php" rel="noopener">licence</a></li>
         <li><a href="https://github.com/greasemonkey/greasemonkey" rel="noopener">Greasemonkey repository</a> and <a href="https://wiki.greasespot.net/Version" rel="noopener">version history</a></li>
-        <li><a href="https://github.com/gorhill/uBlock" rel="noopener">uBlock Origin repository</a>; PCWorld on <a href="https://www.pcworld.com/article/3212428/firefox-is-now-the-last-major-browser-that-still-supports-ublock-origin.html" rel="noopener">Chrome</a> and <a href="https://www.pcworld.com/article/3209789/microsoft-edge-is-about-to-lose-ublock-origin-too.html" rel="noopener">Edge</a></li>
-        <li><a href="https://github.com/uBlockOrigin/uBOL-home" rel="noopener">uBlock Origin Lite repository</a> and <a href="https://github.com/uBlockOrigin/uBOL-home/releases" rel="noopener">releases</a></li>
+        <li><a href="https://github.com/gorhill/uBlock" rel="noopener">uBlock Origin</a>, <a href="https://github.com/gorhill/uBlock/wiki/Dynamic-filtering%3A-rule-syntax" rel="noopener">dynamic rules</a>, <a href="https://github.com/gorhill/uBlock/wiki/Resources-Library" rel="noopener">scriptlets</a> and <a href="https://github.com/gorhill/uBlock/wiki/Static-filter-syntax#html-filters" rel="noopener">HTML filters</a></li>
+        <li><a href="https://github.com/uBlockOrigin/uBOL-home" rel="noopener">uBlock Origin Lite</a>, <a href="https://github.com/uBlockOrigin/uBOL-home/wiki/Frequently-asked-questions-%28FAQ%29" rel="noopener">filtering capabilities</a> and <a href="https://github.com/uBlockOrigin/uBOL-home/wiki/Frequently-asked-questions-%28FAQ%29#when-do-filter-lists-update" rel="noopener">rule updates</a></li>
         <li>Chrome's <a href="https://developer.chrome.com/docs/extensions/reference/api/userScripts" rel="noopener">userScripts API</a></li>
       </ul>
     </div>

@@ -20,6 +20,8 @@
   <a href="https://jasxtd.github.io/Module-Engine/">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="#getting-started">Install</a> ·
+  <a href="#recent-changes">Recent changes</a> ·
+  <a href="#install-from-source-for-development">Test locally</a> ·
   <a href="#using-the-modules">Quick start</a> ·
   <a href="#translator">Translator</a> ·
   <a href="#strict-mode">Strict mode</a> ·
@@ -42,9 +44,18 @@ Install Module Engine from the official store for your browser.
 - [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/module-engine/)
 - [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/module-engine/kaabheghgaldfepafmoahhmaldnboklf)
 
-Your browser updates store installations after each release is approved. This README describes the current source, which may include changes still awaiting release. [Test a local build](#install-from-source-for-development).
+Your browser updates store installations after each release is approved. This README describes the current source. To try changes before they reach the stores, [test a local build](#install-from-source-for-development).
 
 To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module Engine's extension details. In versions without that switch, including Chrome before 138, turn on **Developer mode**.
+
+## Recent changes
+
+- **Firefox filtering** now covers hostnames with a trailing dot, such as `example.com.`. Wildcard exceptions in community lists also respect Module Engine's protected domains across all three browsers.
+- **Page protection** covers more pop-ups from embedded frames. The [Strict mode](#strict-mode) warning now appears on `www` sites when a service worker may limit protection.
+- **Userscript reviews** flag broad `@connect` permissions and make hidden Unicode characters visible in names and warnings.
+- **Userscript startup** [defers unused connections](docs/VERIFICATION.md#userscript-connection-timing--16-december-2026) until a script needs them. If a page stops responding during launch, the scope check times out so you can still disable the script.
+- **Private browsing** keeps script errors out of MCP diagnostics. Module Engine also refuses `GM_download` and `GM.download` in private tabs to prevent entries in regular download history.
+- **Filter-list updates** now show a warning in **Rules** if any signed ad-list snapshot is at least 90 days old or its date cannot be verified. Existing ad rules stay active. Reported Threats has a separate review expiry.
 
 ## Screenshots
 
@@ -64,7 +75,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
 - **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Strict mode](#strict-mode) also restricts new tabs, windows and downloads on sites you choose.
-- **Signed list updates** run once on browser launch or extension reload. You can switch ad filter updates and the optional Reported Threats list on or off under **Rules**. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
+- **Signed list updates** check once on browser launch or extension reload when enabled. Open **Rules** to check manually or change the settings for ad filters and the optional Reported Threats list. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
@@ -76,26 +87,36 @@ See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibi
 
 ## Install from source for development
 
-To test a store build, download a [release package](https://github.com/JasXTD/Module-Engine/releases/latest) or run `node scripts/package-extension.cjs build` (Node.js 22+). Extract the **chromium** ZIP for Chrome or Edge, or the **firefox** ZIP for Firefox.
+Run the commands below from the repository root with **Node.js 22+**. Load the generated build for your browser. Loading the repository root skips the browser-specific manifest and filtering rules.
+
+For a previously published version, download a [release package](https://github.com/JasXTD/Module-Engine/releases/latest). Chrome and Edge share the **chromium** ZIP. Firefox uses the **firefox** ZIP.
 
 ### Chrome and Edge
 
-For **Log → Blocked servers**, run `node scripts/package-extension.cjs unpacked` from the source folder with Node.js 22+. Load the folder it prints, `dist/v<version>/chrome-unpacked`. Only the development build receives the exact request and rule together.
+The unpacked development build shows the request and matching rule together under **Log → Blocked servers**. If you already have the current build in the folder below, skip the build command.
+
+```sh
+node scripts/package-extension.cjs unpacked --out dist/security-review-preview/chrome-unpacked
+```
 
 1. Open `chrome://extensions` or `edge://extensions`.
-2. Enable **Developer mode**.
-3. Select **Load unpacked** and choose the folder containing `manifest.json`.
-4. Open **Module Engine** from the extensions menu.
+2. Enable **Developer mode**. If you have another copy of Module Engine enabled in this profile, disable it for the test.
+3. Select **Load unpacked** and choose `dist/security-review-preview/chrome-unpacked`.
+4. Refresh the websites you want to test and open **Module Engine** from the toolbar.
 
-**To update an unpacked copy**, build into a fresh folder with `node scripts/package-extension.cjs unpacked --out dist/next` and copy its contents into the folder you loaded. On the extensions page, select **Reload** on Module Engine, then refresh open websites. Reload reads that folder. It does not fetch changes from GitHub. [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload-the-extension) · [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading#locally-updating-an-extension-reload)
+**Already loaded a copy?** Reload reads the folder you originally selected. The packager requires a new output folder, so rebuild with a fresh path such as `--out dist/next`. Copy its contents into the loaded folder, select **Reload** on the extensions page and refresh your open websites. Without `--out`, the default build path is `dist/v<version>/chrome-unpacked`.
+
+[Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload-the-extension) · [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading#locally-updating-an-extension-reload)
 
 ### Firefox
 
-Use the extracted **firefox** ZIP. Packaging generates the Firefox rules for hostnames with a final DNS dot and applies protected-domain exclusions to older signed filter lists. Loading the repository root skips these steps.
+```sh
+node scripts/package-extension.cjs build --out dist/security-review-preview
+```
 
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Select **Load Temporary Add-on**.
-3. Choose the folder's `manifest.json`.
+1. Extract `dist/security-review-preview/module-engine-<version>-firefox.zip` into a fresh folder.
+2. Open `about:debugging#/runtime/this-firefox` and select **Load Temporary Add-on**.
+3. Choose `manifest.json` inside the extracted folder.
 
 After updating the extracted files, select **Reload** and refresh open websites. Firefox removes [temporary add-ons](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) on restart.
 
@@ -113,7 +134,9 @@ If you [connect your own local LLM server](docs/USER_GUIDE.md#connect-your-own-l
 - **Private translation** shows the result in a separate extension tab. **Translate selection** and **Select A to B** also use that tab.
 - **Auto-translate this site with local LLM** translates new text and future visits for the exact site you approve. Enable it only on sites you trust.
 
-The local model connection is isolated from userscripts. The site and its scripts can still change the source text and read translations displayed on the page. Choose **Private translation** to keep the result off the site.
+The site and its scripts can change the source text and read translations displayed on the page. Choose **Private translation** to keep the result off the site.
+
+**Review [userscript network access](docs/USER_GUIDE.md#userscript-http-requests) before connecting.** Allowing the extension's origin on your server can also allow requests from userscripts with HTTP or download access to that address. Those scripts can contact the server independently of Translator's site approvals.
 
 ### Strict mode
 
@@ -128,7 +151,11 @@ Open **This site → Site settings**, turn on **Block pop-ups and redirects**, t
 3. Review the code, site matches and requested access. Save the script, then prepare and review any dependencies.
 4. Enable **Run this script** and reload a matching page.
 
-Scripts can listen for URL changes, log to the developer console and keep separate data for each tab. The library holds up to 32 scripts. Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
+Scripts can listen for URL changes, keep separate data for each tab and use `@run-in` to select regular tabs, private tabs or specific Firefox containers. With the appropriate grants, they can [control tab audio](docs/USER_GUIDE.md#tab-audio), [exchange messages](docs/USER_GUIDE.md#script-messages) and [respond to notification clicks](docs/USER_GUIDE.md#clipboard-notifications-and-downloads).
+
+Check `@connect` before enabling network or cookie access. For example, `@connect co.uk` covers unrelated sites across that suffix. Without `@connect`, HTTP and download grants allow requests to any HTTP(S) destination, including local services.
+
+The library holds up to 32 scripts. Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
 
 [Editing and organization](docs/USER_GUIDE.md#editing-and-organizing-scripts) · [Installs and updates](docs/USER_GUIDE.md#installing-and-updating-scripts) · [Compatibility and APIs](docs/USER_GUIDE.md#modules-and-userscripts)
 
@@ -142,34 +169,40 @@ Open **Modules & scripts → Network** for optional request/response metadata ca
 
 ## How it compares
 
-Module Engine is the only one of these extensions that both blocks ads and runs userscripts. This was checked against each project's own pages and recent reporting on 18 November 2026. The [project site](https://jasxtd.github.io/Module-Engine/#compare) has the detailed tables and sources.
+Module Engine combines built-in ad blocking with a userscript manager. You can use either module on its own or run both together. The [project site](https://jasxtd.github.io/Module-Engine/#compare) has more detailed comparisons.
 
-| Extension | Blocks ads | Runs userscripts | Chrome and Edge | Firefox | Licence |
+| Extension | Built-in ad blocking | Userscript manager | Chrome and Edge | Firefox | Licence |
 | --- | --- | --- | --- | --- | --- |
 | **Module Engine** | Yes | Yes | Yes, Manifest V3 | Yes | MIT |
-| Violentmonkey | No | Yes | Yes; Chrome build is Manifest V3 | Yes | MIT |
-| Tampermonkey | No | Yes | Yes, Manifest V3 | Yes | Closed source |
-| Greasemonkey | No | Yes | No | Yes | MIT |
-| uBlock Origin | Yes | No | No longer (Manifest V2) | Yes | GPLv3 |
-| uBlock Origin Lite | Yes | No | Yes, Manifest V3 | Yes | GPLv3 |
+| [Violentmonkey](https://violentmonkey.github.io/) | No | Yes | Yes, Manifest V3 on Chrome | Yes | MIT |
+| [Tampermonkey](https://www.tampermonkey.net/) | No | Yes | Yes, Manifest V3 | Yes | Closed source |
+| [Greasemonkey](https://github.com/greasemonkey/greasemonkey) | No | Yes | No | Yes | MIT |
+| [uBlock Origin](https://github.com/gorhill/uBlock) | Yes | No | Requires Manifest V2 | Yes | GPLv3 |
+| [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) | Yes | No | Yes, Manifest V3 | Yes | GPLv3 |
 
-The others go further in their own areas:
+- **[Dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering).** Match requests by site, destination and resource type. You can block third-party scripts globally and choose **Skip inherited block** on one site. Other filters still apply. [uBlock Origin](https://github.com/gorhill/uBlock/wiki/Dynamic-filtering%3A-rule-syntax) also supports an explicit `allow` action.
+- **Page filtering.** Module Engine can [hide a whole card by its “Sponsored” label](docs/USER_GUIDE.md#cosmetic-filtering) and run [supported `##+js` scriptlets](docs/USER_GUIDE.md#scriptlet-filters) from lists or custom rules. uBlock Origin also supports [trusted scriptlets](https://github.com/gorhill/uBlock/wiki/Resources-Library) and, on Firefox, [HTML filtering](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax#html-filters) before the browser parses the page.
+- **Filter updates.** Module Engine can receive signed rule updates between releases. When enabled, it checks once at browser startup or extension reload. [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home/wiki/Frequently-asked-questions-%28FAQ%29#when-do-filter-lists-update) ships its rules with each extension update.
+- **Userscript compatibility.** Module Engine supports `GM_*` and `GM.*` APIs for storage, requests, notifications and downloads. Use `@run-in` to target regular tabs, private tabs or numbered Firefox containers. Check the [supported grants and metadata](docs/USER_GUIDE.md#modules-and-userscripts) before importing a script.
+- **Script sync.** Tampermonkey and Violentmonkey can sync scripts across browsers. In Module Engine, you can transfer scripts and their saved values manually with [Backup & restore](docs/USER_GUIDE.md#backup--restore).
 
-- uBlock Origin supports more scriptlets, more advanced dynamic rules and HTML response filtering. Module Engine converts supported filters from seven lists and offers site and global blocking controls.
-- uBlock Origin Lite refreshes its rules with every store release.
-- Tampermonkey and Violentmonkey support cloud sync. Module Engine supports `@run-in` for normal tabs, private tabs and numbered Firefox containers. Check the [supported grants and metadata](docs/USER_GUIDE.md#modules-and-userscripts) for compatibility limits.
-
-The maintainer’s Git push refreshes EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes).
+Module Engine converts supported filters from [seven community lists](lists/README.md#community-list-snapshots-browser-only-layer). The maintainer’s pre-push check refreshes EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes).
 
 ## Browser support and verification
 
 Module Engine supports Chrome and Edge 121 and later, and Firefox 142 and later.
 
-On **15 December 2026**, all **871 Node tests** passed for the seven-list build. The converted network rules kept all 70,465 earlier conditions. [Browser checks and page-load measurements](docs/VERIFICATION.md#seven-community-lists--15-december-2026)
+On **16 December 2026**, **957 Node tests**, **311 PowerShell assertions** and **8 Python tests** passed during the security review. The browser suites passed **3,851 checks** using local test pages and isolated profiles on Windows.
 
-On **14 December 2026**, all **853 Node tests** passed. The offline browser suites passed **184 Strict mode checks** (62 in Chrome, 62 in Edge and 60 in Firefox), **616 headless Chrome userscript checks** and **37 package checks** across the three browsers.
+| Browser | Checks passed |
+| --- | ---: |
+| Chrome 159 | 1,296 |
+| Edge 159 | 1,296 |
+| Firefox 162 | 1,259 |
 
-In Chrome and Edge, a test userscript received an empty control connection and **zero Translator connections**. We used fixed server replies in all three browsers to test access and cancellation. Translation quality was outside the test scope. [Test details and earlier results](docs/VERIFICATION.md)
+These checks covered filtering, Strict mode, userscript permissions, private windows, signed list updates and package loading. Counts include repeated checks across browsers. [Test commands and earlier results](docs/VERIFICATION.md)
+
+In a separate Chrome and Edge test, a userscript received an empty control connection and **zero Translator connections**. Tests used fixed server replies to check access and cancellation across all three browsers. Translation quality was outside the test scope. [Translator test details](docs/VERIFICATION.md#local-llm-translation-and-userscripts--14-december-2026)
 
 ## Privacy and limits
 
