@@ -67,7 +67,7 @@ function protocol(write) {
 const navigationContextError = error =>
   /"message":"(Inspected target navigated or closed|Execution context was destroyed\.?|Cannot find context with specified id)"/.exec(error?.message)?.[1];
 
-async function chromium(extension, profile, denyPort, { headless = true, networkMode = 'offline', downloadDirectory, enableInIncognito } = {}) {
+async function chromium(extension, profile, denyPort, { headless = true, networkMode = 'offline', downloadDirectory, enableInIncognito, browserAlerts = false } = {}) {
   if (!['offline', 'live-public'].includes(networkMode)) throw new Error('Unknown browser network mode');
   if (downloadDirectory) {
     await fs.mkdir(path.join(profile, 'Default'), { recursive: true });
@@ -88,6 +88,7 @@ async function chromium(extension, profile, denyPort, { headless = true, network
   }
   const child = spawn(executable, [
     ...(headless ? ['--headless=new'] : ['--window-size=1280,900']),
+    ...(browserAlerts ? ['--disable-features=NativeNotifications'] : []),
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--disable-component-update', '--disable-sync', '--enable-unsafe-extension-debugging',
     '--disable-quic', '--dns-prefetch-disable',
@@ -272,7 +273,7 @@ async function chromium(extension, profile, denyPort, { headless = true, network
   } catch (error) { await close(); error.message += `\nBrowser exit ${child.exitCode}: ${stderr}`; throw error; }
 }
 
-async function firefox(extension, profile, denyPort, { ruleFeedback = true, downloadDirectory } = {}) {
+async function firefox(extension, profile, denyPort, { ruleFeedback = true, downloadDirectory, headless = true, enableInIncognito = false } = {}) {
   const firefoxExecutable = process.env.BLOCKADS_TEST_BROWSER || executables.firefox;
   const uuid = 'd73f30ed-9a72-486f-84f7-8a1d16be7021';
   await fs.mkdir(profile, { recursive: true });
@@ -301,7 +302,7 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
   ].join('\n'));
   // Extension pages are privileged contexts to BiDi. Firefox 159 no longer has
   // --remote-allow-system-access, which older releases need, and reads this instead.
-  const child = spawn(firefoxExecutable, ['--headless', '--no-remote', '--profile', profile,
+  const child = spawn(firefoxExecutable, [...(headless ? ['--headless'] : []), '--no-remote', '--profile', profile,
     '--remote-allow-system-access', '--remote-debugging-port', '0', 'about:blank'],
   { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' } });
   let stderr = '';
@@ -344,7 +345,7 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
       const errors = window.moduleEngineErrors = [], all = window.moduleEngineScriptErrors = [], prefix = ${JSON.stringify(`moz-extension://${uuid}/`)};
       Services.console.registerListener({ observe(message) {
         if (!(message instanceof Ci.nsIScriptError) || message.flags & (message.warningFlag | message.infoFlag)) return;
-        if (String(message.sourceName).startsWith(prefix)) errors.push({ text: message.errorMessage, source: message.sourceName });
+        if (String(message.sourceName).startsWith(prefix)) errors.push({ text: message.errorMessage, source: message.sourceName, line: message.lineNumber });
         // Bounded view of every uncaught script error, including page and
         // userscript sandboxes, for fixtures that must prove one stays absent.
         all.push({ text: String(message.errorMessage).slice(0, 512), source: String(message.sourceName).slice(0, 512) });
@@ -364,6 +365,27 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
       if (result.type === 'exception') throw new Error(JSON.stringify(result.exceptionDetails));
       return result.result.type === 'undefined' ? undefined : JSON.parse(result.result.value);
     };
+    if (enableInIncognito) {
+      // Use Firefox's own moz:allowPrivateBrowsing sequence, but wait for
+      // initial storage reads before reloading the temporary test extension.
+      // https://github.com/mozilla-firefox/firefox/blob/main/remote/shared/Addon.sys.mjs
+      const deadline = Date.now() + 15000;
+      while (!await evaluate('!!currentSettings && !busy && scriptStatusEl.textContent.includes("saved")')) {
+        if (Date.now() >= deadline) throw new Error('Initial Firefox popup did not finish loading.');
+        await pause(25);
+      }
+      await navigate(popup, 'about:blank');
+      await chromeEvaluate(`(async () => {
+        const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+        const { ExtensionPermissions } = ChromeUtils.importESModule('resource://gre/modules/ExtensionPermissions.sys.mjs');
+        const fixture = await AddonManager.getAddonByID('blockads-shield@local.extension');
+        if (!fixture?.temporarilyInstalled) throw new Error('Expected a temporary fixture.');
+        await ExtensionPermissions.add(fixture.id, { permissions: ['internal:privateBrowsingAllowed'], origins: [] });
+        await fixture.reload();
+      })()`);
+      await navigate(popup, `moz-extension://${uuid}/src/ui/popup/popup.html`);
+      if (!await evaluate('browser.extension.isAllowedIncognitoAccess()')) throw new Error('Test private access unavailable.');
+    }
     // BiDi refuses browsingContext.activate on privileged contexts, but not
     // screenshots or native input, so extension pages front themselves.
     const front = async target => {
@@ -760,7 +782,16 @@ if (require.main === module) (async () => {
     const communityHit = async () => (await match(`https://${communityHost}/fixture.js`)).matchedRules.some(rule => rule.rulesetId === 'community_ruleset');
     check((await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).includes('community_ruleset'), 'community ruleset is enabled by default');
     check(await communityHit(), 'community list domain is blocked');
+    // Exercise a host from the packaged Badware list in the native rules
+    // engine. testMatchOutcome is a dry run and sends no traffic to the host.
+    const badware = await fs.readFile(path.join(root, 'lists/community/ublock-badware.txt'), 'utf8');
+    const host = /^\|\|([a-z0-9.-]+\.[a-z]+)\^\$all$/m.exec(badware)?.[1];
+    check(Boolean(host), 'Badware snapshot includes host-scoped all rules');
+    const badwareHit = async type => (await match('https://' + host + '/fixture', type)).matchedRules
+      .some(rule => rule.rulesetId === 'community_ruleset' && communityRules[rule.ruleId-1].action.type === 'block');
+    check(await badwareHit('main_frame') && await badwareHit('script'), 'Badware blocks the listed navigation and script');
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: false } } });
+    check(!await badwareHit('main_frame'), 'Badware follows the community switch independently of Reported Threats');
     check(!(await communityHit()), 'community switch disables its rules');
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: true } } });
     check(await communityHit(), 'community switch re-enables its rules');
@@ -989,16 +1020,40 @@ if (require.main === module) (async () => {
         rejectedGrouped: rejected.filter(rule => rule.includes(',\\n')).map(rule => rule.slice(0, 160)), rejectedSingle: rejected.filter(rule => !rule.includes(',\\n')) };
     }))`);
     check(evidence.genericSheets.every(item => item.grouped > 0 && !item.rejectedGrouped.length), 'this browser parses every grouped rule of both generic stylesheets');
+    const siblingSelector = bundleCosmetic.genericStatic.perFrame.find(s => /^#[\w-]+\s*~\s*\*$/.test(s));
+    const siblingHidden = 'getComputedStyle(document.getElementById("siblingFixture").lastElementChild).display === "none"';
+    if (siblingSelector) {
+      const trigger = siblingSelector.split('~')[0].trim().slice(1);
+      check(await browser.evaluate(`(() => {
+        const fixture = document.createElement('section');
+        fixture.id = 'siblingFixture';
+        for (let i = 0; i < 3; i++) fixture.append(document.createElement('div'));
+        document.body.append(fixture);
+        return !document.getElementById('blockads-cosmetic-shield').textContent.includes(${JSON.stringify(siblingSelector)}) &&
+          getComputedStyle(fixture.lastElementChild).display !== 'none';
+      })()`, page), 'the broad sibling selector waits for its anchor ID');
+      await browser.evaluate(`document.getElementById('siblingFixture').children[1].id = ${JSON.stringify(trigger)}`, page);
+      await until(browser, siblingHidden, page);
+      check(await browser.evaluate('getComputedStyle(document.getElementById("siblingFixture").firstElementChild).display !== "none"', page),
+        'a later ID change hides following siblings only');
+    }
     const toggleStarted = Date.now();
     await send({ type: 'UPDATE_SETTINGS', patch: { genericCosmeticFiltering: false } });
     await until(browser, 'getComputedStyle(document.getElementById("genericAd")).display !== "none"', page);
     check(true, 'turning generic cosmetics off restores the generic fixture');
+    if (siblingSelector) check(!await browser.evaluate(siblingHidden, page), 'turning generic cosmetics off restores siblings');
     check(await browser.evaluate('document.documentElement.hasAttribute("data-me-generic-off") && getComputedStyle(document.getElementById("lateGeneric")).display !== "none"', page),
       'the open page revokes its registered generic stylesheets');
     await send({ type: 'UPDATE_SETTINGS', patch: { genericCosmeticFiltering: true } });
     await until(browser, 'getComputedStyle(document.getElementById("genericAd")).display === "none"', page);
     check(await browser.evaluate('!document.documentElement.hasAttribute("data-me-generic-off") && getComputedStyle(document.getElementById("lateGeneric")).display === "none"', page),
       'turning generic cosmetics on again reinstates the page\'s own stylesheets');
+    if (siblingSelector) {
+      await until(browser, siblingHidden, page);
+      await browser.evaluate('document.getElementById("siblingFixture").children[1].removeAttribute("id")', page);
+      check(!await browser.evaluate(siblingHidden, page), 'after re-enabling filtering, removing the anchor restores siblings');
+      await browser.evaluate('document.getElementById("siblingFixture").remove()', page);
+    }
     evidence.cosmetic = { genericSelectors: bundleCosmetic.generic.length, toggleRoundTripMs: Date.now() - toggleStarted,
       styleCharacters: await browser.evaluate('document.getElementById("blockads-cosmetic-shield").textContent.length', page) };
 
@@ -1301,11 +1356,7 @@ if (require.main === module) (async () => {
       await browser.evaluate(`(setTimeout(() => { throw new Error(${JSON.stringify(canary)}); }), true)`);
       await until({ evaluate: async () => (await browser.consoleErrors()).some(error => error.text.includes(canary)) },
         'an uncaught error on an extension page reaches the console store');
-      const reported = (await browser.consoleErrors()).filter(error => !error.text.includes(canary));
-      // Leaving a page with a reply pending is ordinary: Firefox's own wrapPromise
-      // logs the dropped reply for that page. Keep it as evidence, as above.
-      evidence.closedPageErrors = reported.filter(error => /^Promise (rejected|resolved) (after context unloaded|while context is inactive)/.test(error.text));
-      evidence.extensionErrors = reported.filter(error => !evidence.closedPageErrors.includes(error));
+      evidence.extensionErrors = (await browser.consoleErrors()).filter(error => !error.text.includes(canary));
       check(evidence.extensionErrors.length === 0, 'no uncaught errors on Firefox extension pages, background or content scripts');
     }
     evidence.success = true;

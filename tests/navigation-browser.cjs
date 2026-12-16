@@ -174,13 +174,7 @@ async function runNavigation({ b, manager, send, check, until, browse, scriptSou
     check('Deny proxy reports no unexpected errors', evidence.proxyErrors.length === 0);
     evidence.navigation = { transport, retainedSections: 5, draftSaved: true, pendingReview: true, capturePreserved: true, reloadAndCloseRevoke: true };
     const errors = evidence.browser === 'firefox' ? await b.consoleErrors() : b.events.filter(event => event.method === 'Runtime.exceptionThrown');
-    // Firefox itself reports a pending content-script reply dropped by closing
-    // a page. Match only this known lifecycle diagnostic, as the blocker and
-    // install suites do, and retain it separately from extension/UI failures.
-    evidence.navigationClosedPageErrors = evidence.browser === 'firefox' ? errors.filter(error =>
-      ['/src/blocking/content.js', '/src/blocking/generic-static.js', '/src/appearance/website-theme.js'].some(file => error.source === 'moz-extension://' + b.id + file) &&
-      /^Promise (?:rejected|resolved) (?:after context unloaded|while context is inactive)/.test(error.text)) : [];
-    evidence.navigationErrors = errors.filter(error => !evidence.navigationClosedPageErrors.includes(error));
+    evidence.navigationErrors = errors;
     check('Navigation has no unexpected browser errors', evidence.navigationErrors.length === 0);
   } catch (error) {
     evidence.navigationFailure = await get('return {host:location.href,section:d.location.href,state:history.state,dialogs:[...d.querySelectorAll("dialog[open]")].map(e=>e.id),frames:[...document.querySelectorAll("iframe.me-section-frame")].map(e=>({section:e.dataset.meSection,hidden:e.hidden,inert:e.inert})),notice:d.getElementById("sectionNavigationError")?.textContent};').catch(() => null);

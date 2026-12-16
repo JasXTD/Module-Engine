@@ -183,8 +183,9 @@ function renderUI() {
   toggleCommunity.checked = settings.rulesets.community_ruleset;
   const updated = communityStatus?.source === "update" && communityStatus.lists.length ? communityStatus : null;
   const lists = updated?.lists || communityInfo?.lists || [];
+  communityStatusEl.title = lists.map(list => list.title).join(", ");
   communityStatusEl.textContent = !updated && !communityInfo ? "Snapshot details unavailable" : !lists.length ? "No list snapshot is built"
-    : `${lists.map(list => list.title).join(" + ")} · ${(updated || communityInfo).networkRules.toLocaleString()} rules · ` +
+    : `${lists[0].title}${lists.length > 1 ? " + " + (lists.length - 1) + " more" : ""} · ${(updated || communityInfo).networkRules.toLocaleString()} rules · ` +
       `${(lists[0].lastModified || "").replace(/ \d\d:\d\d.*$/, "")}${updated ? " · updated" : ""}`;
   toggleFlags.checked = settings.flagSuspects;
   flagStatusEl.classList.toggle("has-flags", Boolean(flagCount));
@@ -389,22 +390,35 @@ async function refreshScriptCommands() {
     if (section.hidden) return;
     for (const command of response.commands) {
       const button = document.createElement('button'), label = document.createElement('span'), script = document.createElement('small');
-      button.type = 'button'; button.title = command.title; button.accessKey = command.accessKey;
+      button.type = 'button'; button.title = command.title || ''; button.accessKey = command.accessKey || '';
       label.textContent = command.caption;
       if (command.icon) { const icon = document.createElement('img'); icon.src = command.icon; icon.alt = ''; icon.width = 16; icon.height = 16; label.prepend(icon); }
-      script.textContent = command.scriptName + (command.frameId ? ' · frame ' + command.frameId : '');
+      script.textContent = command.scriptName + (command.members?.length > 1 ? ' · ' + command.members.length + ' frames' : command.frameId ? ' · frame ' + command.frameId : command.clickedFrame ? ' · top frame' : '');
       button.append(label, script);
-      button.addEventListener('click', async event => {
+      const run = async event => {
+        if (!event.isTrusted || button.disabled) return;
+        if (event.type === 'keydown') {
+          if (event.repeat || !['Enter', ' '].includes(event.key)) return;
+          event.preventDefault();
+        }
         button.disabled = true; button.dataset.commandBusy = 'true'; error.textContent = '';
         try {
-          const result = await api.runtime.sendMessage({ type: 'US_MENU_RUN', tabId: activeTabId,
+          const result = await api.runtime.sendMessage(command.manual
+            ? { type: 'US_RUN_ONCE', tabId: activeTabId, ...command.manual }
+            : { type: 'US_MENU_RUN', tabId: activeTabId,
             connectionId: command.connectionId, menuId: command.id,
-            event: { altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey } });
+            members: command.members,
+            event: { key: event.key || (event.detail === 0 ? command.accessKey : ''), altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey } });
           if (!result?.ok) throw new Error(result?.error || 'Script command unavailable.');
-          if (result.autoClose) window.close();
+          if (command.manual) {
+            button.remove();
+            error.textContent = 'Started ' + command.scriptName + ' on this page.';
+          } else if (result.autoClose) window.close();
         } catch (failure) { error.textContent = failure.message; }
         finally { button.dataset.commandBusy = 'false'; button.disabled = busy || !currentSettings; }
-      });
+      };
+      button.addEventListener('click', run);
+      button.addEventListener('keydown', run);
       list.append(button);
     }
     if (!response.commands.length) error.textContent = 'No script commands on this page.';

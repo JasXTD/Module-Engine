@@ -71,7 +71,16 @@
   function compareVersions(inUse, downloaded) {
     let newer = false;
     for (const list of downloaded) {
-      const current = inUse.find(item => item.id === list.id)?.version || '';
+      const active = inUse.find(item => item.id === list.id);
+      if (list.id.startsWith('ublock-')) {
+        const before = Date.parse(active?.lastModified), after = Date.parse(list.lastModified);
+        if (!Number.isFinite(after) || !Number.isFinite(before) || after < before) {
+          throw new Error('Invalid or older snapshot for ' + list.title + '.');
+        }
+        if (after > before) newer = true;
+        continue;
+      }
+      const current = active?.version || '';
       // Missing time digits denote the start of that interval. Midnight and
       // the same date without a time therefore compare equal.
       const previous = current.padEnd(14, '0'), incoming = list.version.padEnd(14, '0');

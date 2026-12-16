@@ -5,6 +5,7 @@
   const modalSelector = 'dialog[open],[role="dialog"],[aria-modal="true"],[popover]';
   const overlaySelector = 'dialog,[role="dialog"],[aria-modal="true"],[popover]';
   const mainSelector = 'main,[role="main"]';
+  const structure = overlaySelector + ',' + mainSelector;
   const batchElements = 4096, batchRoots = 64, batchActions = 64;
   const maxHidden = 64;
   const text = element => (element.textContent || '').slice(0, 4000).replace(/\s+/g, ' ').trim();
@@ -76,12 +77,19 @@
 
     function indexElement(node, selector) {
       if (!node.matches(selector)) { index.delete(node); return; }
+      // With one action group a match outside the structural selectors
+      // already identifies a control. A dialog or main may itself be one.
+      const structural = node.matches(structure);
       const policies = [];
-      for (const [actions, group] of groups) if (node.matches(actions)) {
+      for (const [actions, group] of groups) {
+        if ((structural || groups.size > 1) && !node.matches(actions)) continue;
         // The live value of an input can change without any DOM mutation.
-        for (const rule of group) if (node.localName === 'input' || rule.anchor(node)) policies.push(rule);
+        if (node.localName === 'input') { policies.push(...group); continue; }
+        // Share the normalized text only for this element in this pass.
+        const label = group[0].label, value = label?.(node);
+        for (const rule of group) if (rule.anchor(node, rule.label === label ? value : undefined)) policies.push(rule);
       }
-      const modal = node.matches(overlaySelector), main = node.matches(mainSelector);
+      const modal = structural && node.matches(overlaySelector), main = structural && node.matches(mainSelector);
       if (policies.length || modal || main) index.set(node, { policies, modal, main });
       else index.delete(node);
     }
@@ -99,7 +107,7 @@
       const roots = new Map([[doc, rebuild]]);
       if (rebuild) index = new WeakMap();
       added.clear(); changed.clear(); rebuild = false;
-      const selector = [overlaySelector, mainSelector, ...groups.keys()].join(',');
+      const selector = [structure, ...groups.keys()].join(',');
       const modals = [], mains = [], matches = new Map(), overlays = new Map();
       let elements = 0, components = 0, actions = 0, yielded = false;
       // A live iterator survives removal of its current node while suspended.

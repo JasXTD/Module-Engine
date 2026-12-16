@@ -54,6 +54,15 @@ test('exceptions decide whether a generic selector is in the main sheet, the exc
   assert.throws(() => compile({ generic: [], allow: {}, exceptions: [{ include: [], selector: '.x' }] }), /Invalid exception rule/);
 });
 
+test('only plain ID-anchored universal sibling selectors wait for the ID in each frame', () => {
+  const generic = ['#notice ~ *', '#notice2~*', '#notice ~ div', '.notice ~ *', '#notice + *', '#notice ~ *, .banner'];
+  const { genericStatic, stylesheets } = compile({ generic, allow: {}, exceptions: [] });
+  assert.deepEqual(genericStatic.perFrame, generic.slice(0, 2));
+  assert.ok(!stylesheets.base.includes('#notice2~*'));
+  assert.ok(stylesheets.base.includes('#notice ~ div' + condition));
+  assert.ok(stylesheets.base.includes('.banner' + condition));
+});
+
 test('the offline compiler rejects malformed, non-UTF-8 and oversized input without partial output', () => {
   for (const input of ['{', '{}', JSON.stringify({ generic: [], allow: {}, exceptions: [{}] }), Buffer.from([0xff, 0xfe]), Buffer.alloc(8 * 1024 * 1024 + 1, 32)]) {
     const result = spawnSync(process.execPath, [path.join(root, 'scripts/compile-generic-css.cjs')], { input, encoding: 'utf8', timeout: 10000 });

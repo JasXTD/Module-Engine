@@ -74,9 +74,9 @@ snapshot stored under `community/`: `id`, `title`, `file`, HTTPS `source`, `upda
 `downloadedAtUtc` and `sha256`. The builder refuses unknown or missing fields, duplicate ids,
 files outside `community/`, non-HTTPS sources, an `updates` other than `download` or `release`,
 future download times, files over 8 MiB, and any file whose SHA-256 differs from its record. It
-reads the snapshots locally. The maintainer’s pre-push hook refreshes the two fixed EasyList files
-and assembles uBlock filters from the approved files at one official uAssets commit. The catalog’s
-`download` and `release` labels describe the original single-file and assembled snapshot formats.
+reads the snapshots locally. The maintainer’s pre-push hook refreshes EasyList, EasyList China, EasyPrivacy
+and the four uBlock snapshots at a single official uAssets commit. The catalog labels EasyList
+family snapshots `download` and uBlock snapshots `release`.
 The extension reads the signed project feed. [Development](../docs/DEVELOPMENT.md#filter-list-updates-in-the-extension)
 
 `ublock-filters.txt` is uBlock filters, the main list of uBlock Origin, from the `filters/`
@@ -85,7 +85,17 @@ folder of [uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets). The
 `scripts/make-ublock-snapshot.cjs` assembles the approved files offline. It places each included
 file between `! >>>>>>>> name` and `! <<<<<<<< name` comments and replaces the
 `%timestamp%` in `! Last modified:` with the commit time. The same inputs give the same bytes.
-The extension package includes this snapshot alongside the compiled rules.
+The extension package includes all four uBlock snapshots alongside the compiled rules.
+Privacy, Badware risks and Quick fixes are individual files with a commit timestamp.
+The additional resource-abuse include in Privacy is inert. EasyPrivacy omits three exact
+public filters whose paths or hostnames collide with the repository privacy check.
+The hook pins the omitted lines by SHA-256. The catalog hashes the packaged inputs.
+
+The four supplemental lists contribute blocks and hiding rules. Their exceptions cannot
+be scoped to that list in a shared ruleset, so the converters skip them and record a count.
+For Badware, a plain host with only `$all` covers the supported resource types including
+top-level navigation. Other `$all` patterns are skipped. Badware is a community list,
+separate from the optional dated Reported Threats evidence.
 
 The converters read uBlock Origin's own syntax as follows:
 
@@ -121,7 +131,7 @@ Exceptions for domains on Module Engine's own ad, tracker or site-check lists ar
 exceptions exclude those domains. The build fails if the snapshots would exceed 29,000
 rules, which keeps room in Chrome's guaranteed 30,000-rule budget. The compiled total is
 `networkRules` in [community-info.json](../rules/community-info.json).
-The lists are third-party data: EasyList and EasyList China under the EasyList licence, and
+The lists are third-party data: EasyList, EasyList China and EasyPrivacy under the EasyList licence, and
 uBlock filters under the GNU GPL version 3. See the main README for attribution.
 
 The cosmetic bundle now uses `schemaVersion: 3`: `hide` and `allow` retain the
@@ -154,8 +164,7 @@ the extension runs only its own packaged scriptlets with them. EasyList and Easy
 China contain no scriptlet filters. The build records the accepted count in `scriptletRules`
 and the number skipped for unsupported names or arguments in `skipped` in `community-info.json`. Sites
 written as `name.*` are dropped as for site hiding. A bundle without the key has no
-scriptlets. The converters accept at most 20,000 scriptlet candidates; this bundle has
-about 8,200.
+scriptlets. The converters accept at most 20,000 scriptlet candidates.
 
 Generic selectors are also compiled into two stylesheets that the extension
 registers for http(s) frames, instead of sending the list to every frame.

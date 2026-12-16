@@ -18,6 +18,7 @@
     const failure = error => text(error?.message || String(error), 512);
     function stop(session, reason = 'Debugging disconnected.') {
       if (active !== session) return;
+      session.handlers?.close();
       active = null; clearTimeout(session.timer); userscripts.setDiagnosticSink(null); session.logs.length = 0; session.proposals.clear();
       try { session.port.postMessage({ type: 'closed', error: reason }); } catch { /* Context already closed. */ }
       try { session.port.disconnect(); } catch { /* Already disconnected. */ }
@@ -189,6 +190,10 @@
     async function read(session, name, args) {
       const tool = protocol.call(name, args);
       if (!tool.scope || !session.scopes.includes(tool.scope)) throw new Error('This debugging scope was not approved.');
+      if (tool.scope === protocol.HANDLERS) {
+        if (!session.handlers) throw new Error('Select and allow a script on the MCP page first.');
+        return session.handlers.read(name, args);
+      }
       if (name === 'module_engine_get_network_log') return network(args);
       if (name === 'module_engine_propose_script') return proposeScript(session, args);
       if (name === 'module_engine_propose_enabled') return proposeEnabled(session, args);
@@ -218,7 +223,7 @@
       if (name === 'module_engine_status') return { ok: true, version: api.runtime.getManifest().version,
         blocking: await blocking(), userscripts: { enabled: library.enabled, active: library.active, available: library.available,
           error: library.error || '', scripts: library.scripts.length, enabledScripts: library.scripts.filter(script => script.enabled).length },
-        debug: { readOnly: !session.scopes.includes(protocol.CHANGES), scopes: session.scopes, expiresAt: session.expiresAt } };
+        debug: { readOnly: !session.scopes.includes(protocol.CHANGES) && !session.scopes.includes(protocol.HANDLERS), scopes: session.scopes, expiresAt: session.expiresAt } };
       if (name === 'module_engine_list_scripts') return { ok: true, scripts: library.scripts.map(scriptView) };
       if (name === 'module_engine_get_script') {
         const script = library.scripts.find(item => item.id === args.id);
@@ -267,6 +272,17 @@
           return;
         }
         if (message?.type === 'heartbeat') { port.postMessage({ type: 'heartbeat' }); return; }
+        if (message?.type === 'handlerAccess' && session.scopes.includes(protocol.HANDLERS)) {
+          // This message is local to the trusted MCP page. It is never a tool.
+          try {
+            if (message.target !== undefined) {
+              session.handlers?.close(); session.handlers = null;
+              if (message.target) session.handlers = userscripts.shareHandlers(message.target);
+            }
+            port.postMessage({ type: 'handlerChoices', choices: userscripts.handlerChoices(), shared: !!session.handlers });
+          } catch (error) { stop(session, failure(error)); }
+          return;
+        }
         // Decisions arrive only from the page's trusted buttons, never from relayed agent requests.
         if (message?.type === 'decide') {
           if (!session.scopes.includes(protocol.CHANGES) || typeof message.id !== 'string' || !UUID.test(message.id) || !ACTIONS.includes(message.action)) {

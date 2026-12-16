@@ -134,6 +134,17 @@
     } },
     'abort-on-property-read': { aliases: ['aopr'], params: 1, required: 1, check: ([path]) => propertyPath(path) },
     'abort-on-property-write': { aliases: ['aopw'], params: 1, required: 1, check: ([path]) => propertyPath(path) },
+    'nowebrtc': { params: 0, required: 0 },
+    'disable-newtab-links': { params: 0, required: 0 },
+    'abort-on-stack-trace': { aliases: ['aost'], params: 2, required: 2, check([path, needle]) {
+      // No prototype traps, hot built-ins, regular expressions or log-only mode.
+      if (!/^(?:document\.(?:createElement|getElementById|getElementsByTagName|querySelector|addEventListener)|setTimeout|fetch|atob|encodeURIComponent|decodeURIComponent)$/.test(path)) {
+        fail('Unsupported stack trace property.');
+      }
+      if (!/^[a-z0-9_.$-]{2,80}$/i.test(needle) || ['injectedScript', 'stackDepth'].includes(needle)) {
+        fail('Use a literal stack marker or inlineScript.');
+      }
+    } },
     'abort-current-script': { aliases: ['acs', 'abort-current-inline-script', 'acis'], params: 3, required: 1, check([path, text = '', source = '']) {
       propertyPath(path); pattern(text, 'script text pattern'); pattern(source, 'script address pattern');
     } },
@@ -276,6 +287,33 @@
     return [...calls].filter(([key]) => !cancelled.has(key)).map(([, call]) => call);
   }
 
+  // Background only. Build once for the active list and settings, then visit
+  // just the frame's hostname and its parents. Keep the original rule order
+  // so overlapping filters, exceptions and the user's own rules still compose.
+  function indexedSelector(rules) {
+    const sites = new Map(), global = [];
+    rules.forEach((rule, index) => {
+      if (!rule.include.length) global.push(index);
+      for (const domain of rule.include) {
+        if (!sites.has(domain)) sites.set(domain, []);
+        sites.get(domain).push(index);
+      }
+    });
+    return hostname => {
+      const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+      const matching = new Set(global);
+      for (let suffix = host; suffix;) {
+        const indices = sites.get(suffix);
+        if (indices) for (const index of indices) matching.add(index);
+        const dot = suffix.indexOf('.');
+        if (dot < 0) break;
+        suffix = suffix.slice(dot + 1);
+      }
+      if (!matching.size) return [];
+      return select([...matching].sort((a,b) => a-b).map(index => rules[index]), host);
+    };
+  }
+
   // Runs the selected scriptlets in the page (main world). It reads the page's
   // own built-ins once, when it starts, so later page changes to them do not
   // reach its helpers. Each call is independent: one that fails changes nothing.
@@ -308,7 +346,7 @@
     // Aborted scripts end with an uncaught ReferenceError; keep those out of the
     // page's error handlers and console.
     const magic = 'ModuleEngine' + win.Math.random().toString(36).slice(2);
-    if (calls.some(call => ['abort-on-property-read', 'abort-on-property-write', 'abort-current-script'].includes(call?.name))) {
+    if (calls.some(call => ['abort-on-property-read', 'abort-on-property-write', 'abort-current-script', 'abort-on-stack-trace'].includes(call?.name))) {
       try {
         apply(listen, win, ['error', event => {
           if (apply(includes, text(event.message), [magic])) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -391,24 +429,12 @@
       if (!data) return '';
       try { return /;base64$/i.test(data[1]) ? win.atob(source.slice(data[0].length)) : win.decodeURIComponent(source.slice(data[0].length)); } catch { return ''; }
     };
-    function abortCurrentScript(path, needle = '', source = '') {
-      const matchesText = matcher(needle), matchesSource = matcher(source), self = currentScript(), Script = win.HTMLScriptElement;
+    function trapAccess(path, check) {
       onPath(win, path, (owner, key) => {
         const before = describe(owner, key);
         if (before && !before.configurable) return;
         let value = current(owner, key, before);
         const getter = before?.get, setter = before?.set;
-        const check = () => {
-          const script = currentScript();
-          if (!(script instanceof Script) || script === self) return;
-          if (source) {
-            let address = text(script.src);
-            try { address = win.decodeURIComponent(address); } catch { /* Keep it encoded. */ }
-            if (!matchesSource(address)) return;
-          }
-          if (needle && !matchesText(scriptText(script))) return;
-          throw abort();
-        };
         try {
           // Configurable, so scripts this does not target keep their normal access.
           define(owner, key, { configurable: true, enumerable: before ? before.enumerable : true,
@@ -416,6 +442,59 @@
             set(next) { check(); if (setter) apply(setter, this, [next]); else value = next; } });
         } catch { /* The page owns this property. */ }
       });
+    }
+    function abortOnStack(path, needle) {
+      const Stack = win.Error;
+      let checking = false;
+      trapAccess(path, () => {
+        // A page may supply its own stack formatter and re-enter this getter.
+        if (checking) return;
+        checking = true;
+        let matched = false;
+        try {
+          if (needle === 'inlineScript') {
+            const script = currentScript();
+            matched = !!script && !script.src;
+          } else {
+            const stack = new Stack().stack;
+            if (typeof stack === 'string') {
+              // Drop the trap and getter frames, which are ours.
+              const frames = stack.split('\n', 14).slice(stack.startsWith('Error') ? 3 : 2);
+              matched = frames.some(frame => apply(includes, frame, [needle]));
+            }
+          }
+        } catch { /* A missing or unreadable stack cannot establish a match. */ }
+        finally { checking = false; }
+        if (matched) throw abort();
+      });
+    }
+    function abortCurrentScript(path, needle = '', source = '') {
+      const matchesText = matcher(needle), matchesSource = matcher(source), self = currentScript(), Script = win.HTMLScriptElement;
+      trapAccess(path, () => {
+        const script = currentScript();
+        if (!(script instanceof Script) || script === self) return;
+        if (source) {
+          let address = text(script.src);
+          try { address = win.decodeURIComponent(address); } catch { /* Keep it encoded. */ }
+          if (!matchesSource(address)) return;
+        }
+        if (needle && !matchesText(scriptText(script))) return;
+        throw abort();
+      });
+    }
+    function noWebRTC() {
+      for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection']) {
+        if (typeof win[name] !== 'function') continue;
+        try { define(win, name, { configurable: true, writable: true, value: undefined }); }
+        catch { /* Each browser owns its constructors. */ }
+      }
+    }
+    function disableNewTabLinks() {
+      const cancel = event => {
+        if (event.target?.closest?.('a[href][target],area[href][target]')) event.preventDefault();
+      };
+      apply(listen, doc, ['click', cancel, true]);
+      apply(listen, doc, ['auxclick', cancel, true]);
     }
 
     // [owner, key] pairs a JSON path reaches: [] is every array item, * every property.
@@ -730,6 +809,7 @@
 
     const table = new win.Map([
       ['set-constant', setConstant], ['abort-on-property-read', abortOnRead], ['abort-on-property-write', abortOnWrite],
+      ['abort-on-stack-trace', abortOnStack], ['nowebrtc', noWebRTC], ['disable-newtab-links', disableNewTabLinks],
       ['abort-current-script', abortCurrentScript], ['json-prune', jsonPrune],
       ['no-setTimeout-if', (needle, delay) => defuseTimer('setTimeout', needle, delay)],
       ['no-setInterval-if', (needle, delay) => defuseTimer('setInterval', needle, delay)],
@@ -761,5 +841,5 @@
 
   const code = rules => `(${boot})(${select}, ${run}, ${JSON.stringify(rules)});\n`;
 
-  globalThis.BlockAdsScriptlets = Object.freeze({ parseBody, validateCall, splitArguments, select, run, boot, code, NAMES, LIMITS });
+  globalThis.BlockAdsScriptlets = Object.freeze({ parseBody, validateCall, splitArguments, select, indexedSelector, run, boot, code, NAMES, LIMITS });
 })();

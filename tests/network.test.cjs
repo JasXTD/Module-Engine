@@ -7,6 +7,32 @@ const context = vm.createContext({URL});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/blocking/network.js'),'utf8'),context);
 const parse = text => JSON.parse(JSON.stringify(context.BlockAdsNetwork.parse(text)));
 
+test('dynamic resets are exclusions for matching blocks only and never allow requests', () => {
+  const [global, nested, images] = parse(['dynamic * * 3p-script block', 'dynamic news.test * 3p-script noop',
+    'dynamic video.news.test * 3p-script block', 'dynamic * static.test image block'].join('\n'));
+  assert.deepEqual(global.condition, {resourceTypes:['script'],domainType:'thirdParty',excludedInitiatorDomains:['news.test']});
+  assert.deepEqual(nested.condition, {resourceTypes:['script'],domainType:'thirdParty',initiatorDomains:['video.news.test']});
+  assert.deepEqual(images.condition, {resourceTypes:['image'],requestDomains:['static.test']});
+  for (const rule of [global,nested,images]) assert.equal(rule.action.type, 'block');
+  assert.equal(parse('dynamic news.test * 3p-script noop').length, 0);
+  assert.equal(context.BlockAdsNetwork.summary('dynamic news.test * 3p-script noop').count, 1);
+  assert.ok(!parse('dynamic * * * block')[0].condition.resourceTypes.includes('main_frame'));
+});
+
+test('dynamic editor shares validation, preserves other lines and refuses ambiguous or oversized rules', () => {
+  const {setDynamic} = context.BlockAdsNetwork;
+  const old = '! my rule\n||cdn.example^$script';
+  const rule = {site:'News.TEST',destination:'*',category:'3p-frame',action:'block'};
+  const text = setDynamic(old, rule);
+  assert.equal(text, old + '\ndynamic news.test * 3p-frame block');
+  assert.equal(setDynamic(text, {...rule, action:'noop'}), old + '\ndynamic news.test * 3p-frame noop');
+  assert.equal(setDynamic(text, {...rule, action:'remove'}), old);
+  for (const line of ['* * 3p allow','* * 3p noop','example.test * __proto__ block','* https://x.test image block',
+    'news.test * 3p-frame block','*.test * 3p block','* * script block more']) assert.throws(() => parse(text + '\ndynamic ' + line));
+  assert.throws(() => setDynamic(old, {...rule, site:'x.test\n||other.test^'}));
+  assert.throws(() => parse('dynamic * * 3p block\n' + Array.from({length:101}, (_,i) => 'dynamic s' + i + '.test * 3p noop').join('\n')), /100 site/);
+});
+
 test('network rules retain destination, resource, party and initiating-frame scope', () => {
   const [rule] = parse('||WWW.Cdn.Example.test/sponsor/*$script,xhr,third-party,domain=news.example.test|~shop.news.example.test,match-case');
   assert.deepEqual(rule, {priority:4,action:{type:'block'},condition:{

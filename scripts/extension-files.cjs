@@ -6,7 +6,8 @@ const root = path.resolve(__dirname, '..');
 // Keep source archives without a .git directory buildable too.
 const group = (dir, names) => names.trim().split(/\s+/).map(name => dir + '/' + name);
 const files = Object.freeze([
-  'manifest.json', 'LICENSE', 'docs/MCP.md', 'lists/community/ublock-filters.txt',
+  'manifest.json', 'LICENSE', 'docs/MCP.md',
+  ...group('lists/community', 'ublock-filters.txt ublock-privacy.txt ublock-badware.txt ublock-quick-fixes.txt'),
   'vendor/acorn/acorn.js', 'vendor/acorn/LICENSE',
   'vendor/publicsuffix/LICENSE', 'vendor/publicsuffix/provenance.json', 'vendor/publicsuffix/suffixes.js',
   ...group('icons', 'icon16.png icon48.png icon128.png'),
@@ -16,7 +17,7 @@ const files = Object.freeze([
   ...group('src/background', 'background.js backup-runtime.js community-updates.js debug-runtime.js modules.js network-log.js threat-updates.js'),
   ...group('src/blocking', 'buttons.js community-lists.js content.js cosmetic.js evidence.js flags.js generic-static.js network.js notification-guard.js ' +
     'overlays.js picker-core.js picker.js popups.js procedural.js prompts.js reddit.js scriptlets.js strict-guard.js youtube-fallback.js youtube.js'),
-  ...group('src/shared', 'appearance-settings.js backup.js debug-protocol.js shared.js translator-server.js update-config.js'),
+  ...group('src/shared', 'appearance-settings.js backup.js debug-protocol.js page-requests.js shared.js translator-server.js update-config.js'),
   ...group('src/translator', 'page.js translation.js'),
   ...group('src/userscripts', 'clipboard.html clipboard.js userscripts-actions.js userscripts-core.js userscripts-lint.js userscripts-matching.js ' +
     'userscripts-network.js userscripts-offscreen.js userscripts-page.js userscripts-runtime.js userscripts-updates.js userscripts-xhr.js'),

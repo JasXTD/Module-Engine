@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('node:fs');
 require('../src/blocking/cosmetic.js');
-const { safeSelector, hidingCss, GENERIC_OFF_ATTRIBUTE } = globalThis.BlockAdsCosmetic;
+const { safeSelector, hidingCss, siblingId, GENERIC_OFF_ATTRIBUTE } = globalThis.BlockAdsCosmetic;
 
 // Some selectors contain non-ASCII text; @charset must be the file's first bytes.
 const HEADER = `@charset "UTF-8";
@@ -171,7 +171,8 @@ function compile(cosmetic, { attribute = GENERIC_OFF_ATTRIBUTE } = {}) {
   const base = [], excepted = [], perFrame = [], exceptedSites = new Set();
   for (const selector of new Set(cosmetic.generic)) {
     if (never.has(selector)) continue;
-    let safe = !perFrameOnly.has(selector);
+    // The frame activates broad sibling rules when their anchor ID appears.
+    let safe = !perFrameOnly.has(selector) && !siblingId(selector);
     try { safeSelector(selector); } catch { safe = false; }
     if (safe && scope(selector, condition) === null) safe = false;
     if (!safe) perFrame.push(selector);

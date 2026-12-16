@@ -39,15 +39,8 @@ async function runLayout(context) {
   const worldGuard = error => error?.exception?.description === "SyntaxError: Identifier '__moduleEngineIsolatedWorld' has already been declared" &&
     /^blockads-userscript-Offline-(?:world-overflow|fallback-isolation)-1[01]\.[0-9a-f]+\.user\.js$/.test(error.url || '');
   const expected = error => /Owned page failure|Owned offline debug error/.test(JSON.stringify(error)) || worldGuard(error);
-  // As in the blocker suite, Firefox logs replies discarded after the test
-  // closes a fixture tab. Preserve these browser-generated lifecycle reports;
-  // only the exact messages from our two content scripts are exempt from failure.
-  const unloaded = error => evidence.browser === 'firefox' &&
-    ['/src/blocking/content.js', '/src/blocking/generic-static.js', '/src/appearance/website-theme.js'].some(file => error.source === 'moz-extension://' + b.id + file) &&
-    /^(?:Promise resolved after context unloaded|Promise resolved while context is inactive|Promise rejected after context unloaded: Actor 'Conduits' destroyed before query 'RuntimeMessage' was resolved)\s*$/.test(error.text);
   evidence.layoutExpectedErrors = errors.filter(expected);
-  evidence.layoutClosedPageErrors = errors.filter(unloaded);
-  evidence.layoutUnexpectedErrors = errors.filter(error=>!expected(error)&&!unloaded(error));
+  evidence.layoutUnexpectedErrors = errors.filter(error => !expected(error));
   check('No unexpected runtime errors during relocated userscript and MCP tests',evidence.layoutUnexpectedErrors.length===0);
   check('No unexpected proxy errors during the path regression',evidence.proxyErrors.length===0);
 }

@@ -371,7 +371,8 @@
     }, { types: [...FILTER.types], urls: [...FILTER.urls] });
     // Backup takes this writer before the manager queue, matching auto-apply's
     // lock order. Never acquire it from an already running manager operation.
-    return Object.freeze({ start, runChecks, cancel, view, setSettings, stagedReview, allowNavigation, intercept, exclusive: serialize });
+    return Object.freeze({ start, runChecks, cancel, view, setSettings, stagedReview, allowNavigation, intercept, exclusive: serialize,
+      policy: async () => { const { autoCheck, autoApply } = await readState(); return { autoCheck, autoApply }; } });
   }
   globalThis.BlockAdsUserScriptUpdates = Object.freeze({ KEY, ALARM, MANAGER, LIMITS, FILTER, targets, metaVersion, state,
     interceptURL, installHash, installFromHash, create });

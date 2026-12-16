@@ -160,6 +160,9 @@
     for (const list of lists) {
       if (!list || typeof list.text !== 'string') throw new Error('Invalid community list text.');
       const header = {};
+      // Browser allow rules are shared by every list. A supplement must not
+      // cancel an existing block, hiding rule or site scriptlet.
+      const supplemental = ['easyprivacy', 'ublock-privacy', 'ublock-badware', 'ublock-quick-fixes'].includes(list.id);
       // Open !#if blocks, innermost last. `leftOut` is the reason the current
       // lines are left out, or null while they are used. A block without an
       // !#endif ends with its list; a stray !#else or !#endif is ignored.
@@ -194,6 +197,9 @@
           continue;
         }
         if (leftOut) { skip(leftOut); continue; }
+        if (supplemental && (line.startsWith('@@') || line.includes('#@'))) {
+          skip('supplement: cross-list exception'); continue;
+        }
         const cosmetic = COSMETIC.exec(line);
         if (cosmetic) {
           const [, domainText, sep] = cosmetic;
@@ -291,6 +297,10 @@
           else if (name === 'important' && !negated) important = true;
           else if (name === 'popup' && !negated) { types.add('main_frame'); pageLoad = true; }
           else if ((name === 'document' || name === 'doc') && !negated && !exception) { types.add('main_frame'); pageLoad = true; }
+          else if (list.id === 'ublock-badware' && option === 'all' && options.length === 1 && DOMAIN_ONLY.test(pattern)) {
+            types.add('main_frame');
+            for (const type of Object.values(TYPES)) types.add(type);
+          }
           else if (Object.hasOwn(TYPES, name)) (negated ? excludedTypes : types).add(TYPES[name]);
           else reason = `network: unsupported option ${name.replace(/=.*$/s, '=')}`;
           if (reason) break;

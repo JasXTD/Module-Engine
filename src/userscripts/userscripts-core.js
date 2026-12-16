@@ -5,18 +5,24 @@
     asset: 256 * 1024, assets: 1024 * 1024, library: 3 * 1024 * 1024 });
   const METHODS = ['info', 'addStyle', 'addElement', 'openInTab', 'setClipboard', 'notification', 'download', 'getValue', 'setValue', 'deleteValue', 'listValues',
     'getValues', 'setValues', 'deleteValues', 'addValueChangeListener', 'removeValueChangeListener',
-    'registerMenuCommand', 'unregisterMenuCommand', 'getResourceText', 'getResourceURL', 'xmlhttpRequest', 'cookie'];
-  const GRANTS = Object.freeze(['none', 'unsafeWindow', ...METHODS.flatMap(name => ['GM.' + name, 'GM_' + name]), 'GM.getResourceUrl', 'GM.xmlHttpRequest']);
+    'registerMenuCommand', 'unregisterMenuCommand', 'getResourceText', 'getResourceURL', 'xmlhttpRequest', 'cookie',
+    'log', 'getTab', 'saveTab', 'getTabs', 'audio', 'mcp'];
+  const GRANTS = Object.freeze(['none', 'unsafeWindow', 'window.onurlchange', 'window.focus', 'window.close', 'window.postMessage',
+    'GM_openInTabIncognito', 'GM_infoContext', ...METHODS.flatMap(name => ['GM.' + name, 'GM_' + name]), 'GM.getResourceUrl', 'GM.xmlHttpRequest']);
   const FLAGS = new Set(['noframes', 'top-level-await', 'unwrap']);
-  const SINGLE = new Set(['name', 'namespace', 'version', 'description', 'run-at', 'inject-into', ...FLAGS]);
-  const INFORMATIONAL = new Set(['author', 'license', 'homepage', 'homepageURL', 'supportURL', 'icon', 'icon64', 'downloadURL', 'updateURL']);
-  const REPEATED = Object.freeze(['match', 'exclude-match', 'include', 'exclude', 'grant', 'require', 'resource', 'connect', 'tag']);
+  const SINGLE = new Set(['name', 'namespace', 'version', 'description', 'run-at', 'inject-into', 'sandbox', ...FLAGS]);
+  const ICONS = ['icon', 'icon64', 'iconURL', 'icon64URL', 'defaulticon'];
+  const INFORMATIONAL = new Set(['author', 'license', 'copyright', 'homepage', 'homepageURL', 'website', 'source', 'supportURL', ...ICONS, 'downloadURL', 'updateURL']);
+  const REPEATED = Object.freeze(['match', 'exclude-match', 'include', 'exclude', 'grant', 'require', 'resource', 'connect', 'tag', 'run-in', 'antifeature']);
   const METADATA = Object.freeze({ keys: Object.freeze([...SINGLE, ...REPEATED, ...INFORMATIONAL]), flags: Object.freeze([...FLAGS]),
-    values: Object.freeze({ grant: GRANTS, 'run-at': Object.freeze(['document-start', 'document-body', 'document-end', 'document-idle']),
-      'inject-into': Object.freeze(['auto', 'content', 'page']) }) });
+    values: Object.freeze({ grant: GRANTS, 'run-at': Object.freeze(['document-start', 'document-body', 'document-end', 'document-idle', 'context-menu']),
+      'inject-into': Object.freeze(['auto', 'content', 'page']), sandbox: Object.freeze(['DOM', 'JavaScript', 'raw']),
+      'run-in': Object.freeze(['normal-tabs', 'incognito-tabs', 'container-id-']), antifeature: Object.freeze(['ads', 'tracking', 'miner', 'referral-link', 'membership', 'payment']) }) });
   const bytes = text => new TextEncoder().encode(text).length;
   const fail = message => { throw new Error(message); };
   const unique = values => [...new Set(values)];
+  const needsMessaging = metadata => metadata.runAt !== 'context_menu' && !!metadata.runIn?.length || metadata.grants.some(grant => /^window\.(close|focus|postMessage)$/.test(grant) || /^GM[._]/.test(grant) &&
+    !/^GM[._](info|log|addStyle|addElement|getResourceText|getResourceURL|getResourceUrl)$/.test(grant));
   const granted = (metadata, name) => metadata.grants.includes('GM.' + name) || metadata.grants.includes('GM_' + name) ||
     name === 'xmlhttpRequest' && metadata.grants.includes('GM.xmlHttpRequest');
   const matching = globalThis.BlockAdsMatching;
@@ -77,9 +83,14 @@
       const [, key, raw = ''] = entry, value = raw.trim();
       if (INFORMATIONAL.has(key) || /^(name|description):[\w-]+$/.test(key)) {
         informational[key] = value;
-        if (['icon', 'icon64'].includes(key)) warnings.push('@' + key + ' does not trigger icon downloads.');
+        if (ICONS.includes(key)) warnings.push('@' + key + ' does not trigger icon downloads.');
         if (key === 'downloadURL') warnings.push('@downloadURL supplies updates after you install this script from a URL.');
         if (key === 'updateURL') warnings.push('@updateURL is used to check the version after you install this script through Install from URL.');
+        continue;
+      }
+      if (/^antifeature:[\w-]{1,32}$/.test(key)) {
+        if (!value) fail('Missing @antifeature type.');
+        (entries.antifeature ||= []).push(value.replace(/^\S+/, type => type + key.slice(11)));
         continue;
       }
       if (!SINGLE.has(key) && !REPEATED.includes(key)) fail('Unsupported metadata @' + key + '. See Supported userscript features.');
@@ -99,8 +110,9 @@
     });
     const includes = globs('include'), excludes = globs('exclude');
     if (!matches.length && !includes.length || [matches, excludeMatches, includes, excludes].some(list => list.length > 64)) fail('Provide @match or @include; each rule type supports up to 64 entries.');
-    const runAt = one('run-at', 'document-end').replace('-', '_');
-    if (!['document_start', 'document_body', 'document_end', 'document_idle'].includes(runAt)) fail('@run-at must be document-start, document-body, document-end or document-idle.');
+    const timing = one('run-at', 'document-end');
+    if (!METADATA.values['run-at'].includes(timing)) fail('@run-at must be document-start, document-body, document-end, document-idle or context-menu.');
+    const runAt = timing.replace('-', '_');
     const unwrap = Boolean(entries.unwrap), topLevelAwait = Boolean(entries['top-level-await']);
     if (unwrap && topLevelAwait) fail('@unwrap cannot be combined with @top-level-await.');
     if (unwrap) {
@@ -113,9 +125,51 @@
     const grants = unwrap ? [] : unique(entries.grant || ['none']);
     for (const grant of grants) if (!GRANTS.includes(grant)) fail('Unsupported grant ' + grant + '. Use only the APIs listed under Supported userscript features.');
     if (grants.includes('none') && grants.length !== 1) fail('@grant none cannot be combined with other grants.');
-    const injection = one('inject-into', 'content');
+    const sandbox = one('sandbox');
+    const sandboxMode = !sandbox || sandbox === 'DOM' ? 'content' : 'page';
+    const injection = one('inject-into', sandboxMode);
     if (!['content', 'page', 'auto'].includes(injection)) fail('@inject-into must be content, page or auto.');
-    const pageBridge = !unwrap && (injection === 'auto' || injection === 'page' && grants.some(grant => /^GM[._]/.test(grant)));
+    if (runAt === 'context_menu') {
+      if (injection !== 'content') fail('Manual runs require isolated @inject-into content execution.');
+      warnings.push('Runs once in the matching top document when you select Run once in the extension popup.');
+    }
+    if (sandbox) {
+      if (!METADATA.values.sandbox.includes(sandbox)) fail('@sandbox must be DOM, JavaScript or raw.');
+      if (injection !== sandboxMode) fail('Conflicting @sandbox and @inject-into directives.');
+      if (injection === 'page' && !entries['inject-into'] && grants.some(grant => /^GM[._]/.test(grant)))
+        fail('Page execution with GM helpers requires explicit @inject-into page. Use @sandbox DOM for isolation.');
+      informational.sandbox = sandbox;
+    }
+    if (grants.some(grant => /^GM[._](getTab|saveTab|getTabs)$/.test(grant))) {
+      if (injection !== 'content') fail('GM tab data requires isolated @inject-into content execution.');
+      warnings.push(grants.some(grant => /^GM[._]getTabs$/.test(grant))
+        ? 'This script can read its saved data and tab IDs across open tabs in the same browsing context.'
+        : 'Tab data belongs to this script and the current tab for this browser session.');
+    }
+    const runIn = unique(entries['run-in'] || []), antifeatures = unique(entries.antifeature || []);
+    if (runIn.length > 32 || runIn.some(value => !['normal-tabs', 'incognito-tabs'].includes(value) &&
+        (!/^container-id-[1-9]\d{0,9}$/.test(value) || Number(value.slice(13)) > 2147483647)))
+      fail('Use @run-in normal-tabs, incognito-tabs or container-id-N.');
+    if (runIn.length && unwrap && injection === 'page') fail('@run-in cannot guard unwrapped page code.');
+    if (runIn.length) warnings.push('Runs only in ' + runIn.join(', ') + ' after a browser context check.');
+    if (antifeatures.length > 16 || antifeatures.some(value => !/^[a-zA-Z][\w-]{0,63}(?::[\w-]{1,32})?(?:\s|$)/.test(value) || value.length > 2048))
+      fail('Use up to 16 @antifeature disclosures with a type and optional description.');
+    for (const item of antifeatures) warnings.push('Declared by the author (@antifeature): ' + item);
+    if (grants.some(grant => /^GM[._]audio$/.test(grant))) {
+      if (injection !== 'content') fail('Tab audio requires isolated @inject-into content execution.');
+      warnings.push('The top frame can read and mute its own tab and release its own mute.');
+    }
+    if (grants.some(grant => /^window\.(close|focus|postMessage)$|^GM[._]mcp$|^GM_(infoContext|openInTabIncognito)$/.test(grant)) && injection !== 'content')
+      fail('Window controls, script messages, private context and MCP require isolated @inject-into content execution.');
+    if (grants.includes('GM_openInTabIncognito')) {
+      if (!grants.some(grant => /^GM[._]openInTab$/.test(grant))) fail('Private windows also require an openInTab grant.');
+      warnings.push('A recent user action can open an HTTP(S) link in a private window if private access is allowed.');
+    }
+    if (grants.includes('GM_infoContext')) warnings.push('The script can tell if it runs in a private tab and see the current Firefox container ID.');
+    if (grants.includes('window.close') || grants.includes('window.focus')) warnings.push('The top frame may close or focus its tab after a user action.');
+    if (grants.includes('window.postMessage')) warnings.push('Exchanges messages with other opted-in scripts on the same origin and in the same browsing context.');
+    if (grants.some(grant => /^GM[._]mcp$/.test(grant))) warnings.push('An agent can call this script’s named handlers and read results only if you explicitly share this document through MCP.');
+    const pageBridge = !unwrap && (injection === 'auto' || injection === 'page' && (runIn.length > 0 || grants.some(grant => /^GM[._]/.test(grant))));
     if (pageBridge) warnings.push('Page execution shares the site’s JavaScript environment. Site code may interfere with the script, observe its data or invoke its granted helpers. Use content mode for isolation.');
     if (unwrap && injection === 'auto') warnings.push('@unwrap keeps native global declarations: auto retains isolated execution. Choose page explicitly for raw page-global code.');
     if (grants.includes('unsafeWindow')) warnings.push(injection !== 'content'
@@ -135,9 +189,12 @@
       return host;
     });
     if (connects.length > 64) fail('Use at most 64 @connect entries.');
+    if (grants.some(grant => /^GM[._]notification$/.test(grant))) warnings.push(
+      'A notification click can activate this tab or open a link on the current origin' +
+      (connects.length ? ' or an approved @connect host (' + connects.join(', ') + ').' : '.'));
     if (hasBidi(source)) warnings.push('This source contains hidden Unicode characters, such as direction controls or line breaks. Review their escaped forms before enabling.');
     return { name, namespace, version: one('version', '1.0'), explicitVersion: one('version'), description: one('description'),
-      matches, excludeMatches, includes, excludes, grants, runAt, allFrames: !entries.noframes,
+      matches, excludeMatches, includes, excludes, grants, runAt, runIn, antifeatures, allFrames: runAt !== 'context_menu' && !entries.noframes,
       world: injection === 'page' || injection === 'auto' && !unwrap ? 'MAIN' : 'USER_SCRIPT', injection, pageBridge, requires, resources, connects, informational,
       unwrap, topLevelAwait, tags: tags(entries.tag || []), metaStr: block, explicitRunAt: one('run-at'), warnings: unique(warnings) };
   }
@@ -150,8 +207,29 @@
     let url; try { url = new URL(value); } catch { fail('Use an absolute HTTPS asset URL, or HTTP on localhost for local development.'); }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (!(url.protocol === 'https:' || url.protocol === 'http:' && local) || url.username || url.password || url.href.length > 2048) fail('Assets require HTTPS (HTTP is allowed only on localhost), without URL credentials.');
-    if (url.hash && !/^#sha256=[a-f0-9]{64}$/i.test(url.hash)) fail('Asset fragments must use #sha256=<64 hex characters>.');
+    if (value.includes('#')) assetPins(url.hash || '#');
     return url.href;
+  }
+  // Keep the URL as written in the review and cache. Normalize only for
+  // verification, and require every declared digest to match the same bytes.
+  function assetPins(hash) {
+    const pins = new Map();
+    if (!hash) return pins;
+    for (const entry of hash.slice(1).split(/[,;]/)) {
+      const [, bits, value] = /^sha(256|384|512)[=-]([a-z0-9+/]+={0,2})$/i.exec(entry) || [];
+      if (!bits || pins.has(bits)) fail('Use one pin per algorithm (SHA-256, SHA-384 or SHA-512), in hex or Base64.');
+      let hex;
+      if (value.length === Number(bits) / 4 && /^[a-f0-9]+$/i.test(value)) hex = value.toLowerCase();
+      else {
+        const padded = value.includes('=') ? value : value.padEnd(Math.ceil(value.length / 4) * 4, '=');
+        let raw;
+        try { raw = atob(padded); } catch { fail('Invalid Base64 dependency pin.'); }
+        if (raw.length !== Number(bits) / 8 || btoa(raw) !== padded) fail('Invalid dependency pin length or encoding.');
+        hex = Array.from(raw, ch => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+      }
+      pins.set(bits, hex);
+    }
+    return pins;
   }
   function sourceURL(value) {
     let url;
@@ -197,6 +275,9 @@
     if (added(after.matches, before.matches).length || added(after.includes, before.includes).length ||
         added(before.excludeMatches, after.excludeMatches).length || added(before.excludes, after.excludes).length) reasons.push('it changes the sites it runs on');
     if (after.allFrames && !before.allFrames) reasons.push('it now runs in frames');
+    if (before.runIn.length && (!after.runIn.length || added(after.runIn, before.runIn).length)) reasons.push('it expands the browsing contexts it runs in');
+    if (added(after.antifeatures, before.antifeatures).length || added(before.antifeatures, after.antifeatures).length)
+      reasons.push('it changes the @antifeature disclosures');
     // `@grant none` grants nothing; the page context is compared separately below.
     const grants = added(after.grants.filter(grant => grant !== 'none'), before.grants), connects = added(after.connects, before.connects);
     if (grants.length) reasons.push('it asks for ' + grants.join(', '));
@@ -240,12 +321,28 @@
     // before Chrome's JSON messaging could silently coerce unsupported values.
     const fail = message => { throw new Error(message); };
     if (depth > 20 || ++count.value > 10000) fail('Script values are too deeply nested or too large.');
+    // Bound repeated references before stringify can expand a small object
+    // graph into a very large request. Check exact UTF-8 bytes after encoding.
+    if (count.remaining !== undefined && typeof value === 'string' && (count.remaining -= value.length) < 0)
+      fail('Request data exceeds 8 MiB.');
     if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
     if (typeof value === 'number' && Number.isFinite(value)) return value;
-    if (Array.isArray(value)) return value.map(item => jsonValue(item, depth + 1, count));
+    if (Array.isArray(value)) {
+      if (count.remaining !== undefined) {
+        if (value.length > 10000 - count.value) fail('Request array is too large.');
+        // map skips sparse entries, which JSON still expands to nulls.
+        const items = [];
+        for (let i = 0; i < value.length; i++) items.push(jsonValue(value[i], depth + 1, count));
+        return items;
+      }
+      return value.map(item => jsonValue(item, depth + 1, count));
+    }
     if (value && typeof value === 'object' && (Object.getPrototypeOf(value) === null ||
         Object.getPrototypeOf(Object.getPrototypeOf(value)) === null)) {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonValue(item, depth + 1, count)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+        if (count.remaining !== undefined && (count.remaining -= key.length) < 0) fail('Request data exceeds 8 MiB.');
+        return [key, jsonValue(item, depth + 1, count)];
+      }));
     }
     fail('GM values must be JSON-compatible: strings, finite numbers, booleans, null, arrays or plain objects.');
   }
@@ -290,11 +387,29 @@
   }
   // Serialized into the native isolated world. Context and callbacks never cross
   // the broker boundary; response bytes use base64 on Chromium's JSON channel.
-  function scriptRequests(send, active, report, downloading = false, normalize) {
+  function scriptRequests(send, active, report, downloading = false, normalize, jsonValue, connect) {
     const jobs = new Map(); let sequence = 0, ready = false;
     const callbacks = ['onloadstart', 'onreadystatechange', 'onprogress', 'onload', 'onerror', 'onabort', 'ontimeout', 'onloadend'];
     const invoke = (job, name, response) => { try { job.details['on' + name]?.(response); } catch (error) { report(error); } };
     const empty = () => ({ readyState: 0, status: 0, statusText: '', finalUrl: '', responseHeaders: '', responseText: '', response: null });
+    const decode = body => {
+      const binary = atob(body), bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    };
+    function decoder(mime) {
+      try { return new TextDecoder(/charset\s*=\s*["']?([^;"'\s]+)/i.exec(mime)?.[1] || 'utf-8'); }
+      catch { return new TextDecoder(); }
+    }
+    function encode(data) {
+      let binary = '';
+      // Index copies avoid cross-world species constructors in Firefox.
+      for (let i = 0; i < data.length; i += 8192) {
+        const chunk = []; for (let j = i; j < Math.min(data.length, i + 8192); j++) chunk.push(data[j]);
+        binary += String.fromCharCode(...chunk);
+      }
+      return btoa(binary);
+    }
     function event(message) {
       const job = jobs.get(message.requestId); if (!job) return;
       if (message.upload) {
@@ -306,15 +421,28 @@
         return;
       }
       const response = { ...empty(), ...message, context: job.details.context }; delete response.type; delete response.requestId; delete response.event; delete response.body;
-      if (message.body !== undefined) {
-        const binary = atob(message.body), bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        const mime = message.mime || 'application/octet-stream', type = job.details.responseType || 'text';
-        let text;
-        if (!['arraybuffer', 'blob'].includes(type)) {
-          let decoder; try { decoder = new TextDecoder(/charset\s*=\s*["']?([^;"'\s]+)/i.exec(mime)?.[1] || 'utf-8'); } catch { decoder = new TextDecoder(); }
-          text = decoder.decode(bytes);
+      const terminal = ['load', 'error', 'abort', 'timeout'].includes(message.event);
+      if (downloading && terminal && message.event !== 'load') {
+        response.details = message.error || 'Download failed.';
+        response.error = message.downloadCode || 'not_succeeded';
+        delete response.downloadCode;
+      }
+      delete response.chunk;
+      if (job.stream) {
+        response.response = job.stream;
+        if (message.chunk) job.controller.enqueue(decode(message.chunk));
+        if (terminal && !job.readerCancelled) {
+          if (message.event === 'load') job.controller.close();
+          else job.controller.error(new Error(message.error || 'Request failed.'));
         }
+      } else if (message.chunk !== undefined || job.decoder && message.event === 'load') {
+        job.decoder ||= decoder(message.mime);
+        job.text = (job.text || '') + (terminal ? job.decoder.decode() : job.decoder.decode(decode(message.chunk), { stream: true }));
+        response.responseText = response.response = job.text;
+      } else if (message.body !== undefined) {
+        const bytes = decode(message.body);
+        const mime = message.mime || 'application/octet-stream', type = job.details.responseType || 'text';
+        const text = ['arraybuffer', 'blob'].includes(type) ? '' : decoder(mime).decode(bytes);
         if (type === 'arraybuffer') response.response = bytes.buffer;
         else if (type === 'blob') response.response = new Blob([bytes], { type: mime });
         else if (type === 'json') { try { response.response = JSON.parse(text); } catch { response.response = null; } }
@@ -323,7 +451,6 @@
           response.response = response.responseXML = new DOMParser().parseFromString(text, xmlType);
         } else response.response = response.responseText = text;
       }
-      const terminal = ['load', 'error', 'abort', 'timeout'].includes(message.event);
       if (terminal) {
         jobs.delete(job.id); job.release?.();
         if (message.event !== 'load' && job.uploadStarted && !job.uploadEnded) {
@@ -332,7 +459,7 @@
         }
         invoke(job, 'readystatechange', response);
       }
-      invoke(job, message.event, response);
+      if (!(job.details.fetch && message.event === 'readystatechange')) invoke(job, message.event, response);
       if (terminal) {
         invoke(job, 'loadend', response);
         if (message.event === 'load') job.resolve?.(response);
@@ -346,23 +473,34 @@
         const { details } = job, payload = {};
         for (const name of ['url', 'method', 'headers', 'timeout', 'anonymous', 'responseType', 'overrideMimeType', 'redirect', 'user', 'password']) if (details[name] != null) payload[name] = details[name];
         if (details.upload) payload.upload = true;
-        payload.url = new URL(String(details.url), location.href).href;
+        if (!downloading && (details.nocache || details.revalidate) &&
+            !Object.keys(payload.headers || {}).some(name => name.toLowerCase() === 'cache-control')) {
+          payload.headers = { ...payload.headers, 'Cache-Control': details.nocache ? 'no-cache, no-store' : 'no-cache' };
+        }
+        if (details.url instanceof Blob) {
+          const limit = downloading ? 16777216 : 8388608;
+          if (details.url.size > limit) throw new Error('Local file exceeds the size limit.');
+          delete payload.url;
+          payload.localType = details.url.type;
+          const data = new Uint8Array(await details.url.arrayBuffer());
+          if (!jobs.has(job.id) || !active()) return;
+          if (data.length > limit) throw new Error('Local file exceeds the size limit.');
+          payload.localBytes = encode(data);
+        } else {
+          if (typeof details.url !== 'string' && !(details.url instanceof URL)) throw new TypeError('Use an HTTP(S) URL, Blob or File.');
+          payload.url = new URL(details.url, location.href).href;
+        }
+        if (!downloading && (!details.responseType || details.responseType === 'text') && details.onprogress) payload.partial = true;
         if (downloading) {
           Object.assign(payload, normalize('download', details), { method: 'GET', responseType: 'blob' });
         }
         if (details.data != null) {
           let bytes;
-          const encode = data => {
-            let binary = '';
-            // Copy indexed bytes instead of invoking a cross-compartment typed
-            // array's species constructor through subarray() in Firefox.
-            for (let i = 0; i < data.length; i += 8192) {
-              const chunk = []; for (let j = i; j < Math.min(data.length, i + 8192); j++) chunk.push(data[j]);
-              binary += String.fromCharCode(...chunk);
-            }
-            return btoa(binary);
-          };
-          if (typeof FormData !== 'undefined' && details.data instanceof FormData) {
+          if (!downloading && details.binary) {
+            if (typeof details.data === 'string' && details.data.length > 8388608) throw new Error('Request data exceeds 8 MiB.');
+            if (typeof details.data !== 'string' || /[^\x00-\xff]/.test(details.data)) throw new TypeError('Binary data must be a byte string.');
+            payload.body = btoa(details.data);
+          } else if (typeof FormData !== 'undefined' && details.data instanceof FormData) {
             const entries = [...details.data];
             if (entries.length > 256) throw new Error('FormData supports at most 256 entries.');
             let total = 0;
@@ -411,7 +549,13 @@
             bytes = new Uint8Array(total); let offset = 0;
             // Index copies avoid cross-world typed-array constructors in Firefox.
             for (const chunk of chunks) for (let i = 0; i < chunk.length; i++) bytes[offset++] = chunk[i];
-          } else throw new Error('Supported request data: string, URLSearchParams, FormData, Blob, ArrayBuffer, typed array or ReadableStream.');
+          } else if (typeof details.data === 'object') {
+            const body = JSON.stringify(jsonValue(details.data, 0, { value: 0, remaining: 8388608 }));
+            if (body.length > 8388608) throw new Error('Request data exceeds 8 MiB.');
+            bytes = new TextEncoder().encode(body);
+            if (!Object.keys(payload.headers || {}).some(name => name.toLowerCase() === 'content-type'))
+              payload.headers = { ...payload.headers, 'Content-Type': 'application/json' };
+          } else throw new Error('Use a string, JSON object or array, URLSearchParams, FormData, Blob, ArrayBuffer, typed array or ReadableStream.');
           if (bytes) {
             if (bytes.length > 8388608) throw new Error('Request data exceeds 8 MiB.');
             payload.body = encode(bytes);
@@ -419,14 +563,21 @@
         }
         if (!jobs.has(job.id) || !active()) return;
         await send(downloading ? 'download' : 'request', { requestId: job.id, details: payload });
-      } catch (error) { event({ requestId: job.id, event: 'error', readyState: 4, error: error.message }); }
+      } catch (error) { event({ requestId: job.id, event: 'error', readyState: 4, error: error.message,
+        ...(downloading && { downloadCode: error.downloadCode }) }); }
     }
     function create(details, modern) {
-      if (!active()) throw new Error('This userscript is inactive. Reload the page.');
+      if (!active()) {
+        const error = new Error('This userscript is inactive. Reload the page.');
+        if (downloading) Object.assign(error, { error: 'not_enabled', details: error.message });
+        throw error;
+      }
       if (!details || typeof details !== 'object' || Array.isArray(details) || details.url == null) throw new Error('Use request details with a URL.');
       const allowed = downloading ? ['url', 'name', 'headers', 'timeout', 'anonymous', 'redirect', 'user', 'password', 'saveAs', 'conflictAction', 'context', ...callbacks]
-        : ['url', 'method', 'headers', 'data', 'timeout', 'anonymous', 'responseType', 'overrideMimeType', 'redirect', 'user', 'password', 'upload', 'context', ...callbacks];
+        : ['url', 'method', 'headers', 'data', 'binary', 'nocache', 'revalidate', 'fetch', 'timeout', 'anonymous', 'responseType', 'overrideMimeType', 'redirect', 'user', 'password', 'upload', 'context', ...callbacks];
       if (Object.keys(details).some(name => !allowed.includes(name)) || callbacks.some(name => details[name] !== undefined && typeof details[name] !== 'function')) throw new Error('Unsupported request option or callback.');
+      if (['binary', 'nocache', 'revalidate', 'fetch'].some(name => details[name] !== undefined && typeof details[name] !== 'boolean')) throw new TypeError('binary, nocache, revalidate and fetch must be booleans.');
+      if (details.fetch && details.upload) throw new Error('Fetch mode cannot provide native upload progress.');
       if (['user', 'password'].some(name => details[name] != null && typeof details[name] !== 'string')) throw new TypeError('user and password must be strings.');
       if (details.upload !== undefined && (!details.upload || typeof details.upload !== 'object' || Array.isArray(details.upload) ||
           Object.keys(details.upload).some(name => !callbacks.includes(name) || name === 'onreadystatechange' || typeof details.upload[name] !== 'function'))) throw new Error('Use upload callbacks such as upload.onprogress.');
@@ -439,15 +590,198 @@
         event({ requestId: job.id, event: 'abort', readyState: 4, error: 'Request aborted.' });
         if (job.sent && ready && active()) void send(downloading ? 'abortDownload' : 'abortRequest', { requestId: job.id }).catch(report);
       };
-      jobs.set(job.id, job); void dispatch(job); return result;
+      if (details.responseType === 'stream') {
+        const cancel = () => { job.readerCancelled = true; result.abort(); };
+        try { job.stream = new ReadableStream({ start(controller) { job.controller = controller; }, cancel }); }
+        catch (error) {
+          // Firefox's isolated world cannot supply a JS underlyingSource.
+          // Keep the chunks browser-owned across its compartment boundary.
+          if (typeof TransformStream !== 'function') throw error;
+          const pipe = new TransformStream();
+          job.stream = pipe.readable;
+          let tail = Promise.resolve(), watcher;
+          const watch = () => {
+            const writer = watcher = pipe.writable.getWriter();
+            void writer.closed.catch(() => { if (writer === watcher) cancel(); });
+          };
+          const unlock = () => { const writer = watcher; watcher = null; writer?.releaseLock(); };
+          const stop = new AbortController();
+          watch();
+          job.controller = {
+            enqueue(bytes) {
+              tail = tail.then(async () => {
+                if (job.readerCancelled || stop.signal.aborted) return;
+                unlock();
+                await new Blob([bytes]).stream().pipeTo(pipe.writable, { preventClose: true, signal: stop.signal });
+                watch();
+              }).catch(cancel);
+            },
+            close() { void tail.then(() => { unlock(); return pipe.writable.close(); }).catch(cancel); },
+            error(reason) {
+              stop.abort(); unlock();
+              if (!pipe.writable.locked) void pipe.writable.abort(reason).catch(cancel);
+            }
+          };
+        }
+      }
+      jobs.set(job.id, job);
+      if (ready) void dispatch(job);
+      else connect?.();
+      return result;
     }
     return { legacy: details => create(details, false), modern: details => create(details, true), event,
       ready: () => { ready = true; for (const job of jobs.values()) void dispatch(job); },
       disconnect: () => { ready = false; for (const job of [...jobs.values()]) event({ requestId: job.id, event: 'error', readyState: 4, error: 'Userscript connection closed; request was not retried.' }); } };
   }
+  function scriptAudio(send, report) {
+    const listeners = new Set();
+    function call(method, callback, operation) {
+      if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Use an audio callback function.');
+      const task = Promise.resolve().then(operation);
+      if (!callback) return task;
+      void task.then(callback, error => callback(method === 'get' ? undefined : error.message)).catch(report);
+    }
+    const get = () => send('audio', { method: 'get' }).then(result => result.state);
+    const change = (listener, add, callback) => call('listen', callback, async () => {
+      if (typeof listener !== 'function') throw new TypeError('Use a function as an audio listener.');
+      if (add) {
+        if (listeners.size >= 16 && !listeners.has(listener)) throw new Error('Too many audio listeners.');
+        listeners.add(listener);
+      } else listeners.delete(listener);
+    });
+    const api = Object.freeze({
+      getState: callback => call('get', callback, get),
+      setMute: (details, callback) => call('set', callback, async () => {
+        if (typeof details?.isMuted !== 'boolean' || Object.keys(details).some(key => key !== 'isMuted'))
+          throw new TypeError('Pass only isMuted as a boolean.');
+        await send('audio', { method: 'set', isMuted: details.isMuted });
+      }),
+      addStateChangeListener: (listener, callback) => change(listener, true, callback),
+      removeStateChangeListener: (listener, callback) => change(listener, false, callback)
+    });
+    return { api, event(delta) {
+      for (const listener of [...listeners]) try { listener({ ...delta }); } catch (error) { report(error); }
+    } };
+  }
+  // Only serialize and allocate the menu registry for scripts with menu grants.
+  function scriptMenus(local, send, connected, report, safeMenuIcon) {
+    const menus = new Map();
+    let menuScheduled = false, menuSending = false, menuDirty = false;
+    const publishMenus = () => {
+      menuDirty = true;
+      if (menuScheduled || menuSending || !connected()) return;
+      menuScheduled = true;
+      queueMicrotask(() => {
+        menuScheduled = false;
+        if (!connected()) return;
+        menuDirty = false; menuSending = true;
+        void send('menus', { menus: [...menus.values()].map(({ callback, ...item }) => item) }).catch(report).finally(() => {
+          menuSending = false;
+          if (menuDirty) publishMenus();
+        });
+      });
+    };
+    local.registerMenuCommand = (caption, callback, options = {}) => {
+      if (typeof options === 'string') options = { accessKey: options };
+      if (!options || typeof options !== 'object' || Array.isArray(options) ||
+          Object.keys(options).some(name => !['id', 'accessKey', 'autoClose', 'title', 'icon', 'clickedFrame'].includes(name))) throw new Error('Unsupported menu options.');
+      const id = String(options.id ?? caption);
+      if (typeof caption !== 'string' || !caption.trim() || caption.length > 256 || !id || id.length > 128 ||
+          typeof callback !== 'function' || options.title !== undefined && (typeof options.title !== 'string' || options.title.length > 512) ||
+          options.accessKey !== undefined && (typeof options.accessKey !== 'string' || options.accessKey.length > 1) ||
+          options.autoClose !== undefined && typeof options.autoClose !== 'boolean' ||
+          options.clickedFrame !== undefined && typeof options.clickedFrame !== 'boolean') throw new Error('Invalid menu command.');
+      if (!menus.has(id) && menus.size >= 32) throw new Error('At most 32 menu commands per script instance.');
+      menus.set(id, { id, caption, callback, title: options.title || '', accessKey: options.accessKey || '', autoClose: options.autoClose !== false,
+        clickedFrame: options.clickedFrame === true, icon: safeMenuIcon(options.icon) });
+      publishMenus(); return id;
+    };
+    local.unregisterMenuCommand = id => { menus.delete(String(id)); publishMenus(); };
+    return {
+      ready: publishMenus,
+      event(message) {
+        const item = menus.get(message.id);
+        if (item) try {
+          item.callback(message.event?.key ? new KeyboardEvent('keydown', message.event) : new MouseEvent('click', message.event || {}));
+        } catch (error) { report(error); }
+      }
+    };
+  }
+  // Serialized only for scripts opting in to these isolated-world extensions.
+  function scriptWindow(grants, send, report, copy) {
+    const window = globalThis.window || globalThis;
+    const replace = (key, value) => Object.defineProperty(window, key, { value, configurable: true, writable: true });
+    for (const key of ['close', 'focus']) if (grants.has('window.' + key))
+      replace(key, () => { void send('window.' + key).catch(report); });
+    if (!grants.has('window.postMessage')) return;
+    // A private EventTarget prevents page listeners from observing traffic
+    // and page-dispatched DOM events from impersonating another script.
+    const bus = new EventTarget(), channel = 'tampermonkey:message';
+    for (const key of ['addEventListener', 'removeEventListener']) {
+      const native = window[key].bind(window);
+      replace(key, (type, ...args) => type === channel ? bus[key](type, ...args) : native(type, ...args));
+    }
+    let source;
+    const deliver = (from, data) => {
+      const event = new Event(channel);
+      Object.defineProperties(event, { source: { value: from }, data: { value: data } });
+      bus.dispatchEvent(event);
+    };
+    const post = window.postMessage.bind(window);
+    replace('postMessage', (data, target, ...args) => {
+      if (typeof target !== 'string' || !target.startsWith('tampermonkey:')) return post(data, target, ...args);
+      if (!source) throw new Error('Script channel disconnected.');
+      const payload = copy(data);
+      if (target === 'tampermonkey:self') return deliver(source, payload);
+      void send('window.postMessage', { target, data: payload }).catch(report);
+    });
+    return { ready: id => { source = id; }, deliver };
+  }
+  function scriptMcp(send, reportError, copy) {
+    const handlers = new Map();
+    let generation = 0, active = false, ticket;
+    const publish = () => send('mcpRegister', { handlers: [...handlers.values()].map(item => item.info) });
+    const report = (data, callId) => {
+      if (active && ticket) void send('mcpReport', { data: copy(data), callId, ticket }).catch(reportError);
+    };
+    const api = Object.freeze({
+      report: data => report(data),
+      async register(items) {
+        if (!items || Array.isArray(items) || typeof items !== 'object') throw new TypeError('Pass named MCP handlers.');
+        const entries = Object.entries(items).map(([name, item]) => {
+          if (!/^[a-zA-Z][\w.-]{0,63}$/.test(name) || handlers.has(name) || typeof item?.handle !== 'function')
+            throw new Error('Invalid or duplicate MCP handler.');
+          const info = copy({ name, description: item.description ?? '', inputSchema: item.inputSchema ?? {} });
+          return { info, handle: item.handle };
+        });
+        if (!entries.length || handlers.size + entries.length > 8) throw new Error('Register one to eight MCP handlers.');
+        const remove = () => { for (const entry of entries) if (handlers.get(entry.info.name) === entry) handlers.delete(entry.info.name); };
+        for (const entry of entries) handlers.set(entry.info.name, entry);
+        try { await publish(); } catch (error) { remove(); throw error; }
+        return async () => { remove(); await publish(); };
+      }
+    });
+    return { api,
+      ready() { active = true; if (handlers.size) void publish().catch(reportError); },
+      access(value) { generation++; ticket = value; },
+      disconnect() { generation++; active = false; ticket = undefined; },
+      async call({ callId, name, params, ticket: access }) {
+        if (!ticket || ticket !== access) return;
+        const epoch = generation, item = handlers.get(name);
+        const live = () => active && epoch === generation && handlers.get(name) === item;
+        let response;
+        try {
+          if (!item) throw new Error('Handler unavailable.');
+          const value = await item.handle({ params, report: data => { if (live()) report(data, callId); } });
+          response = { data: copy(value === undefined ? null : value) };
+        } catch (error) { response = { error: String(error?.message || 'Handler failed.').slice(0, 512) }; }
+        if (live()) await send('mcpResult', { callId, ticket, ...response });
+      }
+    };
+  }
   // Serialized into the selected world with a native runtime or page adapter.
   // Legacy reads hydrate from the isolated broker before source execution.
-  function runUserScript(config, run, jsonValue, scriptRequests, safeMenuIcon, tabOptions, scriptActions, normalizeAction, runtimeOverride) {
+  function runUserScript(config, run, jsonValue, scriptRequests, menuClient, safeMenuIcon, tabOptions, scriptActions, normalizeAction, runtimeOverride, audioClient, windowClient, mcpClient) {
     const grants = new Set(config.grants), has = name => grants.has('GM.' + name) || grants.has('GM_' + name);
     // Page-world configs carry neither the install ID nor the capability:
     // site code can read packets there, so the isolated page host adds both.
@@ -457,7 +791,7 @@
       // Only existing native messaging worlds participate. Capture is opt-in in
       // the background; error text is untrusted and the original error still runs.
       try {
-        if ((!config.token && !runtimeOverride) || !config.grants.some(grant => /^GM[._]/.test(grant) && !/^GM[._](info|addStyle|addElement|getResourceText|getResourceURL|getResourceUrl)$/.test(grant)) || diagnostics++ >= 10) return;
+        if ((!config.token && !runtimeOverride) || !config.messaging || diagnostics++ >= 10) return;
         const native = runtimeOverride || (globalThis.browser || globalThis.chrome)?.runtime;
         if (typeof native?.sendMessage !== 'function') return;
         void Promise.resolve(native.sendMessage({ type: 'US_VALUE', operation: 'diagnostic', ...credentials,
@@ -475,12 +809,16 @@
       if (new TextEncoder().encode(JSON.stringify(result)).length > 65536) throw new Error('Each script can store up to 256 keys and 64 KiB of JSON values.');
       return result;
     };
-    const storage = config.grants.some(grant => /^GM[._](?:getValue|getValues|setValue|setValues|deleteValue|deleteValues|listValues|addValue|removeValue)/.test(grant));
+    const storage = config.grants.some(grant => /^GM[._](?:getTab|saveTab|getValue|getValues|setValue|setValues|deleteValue|deleteValues|listValues|addValue|removeValue)/.test(grant));
     const network = has('xmlhttpRequest') || grants.has('GM.xmlHttpRequest');
     const cacheRequired = config.grants.some(grant => /^GM_(?:getValue|getValues|listValues)$/.test(grant)) || has('addValueChangeListener');
     const desktop = has('setClipboard') || has('notification') || has('download');
-    const readyRequired = cacheRequired || has('cookie');
-    const channelRequired = readyRequired || has('registerMenuCommand') || has('unregisterMenuCommand') || network || has('openInTab') || desktop;
+    const readyRequired = cacheRequired || has('cookie') || has('audio') || windowClient || mcpClient || grants.has('GM_infoContext');
+    // An isolated script may declare HTTP just for a later action. Avoid a
+    // native port and live frame probe until then. Other channel users, including
+    // the page bridge and scripts with shared state, keep their startup handshake.
+    const eagerChannel = readyRequired || !!menuClient || has('openInTab') || desktop || (network && (storage || runtimeOverride));
+    const channelRequired = eagerChannel || network;
     const runtime = storage || channelRequired ? runtimeOverride || (globalThis.browser || globalThis.chrome)?.runtime : null;
     if ((storage || channelRequired) && typeof runtime?.sendMessage !== 'function' || channelRequired && typeof runtime?.connect !== 'function') {
       report(new Error('Native userscript messaging is unavailable. Chrome/Edge allow 10 isolated script worlds per document. Reduce overlapping scopes or enable browser access, then reload.'));
@@ -488,17 +826,18 @@
     }
     let baseline = {}, cache = {}, revision = -1, authoritativeRemote = false, tail = Promise.resolve(), connectionId, port;
     let stopped = false, suspended = false, started = false, generation = 0, observer, channelTimer, retryTimer, retry = 0, nextListener = 0;
-    const pending = [], listeners = new Map(), menus = new Map();
+    const pending = [], listeners = new Map();
     const send = async (operation, args = {}, epoch = generation) => {
       if (stopped || suspended || epoch !== generation) throw new Error('This userscript is inactive. Reload the page.');
       const response = await runtime.sendMessage({ type: 'US_VALUE', ...credentials,
         operation, ...args, ...(connectionId ? { connectionId } : {}) });
-      if (!response?.ok) throw new Error(response?.error || 'Module Engine script API unavailable.');
+      if (!response?.ok) throw Object.assign(new Error(response?.error || 'Module Engine script API unavailable.'),
+        operation === 'download' ? { downloadCode: response?.downloadCode } : {});
       const completionOnly = /^(set|delete)(Many)?$/.test(operation) || operation === 'cookie' && ['set', 'delete'].includes(args.method);
       if (!completionOnly && (stopped || suspended || epoch !== generation)) throw new Error('This userscript is inactive after navigation. Reload the page.');
       return response;
     };
-    const requests = network ? scriptRequests(send, () => !stopped && !suspended, report) : null;
+    const requests = network ? scriptRequests(send, () => !stopped && !suspended, report, false, null, jsonValue, eagerChannel ? null : connect) : null;
     const downloads = has('download') ? scriptRequests(send, () => !stopped && !suspended, report, true, normalizeAction) : null;
     const actions = desktop ? scriptActions(send, () => !stopped && !suspended, report, normalizeAction) : null;
     const tabHandles = new Map(), elementWatches = new Set();
@@ -553,8 +892,9 @@
     const resource = name => {
       const value = config.resources.find(item => item.name === String(name));
       if (!value) throw new Error('Unknown @resource: ' + name);
-      return { bytes: Uint8Array.from(atob(value.body), character => character.charCodeAt(0)), mime: value.mime };
+      return value;
     };
+    const resourceBytes = item => Uint8Array.from(atob(item.body), character => character.charCodeAt(0));
     const overlay = (values, patch) => {
       const result = new Map(Object.entries(values));
       for (const name of patch.remove || []) result.delete(name);
@@ -615,10 +955,17 @@
       return Object.fromEntries(queryKeys(query).map(name => [name, Object.hasOwn(values, name) ? copy(values[name]) : query[name]]));
     };
     const local = {
-      getResourceText: name => new TextDecoder().decode(resource(name).bytes),
-      getResourceURL: name => {
+      log: (...args) => console.log(...args),
+      getResourceText: name => new TextDecoder().decode(resourceBytes(resource(name))),
+      getResourceURL: (name, isBlobUrl = true) => {
+        if (typeof isBlobUrl !== 'boolean') throw new TypeError('isBlobUrl must be a boolean.');
         name = String(name);
-        if (!resourceURLs.has(name)) { const item = resource(name); resourceURLs.set(name, URL.createObjectURL(new Blob([item.bytes], { type: item.mime }))); }
+        if (!isBlobUrl) {
+          const item = resource(name), type = item.mime.split(';')[0].trim();
+          const mime = /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/i.test(type) ? type : 'application/octet-stream';
+          return 'data:' + mime + ';base64,' + item.body;
+        }
+        if (!resourceURLs.has(name)) { const item = resource(name); resourceURLs.set(name, URL.createObjectURL(new Blob([resourceBytes(item)], { type: item.mime }))); }
         return resourceURLs.get(name);
       },
       getValue: (name, fallback) => Object.hasOwn(cache, key(name)) ? copy(cache[name]) : fallback,
@@ -661,6 +1008,7 @@
       openInTab: (url, options) => {
         if (stopped || suspended) throw new Error('This userscript is inactive. Reload the page.');
         const details = tabOptions(url, options, location.href);
+        if (details.incognito && !grants.has('GM_openInTabIncognito')) throw new Error('Private windows require @grant GM_openInTabIncognito.');
         if (tabHandles.size >= 8) throw new Error('At most eight connected tab handles per script instance.');
         const job = { id: String(++nextTab), details, closed: false, available: true, sent: false };
         tabHandles.set(job.id, job);
@@ -673,54 +1021,70 @@
       }
     };
     local.addStyle = css => local.addElement('style', { textContent: String(css) });
-    if (actions) { local.setClipboard = actions.clipboard; local.notification = actions.notification; }
+    if (actions) { local.setClipboard = actions.clipboard; local.notification = actions.notification.bind(null, false); }
     const asynchronous = {
+      notification: actions?.notification.bind(null, true),
       getValue: async (name, fallback) => { key(name); await tail; const r = await send('get', { key: name }); return r.exists ? r.value : fallback; },
       getValues: async query => { const names = query === undefined ? undefined : queryKeys(query); await tail; return pick((await send('getMany', { ...(names === undefined ? {} : { query: names }) })).values, query); },
       listValues: async () => { await tail; return (await send('list')).keys; }
     };
-    let menuScheduled = false, menuSending = false, menuDirty = false;
-    const publishMenus = () => {
-      if (!has('registerMenuCommand') && !has('unregisterMenuCommand')) return;
-      menuDirty = true;
-      if (menuScheduled || menuSending || !connectionId || stopped || suspended) return;
-      menuScheduled = true;
-      queueMicrotask(() => {
-        menuScheduled = false;
-        if (!connectionId || stopped || suspended) return;
-        menuDirty = false; menuSending = true;
-        void send('menus', { menus: [...menus.values()].map(({ callback, ...item }) => item) }).catch(report).finally(() => {
-          menuSending = false;
-          if (menuDirty) publishMenus();
-        });
-      });
-    };
-    local.registerMenuCommand = (caption, callback, options = {}) => {
-      if (typeof options === 'string') options = { accessKey: options };
-      if (!options || typeof options !== 'object' || Array.isArray(options) ||
-          Object.keys(options).some(name => !['id', 'accessKey', 'autoClose', 'title', 'icon'].includes(name))) throw new Error('Unsupported menu options.');
-      const id = String(options.id ?? caption);
-      if (typeof caption !== 'string' || !caption.trim() || caption.length > 256 || !id || id.length > 128 ||
-          typeof callback !== 'function' || options.title !== undefined && (typeof options.title !== 'string' || options.title.length > 512) ||
-          options.accessKey !== undefined && (typeof options.accessKey !== 'string' || options.accessKey.length > 1) ||
-          options.autoClose !== undefined && typeof options.autoClose !== 'boolean') throw new Error('Invalid menu command.');
-      if (!menus.has(id) && menus.size >= 32) throw new Error('At most 32 menu commands per script instance.');
-      menus.set(id, { id, caption, callback, title: options.title || '', accessKey: options.accessKey || '', autoClose: options.autoClose !== false, icon: safeMenuIcon(options.icon) });
-      publishMenus(); return id;
-    };
-    local.unregisterMenuCommand = id => { menus.delete(String(id)); publishMenus(); };
-    const api = { GM: { info: Object.freeze(config.info) }, GM_info: Object.freeze(config.info) };
+    const menus = menuClient?.(local, send, () => connectionId && !stopped && !suspended, report, safeMenuIcon);
+    // Reading UA hints can allocate browser objects. Collect them only when
+    // the script actually inspects GM.info, without any background request.
+    const nav = globalThis.navigator;
+    let platform, hints;
+    Object.defineProperties(config.info, {
+      userAgent: { enumerable: true, get: () => nav?.userAgent || '' },
+      platform: { enumerable: true, get() {
+        if (platform) return platform;
+        const ua = config.info.userAgent;
+        const match = ua.match(/(Edg|Firefox)\/([\d.]+)/) || ua.match(/(Chrome)\/([\d.]+)/);
+        return platform = Object.freeze({ browserName: match?.[1] === 'Edg' ? 'edge' : match?.[1].toLowerCase() || 'unknown',
+          browserVersion: match?.[2] || '', os: nav?.userAgentData?.platform || nav?.platform || '' });
+      } },
+      userAgentData: { enumerable: !!nav && 'userAgentData' in nav, get() {
+        const data = nav?.userAgentData;
+        if (data) return hints ||= Object.freeze({ brands: Array.from(data.brands || [], b => ({ brand:b.brand, version:b.version })),
+          mobile: data.mobile, platform: data.platform });
+      } }
+    });
+    const api = { GM: { info: config.info }, GM_info: config.info };
+    if (!grants.has('GM_infoContext')) Object.freeze(config.info);
+    const payload = (windowClient || mcpClient) && (data => {
+      const safe = jsonValue(data, 0, { value: 0, remaining: 16384 });
+      if (new TextEncoder().encode(JSON.stringify(safe)).length > 16384) throw new Error('Payload exceeds 16 KiB.');
+      return safe;
+    });
+    const windows = windowClient?.(grants, send, report, payload);
+    const mcp = mcpClient?.(send, report, payload);
+    if (grants.has('GM_mcp')) api.GM_mcp = mcp.api;
+    if (grants.has('GM.mcp')) api.GM.mcp = mcp.api;
+    const audio = has('audio') ? audioClient(send, report) : null;
+    if (grants.has('GM_audio')) api.GM_audio = audio.api;
+    if (grants.has('GM.audio')) api.GM.audio = audio.api;
     for (const name of Object.keys(local)) {
       if (grants.has('GM.' + name)) api.GM[name] = asynchronous[name] || (/^(set|delete|getResource)/.test(name) ? async (...args) => local[name](...args) : local[name]);
       if (grants.has('GM_' + name)) api['GM_' + name] = /^(set|delete)/.test(name)
         ? (...args) => { void local[name](...args).catch(report); } : local[name];
     }
-    if (grants.has('GM.getResourceUrl')) api.GM.getResourceUrl = async name => local.getResourceURL(name);
+    for (const name of ['getTab', 'getTabs', 'saveTab']) {
+      if (!has(name)) continue;
+      const save = name === 'saveTab';
+      const request = async value => (await send(name, save ? { value: store(value) } : {})).value;
+      if (grants.has('GM.' + name)) api.GM[name] = request;
+      if (grants.has('GM_' + name)) api['GM_' + name] = (value, callback) => {
+        if (!save) callback = value;
+        if ((!save || callback !== undefined) && typeof callback !== 'function') throw new TypeError('Use a tab callback function.');
+        void request(value).then(data => save ? callback?.() : callback(data)).catch(report);
+      };
+    }
+    if (grants.has('GM.getResourceUrl')) api.GM.getResourceUrl = async (...args) => local.getResourceURL(...args);
     if (grants.has('GM_xmlhttpRequest')) api.GM_xmlhttpRequest = requests.legacy;
     if (grants.has('GM.xmlhttpRequest')) api.GM.xmlhttpRequest = requests.modern;
     if (grants.has('GM.xmlHttpRequest')) api.GM.xmlHttpRequest = requests.modern;
-    if (grants.has('GM_download')) api.GM_download = (details, name) => downloads.legacy(typeof details === 'string' ? { url: details, name } : details);
-    if (grants.has('GM.download')) api.GM.download = (details, name) => downloads.modern(typeof details === 'string' ? { url: details, name } : details);
+    const downloadOptions = (details, name) => typeof details === 'string' || details instanceof Blob || details instanceof URL ? { url: details, name } : details;
+    if (grants.has('GM_download')) api.GM_download = (details, name) => actions.download(downloads.legacy, downloadOptions(details, name), false);
+    if (grants.has('GM.download')) api.GM.download = (details, name) => actions.download(downloads.modern, downloadOptions(details, name), true);
     if (has('cookie')) {
       const cookie = Object.freeze(Object.fromEntries(['list', 'set', 'delete'].map(method => [method, (details = {}, callback) => {
         if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Cookie callback must be a function.');
@@ -737,6 +1101,37 @@
       if (grants.has('GM.cookie')) api.GM.cookie = cookie;
     }
     Object.freeze(api.GM);
+    function watchURL() {
+      // Use same-document browser events. Never patch the site's history
+      // methods or take the destination from a page-supplied event.
+      const target = globalThis.window || globalThis;
+      let previous = location.href;
+      const ownsHandler = !('onurlchange' in target);
+      if (ownsHandler) target.onurlchange = null;
+      // All worlds see a dispatched DOM event, but each has its own wrapper.
+      // Populate that wrapper before user listeners run. Observing the real
+      // location here also prevents a second script emitting the same change.
+      target.addEventListener('urlchange', event => {
+        if (stopped || suspended) return;
+        const url = location.href;
+        if (previous !== url) {
+          const oldURL = previous;
+          previous = url;
+          Object.assign(event, { url, oldURL, newURL: url });
+        }
+        if (ownsHandler && typeof target.onurlchange === 'function') target.onurlchange(event);
+      }, true);
+      const changed = () => {
+        const url = location.href;
+        if (stopped || suspended || previous === url) return;
+        const oldURL = previous;
+        previous = url;
+        target.dispatchEvent(Object.assign(new Event('urlchange'), { url, oldURL, newURL: url }));
+      };
+      target.navigation?.addEventListener?.('currententrychange', changed);
+      target.addEventListener('popstate', changed);
+      target.addEventListener('hashchange', changed);
+    }
     function start() {
       if (started || stopped || suspended) return;
       if (config.runAt === 'document_body' && !document.body) {
@@ -744,6 +1139,7 @@
         return;
       }
       observer?.disconnect(); started = true;
+      if (grants.has('window.onurlchange')) watchURL();
       // Let normal browser error reporting show the original userscript stack.
       let result;
       try { result = run.call(globalThis, api); }
@@ -753,6 +1149,7 @@
     function disconnectChannel() {
       // disconnect() does not deliver onDisconnect to its own native Port.
       // Clear local ownership/timers before closing so stale events are ignored.
+      windows?.ready(); mcp?.disconnect();
       const current = port; port = null; connectionId = undefined;
       clearTimeout(channelTimer); channelTimer = undefined;
       current?.disconnect();
@@ -765,7 +1162,7 @@
       disconnectChannel(); report(error);
     }
     function connect() {
-      if (stopped || suspended || port) return;
+      if (stopped || suspended || port || retryTimer !== undefined) return;
       let current;
       // The page adapter ignores a name; its host names the native port.
       try { current = config.token ? runtime.connect({ name: 'US_CHANNEL:' + config.id + ':' + config.token }) : runtime.connect(); }
@@ -779,18 +1176,22 @@
         if (port !== current || stopped || suspended) return;
         if (message.type === 'ready') {
           clearTimeout(channelTimer); channelTimer = undefined; ready = true; retry = 0; connectionId = message.connectionId; snapshot(message);
-          publishMenus(); requests?.ready(); downloads?.ready(); actions?.ready(); tabsReady = true;
+          if (grants.has('GM_infoContext') && !Object.isFrozen(config.info)) Object.freeze(Object.assign(config.info, message.context));
+          windows?.ready(message.route); mcp?.ready();
+          menus?.ready(); requests?.ready(); downloads?.ready(); actions?.ready(); tabsReady = true;
           for (const job of tabHandles.values()) dispatchTab(job);
           if (readyRequired) start();
         } else if (message.type === 'values') snapshot(message, message.origin !== connectionId);
         else if (message.type === 'request') requests?.event(message);
         else if (message.type === 'download') downloads?.event(message);
         else if (message.type === 'action') actions?.event(message);
+        else if (message.type === 'audio') audio?.event(message.delta);
         else if (message.type === 'tab') tabEvent(message);
-        else if (message.type === 'menu') {
-          const item = menus.get(message.id);
-          if (item) { try { item.callback(new MouseEvent('click', message.event || {})); } catch (error) { report(error); } }
-        } else if (message.type === 'revoked') {
+        else if (message.type === 'menu') menus?.event(message);
+        else if (message.type === 'scriptMessage') windows?.deliver(message.source, message.data);
+        else if (message.type === 'mcpAccess') mcp?.access(message.ticket);
+        else if (message.type === 'mcpCall') void mcp?.call(message).catch(report);
+        else if (message.type === 'revoked') {
           stop(new Error(message.error));
         }
       });
@@ -799,27 +1200,28 @@
         if (port !== current) return;
         clearTimeout(channelTimer); channelTimer = undefined;
         port = null; connectionId = undefined;
+        if (!stopped && !suspended) {
+          // Bound retries after a worker restart. Arm the delay before an
+          // onerror callback can request another connection synchronously.
+          if (retry >= 3) return stop(new Error('Userscript connection lost. Reload the page.'));
+          retryTimer = setTimeout(() => { retryTimer = undefined; connect(); }, 250 * 2 ** retry++);
+        }
+        windows?.ready(); mcp?.disconnect();
         requests?.disconnect();
         downloads?.disconnect(); actions?.disconnect();
         disconnectTabs();
-        if (!stopped && !suspended) {
-          // Native ports disconnect when an MV3 worker restarts. Bound retries
-          // so a denied browser capability cannot cause a reconnect storm.
-          if (retry < 3) retryTimer = setTimeout(() => { retryTimer = undefined; connect(); }, 250 * 2 ** retry++);
-          else stop(new Error('Userscript connection lost. Reload the page.'));
-        }
       });
     }
-    if (storage || channelRequired || config.runAt === 'document_body' || config.resources.length || has('addElement') || has('addStyle')) {
+    if (storage || channelRequired || grants.has('window.onurlchange') || config.runAt === 'document_body' || config.resources.length || has('addElement') || has('addStyle')) {
       addEventListener('pagehide', event => {
         if (!event.isTrusted || suspended) return;
         suspended = true; generation++; clearTimeout(retryTimer); retryTimer = undefined; observer?.disconnect(); observer = undefined; requests?.disconnect(); downloads?.disconnect(); actions?.disconnect(); disconnectTabs(); disconnectChannel();
         refresh(false);
         clearElements();
         if (!event.persisted) { stopped = true; for (const url of resourceURLs.values()) URL.revokeObjectURL(url); resourceURLs.clear(); } });
-      addEventListener('pageshow', event => { if (event.isTrusted && event.persisted && suspended && !stopped) { suspended = false; retry = 0; if (channelRequired) connect(); else start(); } });
+      addEventListener('pageshow', event => { if (event.isTrusted && event.persisted && suspended && !stopped) { suspended = false; retry = 0; if (eagerChannel) connect(); else start(); } });
     }
-    if (channelRequired) connect();
+    if (eagerChannel) connect();
     if (!readyRequired) start();
   }
   function bindings(metadata) {
@@ -837,21 +1239,37 @@
   // The broker also checks this suffix on the live native registration. Old
   // registrations may survive an upgrade until the first successful sync.
   const isolatedFooter = metadata => ';let __moduleEngineIsolatedWorld;\n//# sourceURL=' + sourceName(metadata);
-  function registration(script, order) {
+  function registration(script, order, policy = {}, manual) {
     const metadata = executionMetadata(script), id = nativeId(script.id, order);
     const assets = validateAssets(script.assets, metadata);
     if (assetSpecs(metadata).length && !assets) fail('Prepare and review this script’s dependencies before enabling it.');
+    const checks = Boolean(script.sourceURL && metadata.explicitVersion && policy.autoCheck);
+    const disclosures = Object.create(null);
+    for (const item of metadata.antifeatures) {
+      const [name, ...text] = item.split(/\s+/), [type, locale = ''] = name.split(':');
+      (disclosures[type] ||= Object.create(null))[locale] = text.join(' ');
+    }
+    const translations = key => {
+      const entries = Object.entries(metadata.informational).filter(([name]) => name.startsWith(key + ':'));
+      return entries.length ? Object.fromEntries(entries.map(([name, text]) => [name.slice(key.length + 1), text])) : null;
+    };
     const info = { script: { name: metadata.name, namespace: metadata.namespace, version: metadata.version,
+      name_i18n: translations('name'), description_i18n: translations('description'),
+      'run-at': metadata.explicitRunAt || null, 'run-in': metadata.runIn.length ? metadata.runIn : null,
       description: metadata.description, matches: metadata.matches, excludes: metadata.excludes, includes: metadata.includes,
       excludeMatches: metadata.excludeMatches, grant: metadata.grants, grants: metadata.grants, runAt: metadata.runAt.replace('_', '-'),
-      require: metadata.requires, resources: metadata.resources, connect: metadata.connects, tags: metadata.tags,
+      require: metadata.requires, resources: metadata.resources, connect: metadata.connects, connects: metadata.connects, tags: metadata.tags,
+      noframes: !metadata.allFrames, runIn: metadata.runIn, antifeature: metadata.antifeatures, antifeatures: disclosures,
+      options: { noframes: !metadata.allFrames, run_at: metadata.runAt.replace('_', '-'), inject_into: metadata.injection, check_for_updates: checks },
       unwrap: metadata.unwrap, topLevelAwait: metadata.topLevelAwait, ...metadata.informational },
       uuid: script.id, injectInto: metadata.world === 'MAIN' ? 'page' : 'content', scriptMetaStr: metadata.metaStr,
-      scriptWillUpdate: false, scriptHandler: 'Module Engine', version: '1.9.5',
+      sandboxMode: 'dom', downloadMode: granted(metadata, 'download') ? 'browser' : 'disabled',
+      scriptWillUpdate: checks && policy.autoApply === true, scriptHandler: 'Module Engine', version: '1.9.5',
       scriptSource: script.source };
     // Site code can read page-world runtime data, so page-world GM_info gets
     // the identity-derived pageUUID. Content worlds keep the install ID.
-    const pageInfo = { ...info, uuid: pageUUID(metadata) };
+    const pageInfo = { ...info, uuid: pageUUID(metadata), scriptWillUpdate: false, sandboxMode: 'raw',
+      script: { ...info.script, options: { ...info.script.options, check_for_updates: false } } };
     const dependencies = (assets || []).filter(asset => asset.kind === 'require').map(asset => new TextDecoder().decode(decodeAsset(asset.body)) + '\n;');
     const lines = metadata.unwrap ? [...dependencies, script.source] : ['(function () {', "'use strict';"];
     // Scopes the native registration cannot express exactly get a sentinel
@@ -867,11 +1285,18 @@
       // Only isolated worlds hold the install ID and capability. Native MAIN
       // scripts never message the broker, and the page bridge strips both below.
       const config = { ...(nativeWorld(metadata) === 'USER_SCRIPT' ? { id: script.id, token: script.token } : {}),
-        grants: metadata.grants, info: metadata.world === 'MAIN' ? pageInfo : info, runAt: metadata.runAt, topLevelAwait: metadata.topLevelAwait,
+        grants: metadata.grants, messaging: needsMessaging(metadata), info: metadata.world === 'MAIN' ? pageInfo : info, runAt: metadata.runAt, topLevelAwait: metadata.topLevelAwait,
         resources: (assets || []).filter(asset => asset.kind === 'resource') };
-      const invoke = (options, runtime = '') => ['(' + runUserScript.toString() + ')(' + JSON.stringify(options) + ',' + (metadata.topLevelAwait ? 'async ' : '') + 'function(__api){',
-        bindings(metadata), ...dependencies, script.source, '\n},' + jsonValue.toString() + ',' + scriptRequests.toString() + ',' + safeMenuIcon.toString() + ',' + tabOptions.toString() +
-        ',' + BlockAdsUserScriptActions.client.toString() + ',' + BlockAdsUserScriptActions.normalize.toString() + (runtime ? ',' + runtime : '') + ');'].join('\n');
+    // Keep transport and desktop code out of scripts that cannot call it.
+    const uses = name => granted(metadata, name), desktop = uses('download') || uses('setClipboard') || uses('notification');
+    const invoke = (options, runtime = '') => ['(' + runUserScript.toString() + ')(' + JSON.stringify(options) + ',' + (metadata.topLevelAwait ? 'async ' : '') + 'function(__api){',
+      bindings(metadata), ...dependencies, script.source, '\n},' + jsonValue.toString() + ',' + (uses('xmlhttpRequest') || uses('download') ? scriptRequests.toString() : 'null') + ',' +
+      (uses('registerMenuCommand') || uses('unregisterMenuCommand') ? scriptMenus.toString() : 'null') + ',' +
+      (uses('registerMenuCommand') ? safeMenuIcon.toString() : 'null') + ',' + (uses('openInTab') ? tabOptions.toString() : 'null') +
+      ',' + (desktop ? BlockAdsUserScriptActions.client.toString() + ',' + BlockAdsUserScriptActions.normalize.toString() : 'null,null') +
+      ',' + (runtime || 'null') + ',' + (uses('audio') ? scriptAudio.toString() : 'null') +
+      ',' + (metadata.grants.some(grant => /^window\.(close|focus|postMessage)$/.test(grant)) ? scriptWindow.toString() : 'null') +
+      ',' + (uses('mcp') ? scriptMcp.toString() : 'null') + ');'].join('\n');
       if (metadata.pageBridge) {
         // pageRun becomes the text of an inline page script, which site code can
         // read (document.currentScript) while it runs. It holds no install ID.
@@ -887,6 +1312,8 @@
     }
     // Code that needs an exact scope check declares the guard's sentinel at top level.
     if (sentinel) lines.push(';let ' + sentinel + ';');
+    // Do not return an author's last expression or wait for a returned promise.
+    if (manual) lines.push(';true;');
     // Fail closed if the browser reuses a USER_SCRIPT global (Chromium's
     // overflow world). A duplicate lexical binding fails before *any* statement,
     // including runtime lookup, @require, raw @unwrap and the page bridge host.
@@ -900,7 +1327,7 @@
       ...(nativeWorld(metadata) === 'USER_SCRIPT' ? { worldId: nativeId(script.id) } : {}),
       js: [...(sentinel ? [{ code: early
         ? 'if(typeof ' + sentinel + 'AtRun==="function")' + sentinel + 'AtRun();else Object.defineProperty(globalThis,' + JSON.stringify(sentinel) + ',{__proto__:null,value:undefined,configurable:false});'
-        : matching.rawGuard(metadata, sentinel, false) }] : []), { code: lines.join('\n') }] };
+        : matching.rawGuard(metadata, sentinel, false, manual) }] : []), { code: lines.join('\n') }] };
   }
   // Raw code cannot be wrapped, and wrapped source is plain text: source such as
   // `}); })(); code; (function(){ (function(){` closes the wrapper and runs at
@@ -908,7 +1335,8 @@
   // cannot enforce the scope, a separate guard defines this name out of scope
   // and the script's top-level `let` then fails before any statement runs.
   function scopeSentinel(metadata) {
-    if (matching.exact(metadata)) return '';
+    // A one-shot injection has no browser URL prefilter, even for exact hosts.
+    if (metadata.runAt !== 'context_menu' && matching.exact(metadata)) return '';
     // Page code can list this global on excluded pages. Like sourceName, it
     // hashes the identity: the install ID is unique to every user, and a source
     // hash is unique to a user who customized the script.
@@ -954,8 +1382,17 @@
   // document-body registers natively at document start: no page listener exists
   // yet, and a same-injection guard cannot be ordered after the script.
   const earlyGuard = metadata => nativeWorld(metadata) === 'MAIN' && !['document_start', 'document_body'].includes(metadata.runAt);
-  function registrations(script, order) {
-    const metadata = executionMetadata(script), runner = registration(script, order), sentinel = scopeSentinel(metadata);
+  function registrations(script, order, policy) {
+    const metadata = executionMetadata(script);
+    if (metadata.runAt === 'context_menu') return [];
+    const runner = registration(script, order, policy), sentinel = scopeSentinel(metadata);
+    if (metadata.runIn.length) {
+      // No author code or dependencies until the broker verifies the tab.
+      const request = { type: 'US_VALUE', id: script.id, token: script.token, operation: 'runIn' };
+      runner.js = [{ code: '(function(){' + matching.guard(metadata) +
+        '\nvoid (globalThis.browser || chrome).runtime.sendMessage(' + JSON.stringify(request) +
+        ').then(r=>{if(!r?.ok)console.error(r?.error)},e=>console.error(e));})();' + isolatedFooter(metadata) }];
+    }
     if (sentinel && earlyGuard(metadata)) return [{ id: nativeId(script.id, order) + '-0', ...matching.prefilter(metadata), runAt: 'document_start',
       allFrames: metadata.allFrames, world: 'MAIN', js: [{ code: matching.rawGuard(metadata, sentinel, true) }] }, runner];
     if (!metadata.pageBridge) return [runner];
@@ -967,14 +1404,21 @@
     const url = new URL(value, base);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 4096) throw new Error('Tab URLs require HTTP(S), without embedded credentials.');
     if (typeof options === 'boolean') options = { active: !options };
-    if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['active', 'insert', 'pinned', 'container'].includes(key) ||
-      options[key] !== undefined && (key === 'container' ? !Number.isSafeInteger(options[key]) || options[key] < 0 || options[key] > 2147483647 : typeof options[key] !== 'boolean')))
-      throw new TypeError('Tab options support active, insert and pinned booleans and a nonnegative integer container.');
+    if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => {
+      const value = options[key];
+      if (key === 'container' || key === 'insert' && typeof value === 'number')
+        return value !== undefined && (!Number.isSafeInteger(value) || value < 0 || value > 2147483647);
+      return !['active', 'insert', 'pinned', 'loadInBackground', 'setParent', 'incognito'].includes(key) || value !== undefined && typeof value !== 'boolean';
+    })) throw new TypeError('Invalid tab options. Use booleans, a nonnegative insert index or a Firefox container number.');
+    if (options.incognito && (options.container !== undefined || options.insert !== undefined && options.insert !== false || options.setParent || options.pinned))
+      throw new TypeError('Private windows cannot specify a container, opener, position or pin.');
     // container is a Firefox userContextId: 0 is the default container.
-    return { url: url.href, active: options.active !== false, insert: options.insert !== false, pinned: options.pinned === true,
+    return { url: url.href, active: options.active ?? (options.loadInBackground === false), insert: options.insert ?? false,
+      setParent: options.setParent ?? (options.insert === true), pinned: options.pinned === true,
+      ...(options.incognito !== undefined ? { incognito: options.incognito } : {}),
       ...(options.container !== undefined ? { container: options.container } : {}) };
   }
-  globalThis.BlockAdsUserScriptCore = Object.freeze({ LIMITS, GRANTS, METADATA, bytes, metadataBlock, parse, allows, granted, jsonValue, tabOptions,
-    validateValues, library, nativeId, nativeWorld, isolatedFooter, registration, registrations, assetSpecs, validateAssets, decodeAsset, safeMenuIcon,
+  globalThis.BlockAdsUserScriptCore = Object.freeze({ LIMITS, GRANTS, METADATA, bytes, metadataBlock, parse, allows, granted, needsMessaging, jsonValue, tabOptions,
+    validateValues, library, nativeId, nativeWorld, isolatedFooter, registration, registrations, assetSpecs, assetPins, validateAssets, decodeAsset, safeMenuIcon,
     sourceURL, compareVersions, sourceReview, accessChange, tags, bindings, hasBidi, escapeBidi, bidiControls, bidiDigests });
 })();

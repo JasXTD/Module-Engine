@@ -6,7 +6,7 @@ const os = require('node:os');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
 const { firefox } = require('./browser-smoke.cjs');
-const { runCompatibility, files, scriptSource } = require('./userscripts-compatibility.cjs');
+const { clickManager, runCompatibility, files, scriptSource } = require('./userscripts-compatibility.cjs');
 const { fixtureHandler } = require('./userscripts-network-fixtures.cjs');
 const { runAssetsAndNetwork } = require('./userscripts-assets-network.cjs');
 const { executionFixture, runExecution } = require('./userscripts-execution-browser.cjs');
@@ -18,7 +18,14 @@ const root = path.resolve(__dirname, '..');
   for (const file of files) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
   const evidence = { browser: 'firefox', temp, started: new Date().toISOString(), checks: [], hashes: {}, deniedRequests: 0, proxyErrors: [] };
   for (const file of files) evidence.hashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
-  if (!['--backup-only', '--navigation-only', '--network-log-only', '--layout-only', '--editor-only', '--install-only', '--matching-only', '--execution-only', '--mcp-only', '--page-only', '--scriptlets-only'].some(flag => process.argv.includes(flag))) await require('./userscripts-desktop-browser.cjs').installClipboardSink(extension, evidence);
+  const loadTest = process.argv.includes('--load-only'), disableTest = process.argv.includes('--disable-only');
+  const nativeClicks = process.argv.includes('--notification-clicks-only');
+  if (nativeClicks) await require('./userscripts-notifications-browser.cjs').prepare(extension, evidence);
+  else if (disableTest) await require('./userscripts-disable-browser.cjs').prepare(extension, evidence);
+  else if (loadTest) await require('./userscripts-load-browser.cjs').prepare(extension, evidence);
+  else if (process.argv.includes('--extended-api-only')) await require('./userscripts-api-browser.cjs').install(extension, evidence);
+  else if (process.argv.includes('--cancellation-only')) await require('./userscripts-cancellation-browser.cjs').install(extension, evidence);
+  else if (!['--backup-only', '--navigation-only', '--network-log-only', '--layout-only', '--editor-only', '--install-only', '--matching-only', '--execution-only', '--mcp-only', '--page-only', '--scriptlets-only', '--lifecycle-only'].some(flag => process.argv.includes(flag))) await require('./userscripts-desktop-browser.cjs').installClipboardSink(extension, evidence);
   await fs.mkdir(path.join(temp, 'exports'));
   const aliasState = {};
   const { forwardMatching, runMatching } = require('./userscripts-matching-browser.cjs');
@@ -33,6 +40,12 @@ const root = path.resolve(__dirname, '..');
   await new Promise(resolve => secondOrigin.listen(0, '127.0.0.1', resolve));
   let port;
   const fixtures = http.createServer((request, response) => {
+    if (loadTest && require('./page-load-browser.cjs').serve(request, response)) return;
+    if (request.url === '/lifecycle/discard') {
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end('<!doctype html><script>parent.removed++; frameElement.remove()</script>');
+      return;
+    }
     if (require('./scriptlets-browser.cjs').serve(request, response)) return;
     if (require('./network-log-browser.cjs').networkLogFixture(request, response, fixtureState)) return;
     if (pageFixture(request, response)) return;
@@ -52,13 +65,12 @@ const root = path.resolve(__dirname, '..');
     throw new Error('Timed out: ' + expression);
   };
   const send = message => b.evaluate('browser.runtime.sendMessage(' + JSON.stringify(message) + ')', manager);
-  const click = async id => {
-    const point = await until('(()=>{const e=document.getElementById(' + JSON.stringify(id) + ');if(!e||e.disabled||!e.getClientRects().length)return null;e.scrollIntoView({block:"center",behavior:"instant"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
-    await b.clickAt(point.x, point.y, manager);
-  };
+  const click = id => clickManager({ b, manager, until, evidence }, '#' + id);
   try {
-    b = await firefox(extension, path.join(temp, 'profile'), proxy.address().port, { ruleFeedback: false, downloadDirectory: path.join(temp, 'exports') });
+    b = await firefox(extension, path.join(temp, 'profile'), proxy.address().port, { ruleFeedback: false, downloadDirectory: path.join(temp, 'exports'), headless: !nativeClicks,
+      enableInIncognito: process.argv.includes('--extended-api-only') && !process.argv.includes('--no-private') });
     evidence.version = b.version;
+    if (process.argv.includes('--extended-api-only')) evidence.installErrors = await b.consoleErrors();
     manager = await b.open('moz-extension://' + b.id + '/src/ui/manager/manager.html');
     await until('!document.getElementById("refresh").disabled');
     check('Firefox keeps userscripts optional and initially off', !(await send({ type: 'US_LIST' })).enabled);
@@ -78,16 +90,92 @@ const root = path.resolve(__dirname, '..');
     check('Firefox native userScripts module is active', (await send({ type: 'US_LIST' })).active);
     check('Offline ad canary configured', (await send({ type: 'ADD_CUSTOM_DOMAIN', domain: 'localhost' })).ok);
     const browse = pathname => b.open('http://127.0.0.1:' + port + pathname);
+    if (nativeClicks) {
+      await require('./userscripts-notifications-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, evidence, port });
+      check('No Firefox extension errors during notification clicks', !(await b.consoleErrors()).length);
+      evidence.success = true; evidence.focus = 'notification-clicks-only'; return;
+    }
+    if (disableTest) {
+      await require('./userscripts-disable-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, evidence, click });
+      check('No Firefox extension errors during disable trials', !(await b.consoleErrors()).length);
+      evidence.success = true; evidence.focus = 'disable-only'; return;
+    }
+    if (loadTest) {
+      await require('./userscripts-load-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, port, evidence });
+      evidence.success = true; evidence.focus = 'load-only'; return;
+    }
+    if (process.argv.includes('--extended-api-only')) {
+      await require('./userscripts-api-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, temp, evidence, port });
+      check('No Firefox extension console errors during API checks', !(await b.consoleErrors()).length);
+      evidence.success = true; evidence.focus = 'extended-api-only'; return;
+    }
+    if (process.argv.includes('--cancellation-only')) {
+      await require('./userscripts-cancellation-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, temp, evidence });
+      check('No Firefox extension console errors during cancellation', !(await b.consoleErrors()).length);
+      evidence.success = true; evidence.focus = 'cancellation-only'; return;
+    }
     const recordConsole = async stage => { (evidence.consoleStages ||= []).push({stage, errors: await b.consoleErrors()}); };
-    // Opening intercepted .user.js links replaces documents while the blocker's
-    // content script awaits its startup reply. As in the blocker suite, Firefox's
-    // reports of those dropped replies are kept as evidence, not failures.
-    const unexpectedErrors = async () => {
-      const reported = await b.consoleErrors();
-      evidence.closedPageErrors = reported.filter(error => ['/src/blocking/content.js', '/src/blocking/generic-static.js', '/src/appearance/website-theme.js'].some(file => error.source === 'moz-extension://' + b.id + file) &&
-        /^Promise (?:rejected|resolved) (?:after context unloaded|while context is inactive)/.test(error.text));
-      return reported.filter(error => !evidence.closedPageErrors.includes(error));
+    // The first parser script discards its own frame while the extension is
+    // reading the theme and filtering settings. Leave a live sibling as a control.
+    const checkPageLifecycle = async () => {
+      const previous = await b.evaluate('browser.storage.local.get("appearance")', manager);
+      await b.evaluate('browser.storage.local.set({appearance:{mode:"light",websites:true}})', manager);
+      const target = await browse('/lifecycle/parent');
+      try {
+        await b.evaluate(`(() => {
+          window.removed = 0;
+          for (let i = 0; i < 12; i++) document.body.append(Object.assign(document.createElement('iframe'), {src:'/lifecycle/discard'}));
+          document.body.append(Object.assign(document.createElement('iframe'), {id:'survivor', src:'/lifecycle/live'}));
+        })()`, target);
+        await until('window.removed === 12 && document.querySelectorAll("iframe").length === 1', target);
+        check('All twelve short-lived frames ran and unloaded', true);
+        await until(`(() => {
+          const frame = document.querySelector('#survivor').contentDocument;
+          return frame?.readyState === 'complete' && frame.getElementById('blockads-cosmetic-shield') &&
+            frame.documentElement.getAttribute('data-module-engine-dark') === 'off';
+        })()`, target);
+        check('Surviving frame receives the theme and filtering decisions and still blocks ads',
+          await b.evaluate("document.querySelector('#survivor').contentWindow.fixtureAd === undefined", target));
+        await recordConsole('discarded frames');
+        check('No extension errors after rapid frame removal', evidence.consoleStages.at(-1).errors.length === 0);
+
+        const tabId = await b.evaluate(`browser.tabs.query({}).then(tabs => tabs.find(tab => tab.url === 'http://127.0.0.1:${port}/lifecycle/parent').id)`, manager);
+        const hasPicker = `browser.storage.session.get('elementPickerSessions').then(data => Boolean(data.elementPickerSessions?.[${tabId}]))`;
+        check('Picker opens with a live session', (await send({ type:'START_PICKER', tabId })).ok && await b.evaluate(hasPicker, manager));
+        await b.navigate(target, 'http://127.0.0.1:' + port + '/lifecycle/next');
+        await until(hasPicker + '.then(active => !active)');
+        check('Navigation revokes the picker session', true);
+
+        // Close an embedded Rules view in the same task as two real refreshes.
+        await b.evaluate(`(() => {
+          const frame = document.createElement('iframe');
+          frame.id = 'closingRules';
+          frame.src = browser.runtime.getURL('src/ui/lists/lists.html');
+          document.body.append(frame);
+          return true;
+        })()`, manager);
+        await until(`document.getElementById('closingRules').contentDocument?.getElementById('customFilters')?.disabled === false`);
+        check('Rules view starts both refreshes just before removal', await b.evaluate(`(() => {
+          const frame = document.getElementById('closingRules');
+          const view = frame.contentWindow;
+          void view.execute({type:'GET_STATE'});
+          void view.refreshFlags();
+          frame.remove();
+          return true;
+        })()`, manager));
+        check('Settings remain available after closing Rules', (await send({ type:'GET_STATE' })).ok);
+      } finally {
+        await b.closePage(target);
+        await b.evaluate('appearance' in previous ? 'browser.storage.local.set(' + JSON.stringify(previous) + ')' : 'browser.storage.local.remove("appearance")', manager);
+      }
+      await recordConsole('picker and Rules');
+      check('No extension errors after leaving the picker or closing Rules', evidence.consoleStages.at(-1).errors.length === 0);
     };
+    if (process.argv.includes('--lifecycle-only')) {
+      await checkPageLifecycle();
+      check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
+      evidence.success = true; evidence.focus = 'lifecycle-only'; return;
+    }
     // With browser access allowed, scriptlet filters are registered for document start.
     // The fixture's frame comes from localhost, so the ad canary is lifted meanwhile.
     const scriptlets = async () => {
@@ -100,7 +188,7 @@ const root = path.resolve(__dirname, '..');
     };
     if (process.argv.includes('--scriptlets-only')) {
       await scriptlets();
-      const errors = await unexpectedErrors();
+      const errors = await b.consoleErrors();
       check('No uncaught Firefox errors during scriptlet checks', errors.length === 0);
       // Every uncaught script error, including the page's: an aborted script must not be one.
       // First prove the reader sees an ordinary uncaught page error.
@@ -143,8 +231,18 @@ const root = path.resolve(__dirname, '..');
       check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
       evidence.success = true; evidence.focus = 'mcp-only'; return;
     }
+    if (process.argv.includes('--api-only')) {
+      await runCompatibility({ b, manager, send, check, until, browse, scriptSource, temp, evidence });
+      await runAssetsAndNetwork({ b, manager, send, check, until, browse, scriptSource, temp, evidence, fixtureState,
+        base: 'http://127.0.0.1:' + port, other: 'http://127.0.0.1:' + secondOrigin.address().port });
+      evidence.extensionErrors = await b.consoleErrors();
+      check('No uncaught Firefox API errors', evidence.extensionErrors.length === 0);
+      check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
+      evidence.success = true; evidence.focus = 'api-only'; return;
+    }
     if (!['--editor-only', '--install-only', '--desktop-only', '--matching-only'].some(flag => process.argv.includes(flag))) {
       await runExecution({ b, manager, send, check, until, browse, scriptSource, evidence, click, temp });
+      await recordConsole('execution');
       check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
       if (process.argv.includes('--execution-only')) { evidence.success = true; evidence.focus = 'execution-only'; return; }
     }
@@ -153,6 +251,7 @@ const root = path.resolve(__dirname, '..');
       evidence.extensionErrors = await b.consoleErrors(); check('No uncaught Firefox matching errors', evidence.extensionErrors.length === 0);
       check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
       if (process.argv.includes('--matching-only')) { evidence.success = true; evidence.focus = 'matching-only'; return; }
+      await checkPageLifecycle();
     }
     if(!process.argv.includes('--desktop-only')&&!process.argv.includes('--install-only')) await require('./userscripts-editor-browser.cjs').runEditor({b,manager,send,check,until,browse,scriptSource,click,temp,evidence});
     await recordConsole('editor');
@@ -164,7 +263,7 @@ const root = path.resolve(__dirname, '..');
     if (!process.argv.includes('--desktop-only')) await require('./userscripts-install-browser.cjs').runInstallation({ b, manager, send, check, until, browse, temp, evidence, fixtureState, base: 'http://127.0.0.1:' + port });
     await recordConsole('installation');
     if (process.argv.includes('--install-only')) {
-      evidence.extensionErrors = await unexpectedErrors(); check('No uncaught Firefox installation errors', evidence.extensionErrors.length === 0);
+      evidence.extensionErrors = await b.consoleErrors(); check('No uncaught Firefox installation errors', evidence.extensionErrors.length === 0);
       check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0); evidence.success = true; evidence.focus = 'install-only'; return;
     }
     if(!process.argv.includes('--desktop-only')) {
@@ -180,7 +279,7 @@ const root = path.resolve(__dirname, '..');
     if(process.argv.includes('--desktop-only')) { evidence.success=true; evidence.focus='desktop-only'; return; }
     await runAssetsAndNetwork({ b, manager, send, check, until, browse, scriptSource, temp, evidence, fixtureState,
       base: 'http://127.0.0.1:' + port, other: 'http://127.0.0.1:' + secondOrigin.address().port });
-    evidence.extensionErrors = await unexpectedErrors();
+    evidence.extensionErrors = await b.consoleErrors();
     check('No uncaught extension errors during Firefox compatibility checks', evidence.extensionErrors.length === 0);
     check('Deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
     evidence.success = true;

@@ -19,13 +19,28 @@ function forwardMatching(request, response, state, evidence) {
   upstream.end(); return true;
 }
 async function runMatching({ b, manager, send, check, until, port, aliasState, evidence }) {
-  const ids = [], pages = new Set(), base = 'http://127.0.0.1:' + port;
+  const ids = new Set(), pages = new Set(), base = 'http://127.0.0.1:' + port;
+  // Preserve the operation and fixture even if the protocol times out and
+  // cleanup succeeds. Never log message arguments or replay a pending write.
+  const measured = async (name, message) => {
+    const step = { name, operation: message.type };
+    (evidence.matchingTimings ||= []).push(step);
+    const start = performance.now();
+    try {
+      const result = await send(message);
+      step.ok = result.ok;
+      return result;
+    } catch (error) {
+      evidence.matchingFailure = step;
+      throw new Error(message.type + ' for ' + name + ': ' + error.message, { cause: error });
+    } finally { step.ms = performance.now() - start; }
+  };
   const install = async (name, scope, body, grants = 'none', extra = '') => {
     const source = '// ==UserScript==\n// @name ' + name + '\n// @namespace offline.matching\n' + scope + '\n// @grant ' + grants + '\n' + extra + '// ==/UserScript==\n' + body;
-    const saved = await send({ type: 'US_SAVE', source });
+    const saved = await measured(name, { type: 'US_SAVE', source });
     check('Matching source validates: ' + name, saved.ok);
-    const script = saved.scripts.find(item => item.id === saved.selectedId); ids.push(script.id);
-    const enabled = await send({ type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: true });
+    const script = saved.scripts.find(item => item.id === saved.selectedId); ids.add(script.id);
+    const enabled = await measured(name, { type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: true });
     if (!enabled.ok) evidence.matchingFailure = enabled;
     check('Matching native registration succeeds: ' + name, enabled.ok);
     return script.id;
@@ -33,6 +48,7 @@ async function runMatching({ b, manager, send, check, until, port, aliasState, e
   const remove = async id => {
     const script = (await send({ type: 'US_LIST' })).scripts.find(item => item.id === id);
     if (script) check('Matching fixture removed: ' + script.metadata.name, (await send({ type: 'US_DELETE', id, revision: script.revision })).ok);
+    ids.delete(id);
   };
   const page = async url => {
     const target = await b.open(url); pages.add(target);

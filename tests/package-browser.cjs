@@ -161,7 +161,9 @@ async function verifyStoreLog(browser, send, until, check, temporary) {
     const match = await browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url: 'https://doubleclick.net/test.js', type: 'script', initiator: 'https://fixture.example' })})`);
     check(match.matchedRules.length > 0, 'packaged rules block a bundled ad host');
     if (target === 'chromium') await verifyStoreLog(browser, send, until, check, temporary);
-    check(state.communityStatus.lists.length === 3 && state.communityStatus.source === 'bundled', 'the packaged list description is readable');
+    const expectedLists = require('../lists/community-lists.json').lists.map(list => list.id);
+    assert.deepEqual(state.communityStatus.lists.map(list => list.id), expectedLists);
+    check(expectedLists.length > 0 && state.communityStatus.source === 'bundled', 'the package reports all bundled lists in catalog order');
     const lists = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/lists/lists.html')"));
     await until('Rules page', () => browser.evaluate("Boolean(settings) && document.getElementById('filterListsStatus').textContent.includes('bundled with this version')", lists));
     check(true, 'The Rules page loads from the package and shows the bundled filter lists');
@@ -172,6 +174,10 @@ async function verifyStoreLog(browser, send, until, check, temporary) {
     await until('Backup & restore', () => browser.evaluate("document.readyState === 'complete' && Boolean(document.querySelector('h1'))", backup));
     const exported = await browser.evaluate("(globalThis.browser||chrome).runtime.sendMessage({type:'BACKUP_EXPORT'})", backup);
     check(exported.ok && JSON.parse(exported.text).format === 'module-engine-backup', 'the released Backup page exports through its authorized background');
+    if (browser.consoleErrors) {
+      evidence.extensionErrors = await browser.consoleErrors();
+      check(evidence.extensionErrors.length === 0, 'no Firefox extension errors in the packaged build');
+    }
     check(!browser.events.some(event => event.method === 'Runtime.exceptionThrown' || (event.method === 'log.entryAdded' && event.params.level === 'error')),
       'no uncaught errors in the extension pages');
     evidence.success = true;

@@ -62,7 +62,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
-- **Ad and tracker blocking:** bundled EasyList, EasyList China and uBlock filters, plus custom network rules, page hiding and a visual element picker.
+- **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
 - **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Strict mode](#strict-mode) also restricts new tabs, windows and downloads on sites you choose.
 - **Signed list updates** run once on browser launch or extension reload. You can switch ad filter updates and the optional Reported Threats list on or off under **Rules**. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
@@ -70,7 +70,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Appearance:** system, light or dark themes, custom accent colours and optional dark website styling.
 - **Backup & restore:** export settings and scripts to local JSON; preview a replacement before restoring. Restored scripts start disabled.
 - **Local diagnostics** include extension events, tab rule matches in Chrome and Edge, optional network metadata capture and JSON export.
-- **Optional MCP** lets you share approved diagnostics with a local client and review proposed script changes. The server is read-only by default and runs on Node.js without extra packages. [MCP setup](docs/MCP.md)
+- **Optional MCP** lets you share approved diagnostics with a local client and review proposed script changes. The server is read-only by default and runs on Node.js without extra packages. [Named script calls](docs/MCP.md#named-script-calls) require a separate server option and explicit approval for one running script. [MCP setup](docs/MCP.md)
 
 See the [user guide](docs/USER_GUIDE.md) for controls, permissions and compatibility details.
 
@@ -126,7 +126,7 @@ Open **This site → Site settings**, turn on **Block pop-ups and redirects**, t
 3. Review the code, site matches and requested access. Save the script, then prepare and review any dependencies.
 4. Enable **Run this script** and reload a matching page.
 
-The library holds up to 32 scripts. Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
+Scripts can listen for URL changes, log to the developer console and keep separate data for each tab. The library holds up to 32 scripts. Saving code changes pauses the script until you enable it again. After disabling a script, reload open pages to remove code that has already run.
 
 [Editing and organization](docs/USER_GUIDE.md#editing-and-organizing-scripts) · [Installs and updates](docs/USER_GUIDE.md#installing-and-updating-scripts) · [Compatibility and APIs](docs/USER_GUIDE.md#modules-and-userscripts)
 
@@ -153,15 +153,17 @@ Module Engine is the only one of these extensions that both blocks ads and runs 
 
 The others go further in their own areas:
 
-- uBlock Origin adds dynamic filtering, many more scriptlets, HTML filtering and its other lists, such as Privacy, Badware risks and Quick fixes. Module Engine bundles only uBlock filters, the main list, and converts what it can of it.
+- uBlock Origin supports more scriptlets, more advanced dynamic rules and HTML response filtering. Module Engine converts supported filters from seven lists and offers site and global blocking controls.
 - uBlock Origin Lite refreshes its rules with every store release.
-- Tampermonkey and Violentmonkey cover more of the userscript API and sync scripts through cloud storage.
+- Tampermonkey and Violentmonkey support cloud sync. Module Engine supports `@run-in` for normal tabs, private tabs and numbered Firefox containers. Check the [supported grants and metadata](docs/USER_GUIDE.md#modules-and-userscripts) for compatibility limits.
 
-The maintainer’s Git push refreshes EasyList, EasyList China and uBlock filters.
+The maintainer’s Git push refreshes EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes).
 
 ## Browser support and verification
 
 Module Engine supports Chrome and Edge 121 and later, and Firefox 142 and later.
+
+On **15 December 2026**, all **871 Node tests** passed for the seven-list build. The converted network rules kept all 70,465 earlier conditions. [Browser checks and page-load measurements](docs/VERIFICATION.md#seven-community-lists--15-december-2026)
 
 On **14 December 2026**, all **853 Node tests** passed. The offline browser suites passed **184 Strict mode checks** (62 in Chrome, 62 in Edge and 60 in Firefox), **616 headless Chrome userscript checks** and **37 package checks** across the three browsers.
 
@@ -207,8 +209,8 @@ Browser test commands and offline isolation details are in [Verification](docs/V
 
 Module Engine's own source is released under the [MIT License](LICENSE). The bundled third-party parts keep their own licences:
 
-- **EasyList and EasyList China**, by the EasyList authors: their snapshots in `lists/community/`, and their part of the community rules, site hiding data and generic stylesheets generated from the snapshots. These are under the [EasyList licence](https://easylist.to/pages/licence.html), GPL-3.0-or-later or CC BY-SA 3.0. Their source headers and [snapshot catalog](lists/community-lists.json) identify the upstream sources and hashes.
-- **uBlock filters**, by the uBlock Origin authors ([uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets)): the snapshot `lists/community/ublock-filters.txt`, which the package includes, and its part of the generated rules, site hiding data, scriptlet rules and generic stylesheets. It is under the [GNU GPL version 3](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE). The snapshot catalog records the commit it came from and its hash.
+- **EasyList, EasyList China and EasyPrivacy**, by the EasyList authors: their snapshots in `lists/community/`, and their part of the community rules, site hiding data and generic stylesheets generated from the snapshots. These are under the [EasyList licence](https://easylist.to/pages/licence.html), GPL-3.0-or-later or CC BY-SA 3.0. Their source headers and [snapshot catalog](lists/community-lists.json) identify the upstream sources and hashes.
+- **uBlock filters**, by the uBlock Origin authors ([uBlockOrigin/uAssets](https://github.com/uBlockOrigin/uAssets)): the main, Privacy, Badware risks and Quick fixes snapshots in `lists/community/ublock-*.txt` and their contributions to the generated rules and stylesheets. The package includes all four snapshots under the [GNU GPL version 3](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE). The snapshot catalog records the commit and each snapshot’s hash.
 - **Public Suffix List data**, in `vendor/publicsuffix/`: MPL-2.0, with its [licence](vendor/publicsuffix/LICENSE) and provenance beside it.
 - **Acorn**, in `vendor/acorn/`: MIT, with its [licence](vendor/acorn/LICENSE).
 

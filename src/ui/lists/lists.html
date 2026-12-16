@@ -71,7 +71,7 @@
             <h2>Filter lists</h2>
             <p id="filterListsStatus" role="status" class="muted">Reading list details…</p>
             <label class="check"><input type="checkbox" id="communityListUpdates" disabled /> Update filter lists automatically</label>
-            <p class="muted">With Ads or Community lists enabled, Module Engine checks the project’s signed ad lists once when the browser starts or the extension reloads. The maintainer refreshes EasyList, EasyList China and uBlock filters before pushing to GitHub.</p>
+            <p class="muted">With Ads or Community lists enabled, Module Engine checks signed updates once at browser startup or extension reload. The maintainer refreshes the seven sources before pushing to GitHub.</p>
             <p id="filterListsCheck" role="status" class="muted"></p>
             <div class="toolbar"><button type="button" id="checkFilterLists" disabled>Check for updates</button></div>
           </section>
@@ -79,6 +79,23 @@
             <h2>Custom request filters <span id="networkCount" class="muted"></span></h2>
             <p class="muted">Block a specific URL path or request type without blocking an entire hosting domain. Exceptions allow only matching requests; reported threats and explicit domain blocks still win.</p>
             <p id="networkActivity" class="muted">Reading saved filters…</p>
+            <details id="dynamicFiltering">
+              <summary>Dynamic filtering <span id="dynamicCount" class="muted"></span></summary>
+              <p class="muted">Block resources by the site requesting them, including its subdomains. Use <code>*</code> for all sites or any destination. Blocking scripts or frames can break pages.</p>
+              <form id="dynamicForm">
+                <label>Requesting site<input id="dynamicSite" type="text" placeholder="news.example or *" required maxlength="253" autocomplete="off" spellcheck="false" /></label>
+                <label>Destination<input id="dynamicDestination" type="text" value="*" required maxlength="253" autocomplete="off" spellcheck="false" /></label>
+                <label>Resource<select id="dynamicCategory"></select></label>
+                <label>Action<select id="dynamicAction"><option value="block">Block</option><option value="noop">Skip inherited block</option></select></label>
+                <button type="submit" id="saveDynamic" disabled>Save rule</button>
+              </form>
+              <p class="muted">Skip an inherited block on a specific site for the same destination and resource. Other filters and security protections still apply.</p>
+              <p id="dynamicStatus" class="muted" role="status"></p>
+              <div class="table-wrap"><table class="stack">
+                <thead><tr><th>Requesting site</th><th>Destination</th><th>Resource</th><th>Action</th><th>Manage</th></tr></thead>
+                <tbody id="dynamicRows"></tbody>
+              </table></div>
+            </details>
             <details id="networkFilterPanel">
               <summary>Edit network filters</summary>
               <p id="networkHelp" class="muted">One filter per line, up to 500 rules. <code>||cdn.example.test/sponsor/*$script,domain=news.example.test</code> blocks matching scripts requested by that site or its subdomains. Prefix a filter with <code>@@</code> to add an exception.</p>
@@ -88,6 +105,7 @@
                 <p class="muted"><code>domain=site.test|~shop.site.test</code> restricts the initiating frame's site, which can differ from the top page. Blank lines and <code>!</code> comments are allowed. Regexes, redirects, scripts, remote includes and unknown options are rejected. Always Allowed Domains and full site pauses take precedence over these filters.</p>
               </details>
               <label for="networkFilters">Your network filters</label>
+              <p class="muted">Lines starting with <code>dynamic</code> are shared with Dynamic filtering. Deleting one removes the corresponding rule.</p>
               <textarea id="networkFilters" rows="7" maxlength="100000" spellcheck="false" autocapitalize="off" aria-describedby="networkHelp networkStatus" disabled></textarea>
               <div class="toolbar"><button id="saveNetworkFilters" type="button" disabled>Save network filters</button><button id="discardNetworkFilters" type="button" disabled>Discard draft</button></div>
               <p id="networkStatus" role="status" aria-live="polite" class="muted"></p>
@@ -232,6 +250,7 @@
   <script src="../../blocking/cosmetic.js"></script>
   <script src="../../blocking/network.js"></script>
   <script src="../../blocking/evidence.js"></script>
+  <script src="../../shared/page-requests.js"></script>
   <script src="lists.js"></script>
 <script src="../shared/navigation.js"></script>
 </body>

@@ -32,10 +32,18 @@ function fixtureHandler(state = { hits: [], aborted: 0 }) {
     if (pathname === '/usnet/redirect') { response.writeHead(302, { Location: '/usnet/json' }); response.end(); return true; }
     if (pathname === '/usnet/slow') {
       const timer = setTimeout(() => response.end('delayed local fixture'), 10000);
-      response.on('close', () => { clearTimeout(timer); state.aborted++; }); return true;
+      response.on('close', () => { clearTimeout(timer); if (!response.writableFinished) state.aborted++; });
+      state.slowRequests?.emit(request.url, response);
+      return true;
     }
     if (assets[pathname]) { const [type, body] = assets[pathname]; response.writeHead(200, { 'Content-Type': type }); response.end(body); return true; }
     if (pathname === '/usnet/oversize') { response.writeHead(200, { 'Content-Type': 'application/octet-stream' }); response.end(Buffer.alloc(16777217)); return true; }
+    if (pathname === '/usnet/held-stream') {
+      response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      response.write(Buffer.from([65, 0xe2]));
+      state.holdStream?.(response);
+      return true;
+    }
     if (pathname === '/usnet/stream') {
       response.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': 131072 });
       response.write('a'.repeat(65536)); setImmediate(() => response.end('b'.repeat(65536))); return true;
@@ -48,6 +56,7 @@ function fixtureHandler(state = { hits: [], aborted: 0 }) {
       response.writeHead(pathname === '/usnet/missing' ? 404 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'X-Offline-Fixture': 'yes' });
       response.end(JSON.stringify({ value: 42, method: request.method, body: Buffer.concat(chunks).toString(),
         bodyBase64: pathname === '/usnet/multipart' ? Buffer.concat(chunks).toString('base64') : undefined,
+        cacheControl: request.headers['cache-control'] || '',
         contentType: request.headers['content-type'] || '', cookie: request.headers.cookie || '', header: request.headers['x-test'] || '',
         authorization: request.headers.authorization || '' }));
     });

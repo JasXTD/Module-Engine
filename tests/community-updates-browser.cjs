@@ -108,7 +108,9 @@ const NEWER = fixture.easyListVersion(1);
     await until('the Rules page to show the updated lists', async () => (await text('filterListsStatus')).includes('updated: 2 bundled rules switched off, 3 added'));
     check((await text('filterListsStatus')).startsWith(`EasyList ${NEWER}, EasyList China`), 'The Rules page names the versions in use');
     const ublockDate = fixture.ublockModified.split(' ').slice(0, 3).join(' ');
-    check((await text('filterListsStatus')).includes(` and uBlock filters of ${ublockDate} · `), 'The Rules page dates the bundled uBlock filters');
+    const details = await text('filterListsStatus');
+    check(details.includes('EasyPrivacy') && fixture.catalog.lists.filter(list => list.id.startsWith('ublock-'))
+      .every(list => details.includes(list.title + ' of ' + ublockDate)), 'The Rules page names EasyPrivacy and dates all four uBlock snapshots');
     check((await text('filterListsCheck')).includes('installed newer lists'), 'The Rules page reports the installed update');
     check(await browser.evaluate("document.getElementById('communityListUpdates').checked", lists), 'The Rules page shows automatic updates on');
     const point = await browser.evaluate("(() => { const node = document.getElementById('checkFilterLists'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled }; })()", lists);
@@ -117,7 +119,7 @@ const NEWER = fixture.easyListVersion(1);
     await until('the check to finish', async () => (await text('filterListsCheck')).includes(': up to date.'));
     check(requests.length === 5 && requests.at(-1).list === fixture.manifestName, 'Check for updates fetches only the current manifest');
     await until('the popup line', () => browser.evaluate("document.getElementById('communityStatus').textContent.includes('· updated')"));
-    check(await browser.evaluate("/^EasyList \\+ EasyList China \\+ uBlock filters · [\\d,]+ rules · .+ · updated$/.test(document.getElementById('communityStatus').textContent)"), 'the popup says the lists were updated');
+    check(await browser.evaluate("/^EasyList \\+ 6 more · [\\d,]+ rules · .+ · updated$/.test(document.getElementById('communityStatus').textContent)"), 'the popup says the lists were updated');
 
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: false } } });
     check((await listIds()).length === 0 && !(await matched(`https://${fixture.ADDED_HOST}/ad.js`)).length, 'switching Community lists off removes the added rules');

@@ -15,20 +15,25 @@
       return { data: string(input.data, 1048576, 'Clipboard data'), type: type === 'text' ? 'text/plain' : type === 'html' ? 'text/html' : type };
     }
     if (kind === 'notification') {
-      if (Object.keys(input).some(key => !['text', 'title', 'image', 'silent', 'tag'].includes(key))) throw new Error('Unsupported notification option.');
-      const text = string(input.text, 4096, 'Notification text'), title = string(input.title ?? '', 256, 'Notification title');
+      if (Object.keys(input).some(key => !['text', 'title', 'image', 'silent', 'tag', 'timeout', 'url', 'highlight'].includes(key))) throw new Error('Unsupported notification option.');
+      if (input.highlight !== undefined && typeof input.highlight !== 'boolean') throw new TypeError('highlight must be a boolean.');
+      if (input.url !== undefined && !string(input.url, 4096, 'Notification URL').trim()) throw new TypeError('Use a notification URL.');
+      if (input.timeout !== undefined && (!Number.isSafeInteger(input.timeout) || input.timeout < 0 || input.timeout > 30000))
+        throw new Error('Notification timeout must be 0 to 30000 milliseconds.');
+      const text = string(input.text ?? (input.highlight ? 'Return to the sending tab' : ''), 4096, 'Notification text'), title = string(input.title ?? '', 256, 'Notification title');
       if (!text.trim()) throw new Error('Notification text is required.');
       const tag = string(input.tag ?? '', 128, 'Notification tag'), image = input.image ?? '';
       if (typeof image !== 'string' || image && (image.length > 32768 || !/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(image))) throw new Error('Notification images must be small inline raster data URLs.');
       if (input.silent !== undefined && typeof input.silent !== 'boolean') throw new TypeError('silent must be a boolean.');
-      return { text, title, image, tag, silent: input.silent === true };
+      return { text, title, image, tag, silent: input.silent === true, ...(input.timeout ? { timeout: input.timeout } : {}),
+        ...(input.url ? { url: input.url } : {}), ...(input.highlight ? { highlight: true } : {}) };
     }
     if (kind === 'download') {
       const name = string(input.name, 240, 'Download filename');
       if (!name || name !== name.trim() || /[<>:"/\\|?*\u0000-\u001f\u007f\u2028\u2029\p{Default_Ignorable_Code_Point}]/u.test(name) || /[. ]$/.test(name) ||
           /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error('Use a single valid filename, without directories or reserved device names.');
       if (!/^.+\.(?:bin|txt|csv|json|pdf|png|jpe?g|gif|webp|avif|bmp|mp3|m4a|wav|flac|ogg|mp4|m4v|mkv|webm|mov|srt|vtt)$/i.test(name))
-        throw new Error('Unsupported download filename. Use a permitted data, document, image, audio or video extension.');
+        throw Object.assign(new Error('Unsupported download filename. Use a permitted data, document, image, audio or video extension.'), { downloadCode: 'not_whitelisted' });
       if (input.saveAs !== undefined && typeof input.saveAs !== 'boolean') throw new TypeError('saveAs must be a boolean.');
       const conflictAction = input.conflictAction ?? 'uniquify';
       if (!['uniquify', 'prompt'].includes(conflictAction)) throw new Error('conflictAction must be uniquify or prompt. Scripts cannot overwrite existing files.');
@@ -192,7 +197,7 @@
       jobs.delete(job.id); job.finished = true; job.error = error;
       if (error) { job.reject?.(error); job.removeReject?.(error); if (job.kind === 'notification') report(error); }
       else {
-        job.resolve?.(); job.removeResolve?.();
+        job.resolve?.(job.kind === 'notification' ? !!job.clicked : undefined); job.removeResolve?.();
         try { if (job.kind === 'notification') job.callbacks.ondone?.(); } catch (caught) { report(caught); }
       }
     }
@@ -214,27 +219,66 @@
         if (jobs.get(job.id) === job) finish(job, error);
       });
     }
-    function create(kind, details, callbacks = {}) {
+    function create(kind, details, callbacks = {}, modern = false) {
       if (!active()) throw new Error('This userscript is inactive. Reload the page.');
       details = normalize(kind, details);
       if (jobs.size >= 8) throw new Error('Too many pending desktop helpers.');
       const job = { id: String(++sequence), kind, details, callbacks }; jobs.set(job.id, job);
-      const result = kind === 'notification' ? Object.freeze({ remove: () => remove(job) })
+      const result = kind === 'notification' && !modern ? {}
         : new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      if (kind === 'notification') {
+        // Existing callers may use only the synchronous remove handle.
+        if (modern) result.catch(() => {});
+        result.remove = () => remove(job);
+        Object.freeze(result);
+      }
       dispatch(job); return result;
     }
     return {
-      clipboard: (data, type) => create('clipboard', { data, type }),
-      notification: (options, title, image, onclick) => {
+      download(start, details, modern) {
+        try { return start(details); }
+        catch (error) {
+          if (error.downloadCode !== 'not_whitelisted') throw error;
+          const failure = { error: error.downloadCode, details: error.message, readyState: 4, context: details.context };
+          Object.assign(error, failure);
+          // Legacy callers without a failure callback depend on a synchronous
+          // refusal. With a callback, report the same refusal without a transfer.
+          if (!modern && !details.onerror) throw error;
+          queueMicrotask(() => {
+            for (const name of ['onerror', 'onloadend']) try { details[name]?.(failure); } catch (caught) { report(caught); }
+          });
+          return Object.assign(modern ? Promise.reject(error) : {}, { abort() {} });
+        }
+      },
+      clipboard(data, type, callback) {
+        if (typeof type === 'function' && callback === undefined) { callback = type; type = undefined; }
+        if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Clipboard callback must be a function.');
+        if (type && typeof type === 'object') {
+          if (Array.isArray(type) || Object.keys(type).some(key => !['type', 'mimetype'].includes(key)) ||
+              ![type.type, type.mimetype].every(value => value === undefined || ['text', 'html', 'text/plain', 'text/html'].includes(value)))
+            throw new TypeError('Clipboard supports text/plain or text/html.');
+          type = type.mimetype ?? type.type;
+        }
+        const written = create('clipboard', { data, type });
+        return callback ? written.then(() => { callback(); }) : written;
+      },
+      notification: (modern, options, title, image, onclick) => {
         if (typeof options === 'string') options = { text: options, title, image, onclick };
         if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Use notification options or text.');
-        const { onclick: click, ondone, ...details } = options;
+        const { onclick: click, ondone = typeof title === 'function' ? title : undefined, ...details } = options;
         if ([click, ondone].some(value => value !== undefined && typeof value !== 'function')) throw new TypeError('Notification callbacks must be functions.');
-        return create('notification', details, { onclick: click, ondone });
+        return create('notification', details, { onclick: click, ondone }, modern);
       },
       event: message => {
         const job = jobs.get(message.actionId); if (!job) return;
-        if (message.event === 'click') { try { job.callbacks.onclick?.(); } catch (error) { report(error); } }
+        if (message.event === 'click') {
+          if (job.clicked) return;
+          job.clicked = true;
+          let prevented = false;
+          try { job.callbacks.onclick?.({ preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; } }); }
+          catch (error) { prevented = true; report(error); }
+          if (message.ticket) void send('notificationClick', { actionId: job.id, ticket: message.ticket, prevented }).catch(report);
+        }
         else if (message.event === 'done') finish(job);
         else if (message.event === 'error') finish(job, new Error(message.error || 'Desktop helper failed.'));
       },
@@ -242,7 +286,7 @@
       disconnect: () => { ready = false; for (const job of [...jobs.values()]) finish(job, new Error('Userscript connection closed; desktop action was not retried.')); }
     };
   }
-  function create(api, isLive) {
+  function create(api, isLive, activate) {
     const jobs = new Map(), rates = new Map();
     let clipboardTail = Promise.resolve(), notificationCleanup;
     const offscreen = BlockAdsOffscreen.create(api);
@@ -254,6 +298,7 @@
       catch { drop(job.connection); }
     }
     function forget(job) {
+      clearTimeout(job.timer);
       job.releaseBudget?.();
       if (job.objectURL) { URL.revokeObjectURL(job.objectURL); job.objectURL = undefined; }
       if (jobs.get(job.key) === job) jobs.delete(job.key);
@@ -261,7 +306,8 @@
     function finish(job, event, payload) { emit(job, event, payload); forget(job); }
     async function allowed(job) {
       const permission = job.kind === 'clipboard' ? 'clipboardWrite' : job.kind === 'notification' ? 'notifications' : 'downloads';
-      if (!await api.permissions.contains({ permissions: [permission] })) throw new Error('Allow ' + permission + ' in Modules & scripts before using this helper.');
+      if (!await api.permissions.contains({ permissions: [permission] }))
+        throw Object.assign(new Error('Allow ' + permission + ' in Modules & scripts before using this helper.'), { downloadCode: 'not_permitted' });
       if (!alive(job)) throw new Error('This userscript is inactive.');
     }
     async function copy(details, job) {
@@ -279,6 +325,9 @@
       return api.notifications.clear(id);
     }
     async function clearNotification(job) {
+      if (job.clearing) return;
+      job.clearing = true;
+      clearTimeout(job.timer);
       if (job.nativeId !== undefined) await clearNativeNotification(job.nativeId);
       finish(job, 'done');
     }
@@ -287,6 +336,7 @@
     }
     function cancel(job) {
       if (job.cancelled) return;
+      clearTimeout(job.timer);
       job.cancelled = true; job.controller?.abort();
       if (job.nativeId !== undefined && !job.creating) {
         const work = job.kind === 'notification' ? clearNativeNotification(job.nativeId) : cancelDownload(job);
@@ -296,6 +346,21 @@
       // cleared/cancelled. Never retry it or delete a completed user file.
     }
     function drop(connection) { for (const job of jobs.values()) if (job.connection === connection) cancel(job); }
+    function abortDownload(connection, id) {
+      const job = jobs.get(connection.id + ':download:' + id);
+      if (!job || job.cancelled) return;
+      emit(job, 'abort', { readyState: 4, error: 'Download aborted.' });
+      cancel(job);
+    }
+    function pauseDownloads(affected, reason) {
+      for (const job of jobs.values()) {
+        if (job.kind !== 'download' || job.cancelled || !affected(job.connection)) continue;
+        // The port remains usable if saving the pause fails. Settle the caller
+        // now and let cancel() also handle a native ID that arrives later.
+        emit(job, 'error', { readyState: 4, error: reason });
+        cancel(job);
+      }
+    }
     async function notify(job, details, scriptName) {
       await prepareNotifications();
       await allowed(job);
@@ -305,19 +370,25 @@
         emit(previous, 'done'); cancel(previous);
       }
       job.tag = details.tag;
+      job.url = details.url;
+      job.highlight = details.highlight;
       const id = 'me-us-' + crypto.randomUUID();
       job.nativeId = id;
       await api.notifications.create(id, { type: 'basic', iconUrl: details.image || api.runtime.getURL('icons/icon128.png'),
-        title: scriptName + ' · ' + (details.title || 'Module Engine'), message: details.text,
+        title: scriptName + ' · ' + (details.title || 'Module Engine'),
+        message: job.url ? new URL(job.url).origin + '\n' + details.text : details.text,
         // Firefox rejects this Chromium-only field, including silent:false.
         ...(typeof api.runtime.getBrowserInfo === 'function' ? {} : { silent: details.silent }) });
       if (!alive(job) || job.removeRequested) {
-        await clearNativeNotification(id);
-        finish(job, 'done');
-      }
+        await clearNotification(job);
+      } else if (details.timeout && !job.ticket) job.timer = setTimeout(() => {
+        if (alive(job)) void clearNotification(job).catch(error => finish(job, 'error', { error: errorText(error) }));
+      }, details.timeout);
     }
     async function download(job, details, file) {
       await allowed(job);
+      if (!api.downloads?.download) throw Object.assign(new Error('Browser downloads are unavailable.'), { downloadCode: 'not_supported' });
+      if (!alive(job)) { forget(job); return; }
       job.releaseBudget = BlockAdsUserScriptNetwork.reserve(details, BlockAdsUserScriptNetwork.LIMITS.download);
       let loaded;
       await BlockAdsUserScriptNetwork.request(details, job.controller, payload => {
@@ -330,6 +401,7 @@
       if (!alive(job) || job.transportFailed) { forget(job); return; }
       if (!loaded || loaded.status < 200 || loaded.status >= 300) throw new Error('Download returned HTTP ' + (loaded?.status || 0) + '.');
       await allowed(job);
+      if (!alive(job)) { forget(job); return; }
       job.response = loaded;
       job.creating = true;
       // Firefox disallows data: download URLs. Its background document owns a
@@ -349,21 +421,45 @@
       if (state === 'complete') finish(job, 'load', job.response);
       else if (state === 'interrupted') finish(job, error === 'USER_CANCELED' ? 'abort' : 'error', { readyState: 4, error: error || 'Download interrupted.' });
     }
-    function request(message, script, metadata, connection) {
+    // Only a native click creates a ticket. Keep it briefly across a native
+    // close so onclick can cancel the default action. Silence never navigates.
+    function clicked(id) {
+      for (const job of jobs.values()) {
+        if (job.kind !== 'notification' || job.nativeId !== id || !alive(job) || job.removeRequested || job.ticket) continue;
+        if (!job.url && !job.highlight) return emit(job, 'click');
+        clearTimeout(job.timer);
+        job.ticket = crypto.randomUUID();
+        job.timer = setTimeout(() => {
+          if (alive(job)) void clearNotification(job).catch(error => finish(job, 'error', { error: errorText(error) }));
+        }, 3000);
+        emit(job, 'click', { ticket: job.ticket });
+      }
+    }
+    function acceptClick(job, message) {
+      if (!job?.ticket || job.ticket !== message.ticket || job.accepted || job.removeRequested ||
+          job.clearing || typeof message.prevented !== 'boolean') throw new Error('No pending notification click.');
+      job.accepted = true;
+      // Do not hold up revocation while a native tab lookup is pending.
+      const live = () => alive(job) && !job.clearing && !job.removeRequested;
+      const work = message.prevented ? Promise.resolve() : allowed(job).then(() => activate(job.connection, job.url, live));
+      void work.then(() => { if (live()) return clearNotification(job); }).catch(error => {
+        if (!alive(job)) return;
+        emit(job, 'error', { error: errorText(error) });
+        cancel(job);
+      });
+      return { ok: true };
+    }
+    function request(message, script, metadata, connection, pageURL) {
       if (!connection) throw new Error('Desktop helpers require a native userscript connection.');
-      const id = message.actionId ?? message.requestId;
+      const id = message.operation === 'download' ? message.requestId : message.actionId;
       if (typeof id !== 'string' || !/^[0-9]{1,16}$/.test(id)) throw new Error('Invalid helper handle.');
-      const kind = message.operation === 'removeNotification' ? 'notification' : message.operation === 'abortDownload' ? 'download' : message.operation;
+      const kind = ['removeNotification', 'notificationClick'].includes(message.operation) ? 'notification' : message.operation;
       const key = connection.id + ':' + kind + ':' + id;
+      if (message.operation === 'notificationClick') return acceptClick(jobs.get(key), message);
       if (message.operation === 'removeNotification') {
         const job = jobs.get(key); if (!job) return { ok: true };
         job.removeRequested = true;
         if (job.nativeId !== undefined && !job.creating) void clearNotification(job).catch(error => finish(job, 'error', { error: errorText(error) }));
-        return { ok: true };
-      }
-      if (message.operation === 'abortDownload') {
-        const job = jobs.get(key);
-        if (job) { emit(job, 'abort', { readyState: 4, error: 'Download aborted.' }); cancel(job); }
         return { ok: true };
       }
       let details, file;
@@ -371,10 +467,18 @@
         const { name, saveAs, conflictAction, ...networkDetails } = message.details || {};
         file = normalize('download', { name, saveAs, conflictAction });
         // Reject before transferring: Firefox has not implemented this native value.
-        if (file.conflictAction === 'prompt' && typeof api.runtime.getBrowserInfo === 'function') throw new Error('Firefox does not support conflictAction "prompt". Use saveAs: true to choose the destination.');
+        if (file.conflictAction === 'prompt' && typeof api.runtime.getBrowserInfo === 'function') throw Object.assign(new Error('Firefox does not support conflictAction "prompt". Use saveAs: true to choose the destination.'), { downloadCode: 'not_supported' });
         details = BlockAdsUserScriptNetwork.validateForSender(networkDetails, metadata, connection.sender, true);
         if (details.method !== 'GET' || details.responseType !== 'blob' || details.body !== undefined || details.formData || details.upload) throw new Error('Downloads require a GET request for binary data.');
       } else details = normalize(kind, message.details);
+      if (kind === 'notification' && details.url) {
+        // Resolve once, before showing the destination. The click response
+        // can only cancel it, never supply or change a URL.
+        details.url = BlockAdsUserScriptCore.tabOptions(details.url, {}, pageURL).url;
+        const destination = new URL(details.url), page = new URL(pageURL);
+        if (destination.origin !== page.origin && !BlockAdsUserScriptNetwork.connectAllowed(destination.hostname, page.hostname, metadata.connects))
+          throw new Error('Cross-origin notification links require @connect for the destination.');
+      }
       const current = [...jobs.values()];
       if (jobs.has(key) || current.length >= 32 || current.filter(job => job.connection.scriptId === script.id).length >= 8 ||
           current.filter(job => job.connection === connection).length >= 4) throw new Error('Too many active desktop helpers.');
@@ -393,7 +497,7 @@
         work = notify(job, details, metadata.name).finally(() => { job.creating = false; });
       } else work = download(job, details, file);
       void work.catch(error => {
-        finish(job, 'error', { readyState: 4, error: errorText(error) });
+        finish(job, 'error', { readyState: 4, error: errorText(error), downloadCode: error.downloadCode });
         if (job.nativeId !== undefined) {
           const cleanup = job.kind === 'notification' ? clearNativeNotification(job.nativeId) : cancelDownload(job);
           void cleanup.catch(error => console.warn('[Module Engine] Helper cleanup:', error));
@@ -406,8 +510,10 @@
       if (event && !bound.has(event)) { event.addListener(callback); bound.add(event); }
     }
     function bindEvents() {
-      listen(api.notifications?.onClicked, id => { for (const job of jobs.values()) if (job.kind === 'notification' && job.nativeId === id) emit(job, 'click'); });
-      listen(api.notifications?.onClosed, id => { for (const job of jobs.values()) if (job.kind === 'notification' && job.nativeId === id) finish(job, 'done'); });
+      listen(api.notifications?.onClicked, clicked);
+      listen(api.notifications?.onClosed, id => {
+        for (const job of jobs.values()) if (job.kind === 'notification' && job.nativeId === id && !job.ticket) finish(job, 'done');
+      });
       listen(api.downloads?.onChanged, delta => { for (const job of jobs.values()) if (job.kind === 'download' && job.nativeId === delta.id) downloadState(job, delta.state?.current, delta.error?.current); });
     }
     function prepareNotifications() {
@@ -431,10 +537,10 @@
     });
     api.permissions?.onRemoved?.addListener(change => {
       for (const job of jobs.values()) if ((change.permissions || []).some(permission => (job.kind === 'clipboard' ? ['clipboardWrite', 'offscreen'] : job.kind === 'download' ? ['downloads'] : ['notifications']).includes(permission))) {
-        emit(job, 'error', { readyState: 4, error: 'Browser helper permission was removed.' }); cancel(job);
+        emit(job, 'error', { readyState: 4, error: 'Browser helper permission was removed.', downloadCode: 'not_permitted' }); cancel(job);
       }
     });
-    return Object.freeze({ request, drop });
+    return Object.freeze({ request, drop, abortDownload, pauseDownloads });
   }
   globalThis.BlockAdsUserScriptActions = Object.freeze({ normalize, permissions, client, create, cookieOptions, cookieRequest });
 })();

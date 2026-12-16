@@ -125,8 +125,24 @@ test('a default server stays read-only: change tools are hidden and change appro
   assert.equal((await f.tool('connection')).changesOffered, false);
   for (const [name, args] of [['propose_script', { source: '// x' }], ['get_proposal', { proposalId: '12345678-1234-1234-1234-123456789abc' }]])
     assert.equal((await f.tool(name, args)).error.code, -32602);
-  const paired = await f.pair(['status', 'scripts', 'changes']);
+  assert.equal((await f.tool('script_call', {name:'anything'})).error.code,-32602);
+  const paired = await f.pair(['status', 'scripts', 'changes', 'handlers']);
   assert.deepEqual(paired.scopes, ['status', 'scripts']);
+});
+test('handler tools require a separate server switch and pairing scope', async t => {
+  const f=await fixture(t,{allowHandlers:true});
+  await f.initialize();
+  const {tools}=(await f.request('tools/list')).result;
+  assert.equal(tools.length,10);
+  const tool=tools.find(item=>item.name==='module_engine_script_call');
+  assert.equal(tool.annotations.readOnlyHint,false);
+  assert.equal(tool.annotations.destructiveHint,true);
+  assert.equal(tools.some(item=>item.scope==='changes'||item.name.includes('propose')),false);
+  for(const args of [{name:'no space'},{name:'x',params:'a'.repeat(16385)},{name:'sum',target:'tab'}])
+    assert.equal((await f.tool('script_call',args)).error.code,-32602);
+  const p=await f.pair(['status','changes']);
+  assert.deepEqual(p.scopes,['status']);
+  assert.match((await f.tool('script_call',{name:'sum'})).error,/scope/);
 });
 test('--allow-changes advertises review-gated proposals and forwards them only after change approval', async t => {
   const f = await fixture(t, { allowChanges: true }); const init = await f.initialize();

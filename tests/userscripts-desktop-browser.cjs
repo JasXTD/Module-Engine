@@ -55,7 +55,8 @@ async function runDesktop({ b, manager, send, check, until, browse, scriptSource
     });
     document.addEventListener('desktop-notify',()=>{
       notification=GM.notification({text:'Harmless local test; removed automatically.',title:'Offline fixture',silent:true,ondone:()=>{d.done=String(Number(d.done||0)+1);}});
-      d.notificationSync=String(typeof notification.remove==='function'&&notification.then===undefined);
+      d.notificationSync=String(typeof notification.remove==='function'&&typeof notification.then==='function');
+      notification.then(clicked=>{d.notificationClicked=String(clicked);},fail);
     });
     document.addEventListener('desktop-remove',()=>notification.remove().then(()=>{d.removed='yes';},fail));
     document.addEventListener('desktop-legacy-notify',()=>{
@@ -147,6 +148,7 @@ async function runDesktop({ b, manager, send, check, until, browse, scriptSource
     await event('desktop-notify',page); await until(api+'.notifications.getAll().then(r=>Object.keys(r).some(id=>id.startsWith("me-us-")))');
     check('Native notification is visible to the browser and returns an immediate handle', (await notifications()).length===1 && await b.evaluate('document.documentElement.dataset.notificationSync==="true"',page));
     await event('desktop-remove',page); await until('document.documentElement.dataset.removed',page);
+    check('Removing an unclicked notification resolves false', await b.evaluate('document.documentElement.dataset.notificationClicked==="false"',page));
     check('Notification removal clears the native object and invokes ondone once', (await notifications()).length===0 && await b.evaluate('document.documentElement.dataset.done==="1"',page));
     await event('desktop-legacy-notify',page); await until(api+'.notifications.getAll().then(r=>Object.keys(r).some(id=>id.startsWith("me-us-")))');
     await event('desktop-remove-legacy',page); await until('document.documentElement.dataset.legacyRemoved',page);

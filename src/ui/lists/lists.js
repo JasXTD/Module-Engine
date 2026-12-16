@@ -341,15 +341,60 @@ function renderFlags(filter) {
   byId("clearFlags").disabled = busy || !flags.length;
 }
 
+let renderedDynamicText;
+function renderDynamic() {
+  const disabled = busy || !settings || networkDraftDirty;
+  for (const control of byId("dynamicForm").elements) control.disabled = disabled;
+  if (networkDraftDirty) dynamicNotice("Save or discard your network filter draft before editing dynamic rules.");
+  const body = byId("dynamicRows");
+  if (renderedDynamicText === settings?.customNetworkFilters) {
+    for (const button of body.querySelectorAll("button")) button.disabled = disabled;
+    return;
+  }
+  renderedDynamicText = settings?.customNetworkFilters;
+  const {count, dynamic:entries} = settings ? BlockAdsNetwork.summary(renderedDynamicText) : {dynamic:[]};
+  byId("networkCount").textContent = settings ? "(" + count + ")" : "";
+  byId("dynamicCount").textContent = settings ? "(" + entries.length + ")" : "";
+  body.replaceChildren();
+  for (const entry of entries) {
+    const row = document.createElement("tr");
+    addCell(row, entry.site === "*" ? "All sites" : entry.site, "Requesting site");
+    addCell(row, entry.destination === "*" ? "Any" : entry.destination, "Destination");
+    addCell(row, BlockAdsNetwork.labels[entry.category], "Resource");
+    addCell(row, entry.action === "block" ? "Block" : "Skip inherited", "Action");
+    const remove = decisionButton("Remove", "Remove this dynamic rule", () => saveDynamic({...entry, action:"remove"}));
+    remove.disabled = disabled;
+    addCell(row, "", "Manage").append(remove);
+    body.append(row);
+  }
+}
+
+function dynamicNotice(message, error = false) {
+  byId("dynamicStatus").textContent = message;
+  byId("dynamicStatus").classList.toggle("filter-error", error);
+}
+
+async function saveDynamic(entry) {
+  if (!settings || busy || networkDraftDirty) return;
+  const previous = settings.customNetworkFilters;
+  let text;
+  try { text = BlockAdsNetwork.setDynamic(previous, entry); }
+  catch (error) { dynamicNotice(error.message, true); return; }
+  if (await run({type:"SAVE_NETWORK_FILTERS", previous, text})) {
+    dynamicNotice(entry.action === "remove" ? "Rule removed." : "Rule saved. Reload affected pages.");
+    byId("networkStatus").textContent = "";
+  } else dynamicNotice(byId("notice").textContent, true);
+}
+
 function render() {
   const filter = byId("filter").value.trim().toLowerCase();
   renderThreatEvidence(filter);
   renderFilterLists();
+  renderDynamic();
   if (settings && !networkDraftDirty) {
     networkDraftBase = settings.customNetworkFilters;
     if (byId("networkFilters").value !== networkDraftBase) byId("networkFilters").value = networkDraftBase;
   }
-  byId("networkCount").textContent = settings ? `(${BlockAdsNetwork.parse(settings.customNetworkFilters).length})` : "";
   byId("networkActivity").textContent = !settings ? "Reading saved filters…" : settings.enabled
     ? "Saved filters apply to future requests. Reload a page to apply them to resources already loaded."
     : "Custom request filters are paused with the master switch.";
@@ -440,7 +485,9 @@ function run(message) {
 
 async function execute(message) {
   try {
-    const response = await api.runtime.sendMessage(message);
+    const response = message.type === 'GET_STATE'
+      ? await ModuleEnginePageRequests.rules(message) : await api.runtime.sendMessage(message);
+    if (response?.cancelled) return false;
     if (response?.settings) settings = response.settings;
     if (response?.communityStatus) communityStatus = response.communityStatus;
     if (response?.scriptletStatus) scriptletStatus = response.scriptletStatus;
@@ -470,7 +517,8 @@ let flagRefresh = 0;
 async function refreshFlags() {
   const id = ++flagRefresh;
   try {
-    const response = await api.runtime.sendMessage({ type: "GET_FLAGS" });
+    const response = await ModuleEnginePageRequests.rules({ type: "GET_FLAGS" });
+    if (response?.cancelled) return;
     if (!response?.ok) throw new Error(response?.error || "The extension did not return the flags.");
     if (id !== flagRefresh) return;
     flags = response.flags;
@@ -490,12 +538,21 @@ for (const section of document.querySelectorAll("section[data-list]")) {
   });
 }
 byId("filter").addEventListener("input", render);
+for (const [value, label] of Object.entries(BlockAdsNetwork.labels)) {
+  byId("dynamicCategory").add(new Option(label, value));
+}
+byId("dynamicForm").addEventListener("submit", event => {
+  event.preventDefault();
+  void saveDynamic({site:byId("dynamicSite").value.trim(), destination:byId("dynamicDestination").value.trim(),
+    category:byId("dynamicCategory").value, action:byId("dynamicAction").value});
+});
 byId("networkFilters").addEventListener("input", () => {
   networkDraftDirty = true;
   validateNetworkDraft(); render();
 });
 byId("discardNetworkFilters").addEventListener("click", () => {
   networkDraftDirty = false; networkDraftValid = true;
+  dynamicNotice("");
   byId("networkStatus").classList.remove("filter-error");
   byId("networkStatus").textContent = "Loaded the saved network filters.";
   render();
@@ -507,6 +564,7 @@ byId("saveNetworkFilters").addEventListener("click", async () => {
   const text = byId("networkFilters").value;
   if (await run({ type: "SAVE_NETWORK_FILTERS", text, previous: networkDraftBase })) {
     networkDraftDirty = false;
+    dynamicNotice("");
     byId("networkStatus").textContent = "Network filters saved and verified. Reload affected pages.";
     byId("networkStatus").classList.remove("filter-error");
     render();
@@ -580,6 +638,10 @@ byId("checkThreatUpdate").addEventListener("click", async () => {
 });
 byId("clearFlags").addEventListener("click", () => {
   if (confirm("Clear every flag, including ignored servers? Nothing is blocked or allowed by this.")) void run({ type: "FLAG_ACTION", action: "clear" });
+});
+// Refresh reads that may have been cancelled when Firefox cached the page.
+addEventListener('pageshow', event => {
+  if (event.isTrusted && event.persisted) { void run({ type: 'GET_STATE' }); void refreshFlags(); }
 });
 // Changes made in the popup, another page or by browsing appear here too.
 api.storage.onChanged.addListener((changes, area) => {

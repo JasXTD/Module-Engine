@@ -10,8 +10,14 @@
     for (let i = 0; i < bytes.length; i += 8192) value += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(value);
   };
-  const digest = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+  const digest = async (bytes, algorithm = 'SHA-256') => [...new Uint8Array(await crypto.subtle.digest(algorithm, bytes))]
     .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  async function verifyPins(bytes, hash, sha256) {
+    for (const [bits, expected] of core.assetPins(hash)) {
+      const actual = bits === '256' ? sha256 : await digest(bytes, 'SHA-' + bits);
+      if (actual !== expected) fail('Dependency SHA-' + bits + ' does not match its metadata pin.');
+    }
+  }
   let api, offscreen, reserved = 0, guardReady, ensureObserver = async () => {};
   const observed = new Map(), transfers = new Set(), GUARD_ID = 950000001, ANONYMOUS_ID = 950000002;
   // Response space reserved before any bytes arrive. Reserving the whole
@@ -150,13 +156,28 @@
     return form;
   }
   // account(bytes) is told the buffered size before it is retained; it may throw.
-  async function readBody(response, limit, signal, progress = () => {}, account = () => {}) {
+  async function readBody(response, limit, signal, progress = () => {}, account = () => {}, incremental = false) {
     const total = Number(response.headers.get('content-length')) || 0;
     if (total > limit) { await response.body?.cancel(); fail('Response exceeds the download size limit.'); }
-    if (!response.body) return new Uint8Array();
+    if (!response.body) {
+      if (incremental) progress({ loaded: 0, total, lengthComputable: total > 0, chunk: '' });
+      return new Uint8Array();
+    }
     try { if (total) account(total); }
     catch (error) { await response.body.cancel(); throw error; }
-    const reader = response.body.getReader(), chunks = []; let loaded = 0, reported = 0;
+    const reader = response.body.getReader(), chunks = []; let loaded = 0, reported = 0, timer;
+    const flush = () => {
+      const bytes = new Uint8Array(incremental ? loaded - reported : loaded); let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+      chunks.length = 0;
+      return bytes;
+    };
+    const report = () => {
+      clearTimeout(timer); timer = undefined;
+      if (signal.aborted) return;
+      progress({ loaded, total, lengthComputable: total > 0, ...(incremental ? { chunk: encode(flush()) } : {}) });
+      reported = loaded;
+    };
     try {
       while (true) {
         signal.throwIfAborted();
@@ -166,13 +187,15 @@
         if (loaded > limit) fail('Response exceeds the download size limit.');
         account(loaded);
         chunks.push(value);
-        if (loaded - reported >= 65536) { reported = loaded; progress({ loaded, total, lengthComputable: total > 0 }); }
+        // Forward new bytes only. Bound message frequency even for a server
+        // writing a byte at a time. Keep the first chunk low latency.
+        if (loaded - reported >= 65536 || incremental && !reported) report();
+        else if (incremental && !timer) timer = setTimeout(report, 50);
       }
-      progress({ loaded, total, lengthComputable: total > 0 });
-      const bytes = new Uint8Array(loaded); let offset = 0;
-      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-      return bytes;
+      if (loaded !== reported || !loaded) report();
+      return incremental ? undefined : flush();
     } finally {
+      clearTimeout(timer);
       try { await reader.cancel(); } finally { reader.releaseLock(); }
     }
   }
@@ -180,13 +203,13 @@
     const assets = []; let total = 0;
     for (const spec of core.assetSpecs(metadata)) {
       signal.throwIfAborted();
-      const url = new URL(spec.url), expected = url.hash.slice(8).toLowerCase(); url.hash = '';
+      const url = new URL(spec.url), pins = url.hash; url.hash = '';
       const response = await fetch(url.href, { signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
       if (!response.ok) fail('Dependency download returned HTTP ' + response.status + '.');
       const bytes = await readBody(response, Math.min(core.LIMITS.asset, core.LIMITS.assets - total), signal);
       total += bytes.length;
       const sha256 = await digest(bytes);
-      if (expected && expected !== sha256) fail('Dependency SHA-256 does not match its metadata pin.');
+      await verifyPins(bytes, pins, sha256);
       const mime = (response.headers.get('content-type') || 'application/octet-stream').slice(0, 128);
       if (spec.kind === 'require' && /(?:text\/html|application\/xhtml)/i.test(mime)) fail('@require returned HTML instead of JavaScript.');
       assets.push({ ...spec, body: encode(bytes), mime, sha256 });
@@ -222,8 +245,9 @@
     const assets = core.validateAssets(script.assets, metadata);
     if (!assets) fail('Prepare and review this script’s dependencies before enabling it.');
     for (const asset of assets) {
-      const sha256 = await digest(core.decodeAsset(asset.body)), pin = new URL(asset.url).hash.slice(8).toLowerCase();
-      if (asset.sha256 !== sha256 || pin && pin !== sha256) fail('Cached dependency integrity check failed. Prepare it again.');
+      const bytes = core.decodeAsset(asset.body), sha256 = await digest(bytes);
+      if (asset.sha256 !== sha256) fail('Cached dependency integrity check failed. Prepare it again.');
+      await verifyPins(bytes, new URL(asset.url).hash, sha256);
     }
   }
   function validateForSender(details, metadata, sender, download = false) {
@@ -238,9 +262,10 @@
   }
   function validate(details, metadata, pageURL, download = false) {
     if (!details || typeof details !== 'object' || Array.isArray(details)) fail('Use a request details object.');
-    const allowed = ['url', 'method', 'headers', 'body', 'formData', 'upload', 'redirect', 'timeout', 'anonymous', 'responseType', 'overrideMimeType', 'user', 'password'];
+    const allowed = ['url', 'method', 'headers', 'body', 'formData', 'upload', 'redirect', 'timeout', 'anonymous', 'responseType', 'overrideMimeType', 'user', 'password', 'partial', 'localBytes', 'localType'];
     if (Object.keys(details).some(key => !allowed.includes(key))) fail('Unsupported request option.');
-    const url = destination(details.url, metadata, pageURL);
+    const local = details.localBytes !== undefined;
+    const url = local ? '' : destination(details.url, metadata, pageURL);
     const method = String(details.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)) fail('Unsupported HTTP method.');
     const headers = details.headers ?? {};
@@ -264,7 +289,16 @@
     }
     if (core.bytes(JSON.stringify(safeHeaders)) > 32768) fail('Request headers exceed 32 KiB.');
     const responseType = details.responseType || 'text';
-    if (!['text', 'json', 'arraybuffer', 'blob', 'document'].includes(responseType)) fail('Unsupported responseType.');
+    if (!['text', 'json', 'arraybuffer', 'blob', 'document', 'stream'].includes(responseType)) fail('Unsupported responseType.');
+    if (details.partial !== undefined && (typeof details.partial !== 'boolean' || responseType !== 'text')) fail('Invalid partial text request.');
+    if (details.upload && responseType === 'stream') fail('Streaming responses cannot use buffered upload progress.');
+    if (local) {
+      if (details.url !== undefined || method !== 'GET' || details.body !== undefined || details.formData !== undefined ||
+          details.upload || Object.keys(safeHeaders).length || typeof details.localType !== 'string' ||
+          !/^[\x20-\x7e]{0,128}$/.test(details.localType)) fail('Use a local Blob or File without network options.');
+      const size = download ? LIMITS.download : LIMITS.response;
+      if (typeof details.localBytes !== 'string' || details.localBytes.length > Math.ceil(size / 3) * 4) fail('Local file exceeds the size limit.');
+    } else if (details.localType !== undefined) fail('Missing local file.');
     if (details.timeout !== undefined && (!Number.isFinite(details.timeout) || details.timeout < 0)) fail('Use a nonnegative timeout.');
     if (details.anonymous !== undefined && typeof details.anonymous !== 'boolean') fail('anonymous must be a boolean.');
     if (details.upload !== undefined && typeof details.upload !== 'boolean') fail('Invalid upload event option.');
@@ -302,7 +336,9 @@
     const timeout = download ? LIMITS.downloadTimeout : LIMITS.timeout;
     return { url, method, headers: safeHeaders, body, formData, upload: details.upload === true, redirect: details.redirect || 'follow',
       scope: { connects: [...metadata.connects], pageURL }, timeout: Math.min(details.timeout || timeout, timeout),
-      anonymous: details.anonymous === true, responseType, overrideMimeType: mime };
+      ...(local ? { localBytes: details.localBytes, localType: details.localType } : {}),
+      ...(details.partial && !details.upload ? { partial: true } : {}),
+      anonymous: local || details.anonymous === true, responseType, overrideMimeType: mime };
   }
   async function hop(details, signal, emit, limit) {
     await ensureObserver();
@@ -378,7 +414,13 @@
       if (!budget) release = budget = reserve(details, limit);
       emit({ event: 'loadstart', ...state }); emit({ event: 'readystatechange', ...state });
       let current = details, response;
-      for (let count = 0; ; count++) {
+      if (details.localBytes !== undefined) {
+        budget.grow(Math.min(limit, Math.ceil(details.localBytes.length * 3 / 4)));
+        const bytes = decode(details.localBytes, limit);
+        response = new Response(bytes, { headers: { 'content-length': String(bytes.length),
+          'content-type': details.localType || 'application/octet-stream' } });
+      }
+      for (let count = 0; !response; count++) {
         const result = await hop(current, controller.signal, payload => {
           if (!payload.upload) state = { ...state, ...payload };
           emit({ ...state, ...payload });
@@ -391,16 +433,17 @@
         responseHeaders: [...response.headers].filter(([name]) => !/^set-cookie2?$/i.test(name)).map(([name, value]) => name + ': ' + value).join('\r\n'),
         mime: details.overrideMimeType || response.headers.get('content-type') || 'application/octet-stream' };
       if (!current.upload) emit({ event: 'readystatechange', ...state });
+      const incremental = details.responseType === 'stream' || details.partial;
       const bytes = await readBody(response, limit, controller.signal, current.upload ? undefined : progress => {
         if (state.readyState !== 3) { state.readyState = 3; emit({ event: 'readystatechange', ...state }); }
         emit({ event: 'progress', ...state, ...progress });
-      }, budget.grow);
+      }, budget.grow, incremental);
       controller.signal.throwIfAborted();
-      emit({ event: 'load', ...state, readyState: 4, body: encode(bytes) });
+      emit({ event: 'load', ...state, readyState: 4, ...(incremental ? {} : { body: encode(bytes) }) });
     } catch (error) {
       emit({ event: timeout ? 'timeout' : controller.signal.aborted ? 'abort' : 'error', ...initial, readyState: 4,
         error: timeout ? 'Request timed out.' : controller.signal.aborted ? 'Request aborted.' : String(error?.message || error) });
     } finally { clearTimeout(timer); release?.(); transfers.delete(transfer); }
   }
-  globalThis.BlockAdsUserScriptNetwork = Object.freeze({ LIMITS, hostMatches, connectAllowed, prepare, fetchSource, verify, validate, validateForSender, regularTransfer, request, configure, encode, decode, makeBody, reserve, redirected });
+  globalThis.BlockAdsUserScriptNetwork = Object.freeze({ LIMITS, digest, hostMatches, connectAllowed, prepare, fetchSource, verify, validate, validateForSender, regularTransfer, request, configure, encode, decode, makeBody, reserve, redirected });
 })();

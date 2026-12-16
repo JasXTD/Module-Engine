@@ -1,4 +1,4 @@
-"""Stage the three official ad-list snapshots used by the maintainer's pre-push check."""
+"""Stage the official filter snapshots used by the maintainer's pre-push check."""
 import hashlib
 import http.client
 import json
@@ -6,25 +6,28 @@ import re
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
-from email.utils import collapse_rfc2231_value, parsedate_to_datetime
+from email.utils import collapse_rfc2231_value, format_datetime, parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 EASY = {
     "easylist": ("EasyList", "easylist.txt", "https://easylist.to/easylist/easylist.txt"),
     "easylist-china": ("EasyList China", "easylistchina.txt", "https://easylist-downloads.adblockplus.org/easylistchina.txt"),
+    "easyprivacy": ("EasyPrivacy", "easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt"),
 }
 UBLOCK_COMMIT = "https://api.github.com/repos/uBlockOrigin/uAssets/commits?sha=master&path=filters&per_page=1"
 UBLOCK_TREE = "https://github.com/uBlockOrigin/uAssets/tree/"
 PARTS = tuple(json.loads(Path(__file__).with_name("ublock-filter-files.json").read_bytes()))
-SNAPSHOTS = tuple("lists/community/" + entry[1] for entry in EASY.values()) + ("lists/community/ublock-filters.txt",)
+EXTRAS = {"ublock-privacy": "privacy.txt", "ublock-badware": "badware.txt", "ublock-quick-fixes": "quick-fixes.txt"}
+SNAPSHOTS = (tuple("lists/community/" + entry[1] for entry in EASY.values()) +
+             tuple("lists/community/" + key + ".txt" for key in ("ublock-filters", *EXTRAS)))
 LIMIT = 8 * 1024 * 1024
 
 
 def upstream(url):
     target = urlsplit(url)
     raw = re.fullmatch(r"/uBlockOrigin/uAssets/[a-f0-9]{40}/filters/([a-z0-9-]+\.txt)", target.path)
-    pinned_part = raw and raw[1] in PARTS and url == "https://raw.githubusercontent.com" + target.path
+    pinned_part = raw and raw[1] in (*PARTS, *EXTRAS.values()) and url == "https://raw.githubusercontent.com" + target.path
     if url != UBLOCK_COMMIT and url not in {item[2] for item in EASY.values()} and not pinned_part:
         raise ValueError("Unexpected ad-list publisher address")
     metadata = url == UBLOCK_COMMIT
@@ -68,6 +71,21 @@ def upstream(url):
         connection.close()
 
 
+# Exact public filters which collide with this project's privacy checks (one
+# path and two account-like labels). Pin the bytes, never inspect or record a
+# maintainer's environment. A changed line goes through the normal scanner.
+PRIVACY_OMISSIONS = frozenset({
+    "78008991724fa9b8fb528fba8a761c637f3295d040c17d669e31af6cdd1a3167",
+    "5414b72012dfbac62d16754517739f78fdc1e1266dd8147cf5ba649f2cd7c7f4",
+    "1f53a48480872674fa20856f01ed50016c76bf20091af6056ad527f906a081be",
+})
+
+
+def privacy_snapshot(data):
+    return b"".join(line for line in data.splitlines(keepends=True)
+                    if hashlib.sha256(line.rstrip(b"\r\n")).hexdigest() not in PRIVACY_OMISSIONS)
+
+
 def easy_version(data, title):
     lines = data.decode("utf-8-sig", errors="strict").splitlines()
     if not lines or not re.fullmatch(r"\[Adblock Plus \d+(?:\.\d+)*\]", lines[0].strip(), re.I):
@@ -84,13 +102,54 @@ def easy_version(data, title):
     return datetime.strptime(headers["version"].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
 
 
+def ublock_revision(fetch):
+    records = json.loads(fetch(UBLOCK_COMMIT))
+    if not isinstance(records, list) or len(records) != 1:
+        raise ValueError("Unexpected uBlock commit metadata")
+    record = records[0]
+    try:
+        commit = record["sha"]
+        committed = record["commit"]["committer"]["date"]
+    except (TypeError, KeyError) as error:
+        raise ValueError("Invalid uBlock commit metadata") from error
+    if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or
+            not isinstance(committed, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", committed)):
+        raise ValueError("Invalid uBlock commit metadata")
+    stamp = datetime.fromisoformat(committed.replace("Z", "+00:00"))
+    return commit, committed, stamp
+
+
+EXTRA_TITLES = {
+    "ublock-privacy": "uBlock filters – Privacy",
+    "ublock-badware": "uBlock₀ filters – Badware risks",
+    "ublock-quick-fixes": "uBlock₀ filters – Quick fixes",
+}
+
+
+def extra_snapshot(key, data, stamp):
+    # Standalone files are data. Do not resolve includes, even relative paths.
+    text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    if (re.findall(r"(?m)^!\s*Title:[ \t]*(.+)$", text) != [EXTRA_TITLES[key]] or
+            not text.startswith("! Title: " + EXTRA_TITLES[key] + "\n") or
+            re.findall(r"(?m)^! Last modified: (.+)$", text) != ["%timestamp%"]):
+        raise ValueError("Unexpected uBlock snapshot headers: " + key)
+    date = format_datetime(stamp)[5:22] + " UTC"
+    return text.replace("! Last modified: %timestamp%", "! Last modified: " + date, 1).encode("utf-8")
+
+
+def ublock_source(key, commit):
+    if key == "ublock-filters":
+        return UBLOCK_TREE + commit + "/filters"
+    return f"https://github.com/uBlockOrigin/uAssets/blob/{commit}/filters/{EXTRAS[key]}"
+
+
 def stage_sources(root, stage, node, originals, fetch=None):
     fetch = fetch or upstream
     catalog = json.loads(originals["lists/community-lists.json"])
     info = json.loads(originals["rules/community-info.json"])
     now = datetime.now(timezone.utc)
     entries = catalog["lists"]
-    if [e["id"] for e in entries] != [*EASY, "ublock-filters"]:
+    if [e["id"] for e in entries] != [*EASY, "ublock-filters", *EXTRAS]:
         raise ValueError("Unexpected ad-list catalog")
     (stage / "lists/community").mkdir(parents=True)
     for entry, name in zip(entries, SNAPSHOTS):
@@ -105,40 +164,41 @@ def stage_sources(root, stage, node, originals, fetch=None):
             if source != url or entry["title"] != title:
                 raise ValueError("Unexpected official EasyList source")
             data = fetch(url)
+            if entry["id"] == "easyprivacy":
+                data = privacy_snapshot(data)
             new, old = easy_version(data, title), easy_version(previous, title)
             if new > now + timedelta(minutes=5):
                 raise ValueError(title + " has a future publisher version")
             if new < old or (new == old and data != previous):
                 raise ValueError(title + " moved backwards or changed at the same version")
         else:
-            if not re.fullmatch(re.escape(UBLOCK_TREE) + r"[0-9a-f]{40}/filters", source) or entry["title"] != "uBlock filters":
+            key = entry["id"]
+            if key == "ublock-filters":
+                match = re.fullmatch(re.escape(UBLOCK_TREE) + r"([0-9a-f]{40})/filters", source)
+                if not match:
+                    raise ValueError("Unexpected official uBlock source")
+                previous_commit = match[1]
+                commit, committed, stamp = ublock_revision(fetch)
+                prefix = f"https://raw.githubusercontent.com/uBlockOrigin/uAssets/{commit}/filters/"
+            if (source != ublock_source(key, previous_commit) or
+                    entry["title"] != EXTRA_TITLES.get(key, "uBlock filters")):
                 raise ValueError("Unexpected official uBlock source")
-            records = json.loads(fetch(UBLOCK_COMMIT))
-            if not isinstance(records, list) or len(records) != 1:
-                raise ValueError("Unexpected uBlock commit metadata")
-            record = records[0]
-            try:
-                commit = record["sha"]
-                committed = record["commit"]["committer"]["date"]
-            except (TypeError, KeyError) as error:
-                raise ValueError("Invalid uBlock commit metadata") from error
-            if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or
-                    not isinstance(committed, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", committed)):
-                raise ValueError("Invalid uBlock commit metadata")
-            stamp = datetime.fromisoformat(committed.replace("Z", "+00:00"))
-            source = UBLOCK_TREE + commit + "/filters"
-            previous_date = parsedate_to_datetime(next(e["lastModified"] for e in info["lists"] if e["id"] == entry["id"]))
+            source = ublock_source(key, commit)
+            previous_date = parsedate_to_datetime(signed["lastModified"])
             if stamp > now + timedelta(minutes=5) or stamp < previous_date:
                 raise ValueError("Invalid or older uBlock commit time")
-            data = previous
-            if source != entry["source"]:
+            if commit == previous_commit:
+                data = previous
+            elif key in EXTRAS:
+                data = extra_snapshot(key, fetch(prefix + EXTRAS[key]), stamp)
+            else:
                 parts = stage / "ublock"
                 parts.mkdir()
                 total = 0
                 # Download only this reviewed set at this commit. An include in
                 # filters.txt can select an already-staged sibling, never a URL.
                 for part in PARTS:
-                    content = fetch(f"https://raw.githubusercontent.com/uBlockOrigin/uAssets/{commit}/filters/{part}")
+                    content = fetch(prefix + part)
                     total += len(content)
                     if total > LIMIT:
                         raise ValueError("Oversized uBlock snapshot")

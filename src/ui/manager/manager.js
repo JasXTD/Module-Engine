@@ -9,7 +9,7 @@
     '// @version      1.0', '// @description  A local page customization', '// @match        https://example.com/*',
     '// @run-at       document-idle', '// @grant        none', '// ==/UserScript==', '', '// Your script goes here.', ''].join('\n');
   let library = null, modules = [], editor = null, busy = false, confirming = false, pendingRefresh = false, refreshTimer;
-  let assetJob = null;
+  let assetJob = null, pausingScripts = false;
   let installation = null;
   // Background update results are review data only; the library stays the source of truth.
   let updateState = null, checkingAll = false;
@@ -151,6 +151,12 @@
       el(input).checked = Boolean(module?.enabled);
       el(input).disabled = locked || typeof module?.enabled !== 'boolean' ||
         (input === 'userscriptsEnabled' && !module.available && !module.enabled);
+      el(input).indeterminate = input === 'userscriptsEnabled' && pausingScripts;
+      if (el(input).indeterminate) {
+        el(badge).textContent = 'Pausing…';
+        el(badge).className = 'badge paused';
+        continue;
+      }
       el(badge).textContent = !module ? 'Checking' : module.enabled === null || (module.enabled && module.error) ? 'Needs attention' : module.active ? 'Active' : 'Off';
       el(badge).className = 'badge' + (module?.active ? ' active' : module?.enabled && module.error ? ' problem' : '');
     }
@@ -407,17 +413,19 @@
     el(script || url ? 'installTitle' : 'sourceURL').focus({ preventScroll: true });
     if (script || url) void fetchInstallation();
   }
+  function showLibrary(snapshot) {
+    library = snapshot;
+    // Never replace an open draft on a storage notification, including deletions.
+    if (editor?.id && !dirty() && !stale()) {
+      const fresh = selected(); if (fresh) editor = { id: fresh.id, revision: fresh.revision, source: normalizeSource(fresh.source), tags: (fresh.tags || []).join(', ') };
+    }
+  }
   async function load() {
     const results = await Promise.allSettled([send({ type: 'MODULES_GET' }), send({ type: 'US_LIST' }), api.permissions.getAll(), send({ type: 'US_UPDATE_STATE' })]);
     const errors = [];
     if (results[0].status === 'fulfilled') modules = results[0].value.modules; else errors.push(results[0].reason.message);
-    if (results[1].status === 'fulfilled') {
-      library = results[1].value;
-      // Never replace an open draft on a storage notification, including deletions.
-      if (editor?.id && !dirty() && !stale()) {
-        const fresh = selected(); if (fresh) editor = { id: fresh.id, revision: fresh.revision, source: normalizeSource(fresh.source), tags: (fresh.tags || []).join(', ') };
-      }
-    } else errors.push(results[1].reason.message);
+    if (results[1].status === 'fulfilled') showLibrary(results[1].value);
+    else errors.push(results[1].reason.message);
     if (results[2].status === 'fulfilled') allowedPermissions = new Set(results[2].value.permissions);
     else errors.push(results[2].reason.message);
     if (results[3].status === 'fulfilled') updateState = results[3].value;
@@ -451,8 +459,28 @@
     void run(async () => { await send({ type: 'MODULE_SET', id: 'blocking', enabled }); await load(); }, enabled ? 'Ad blocking enabled.' : 'Ad blocking paused. The userscript module has its own switch.');
   });
   el('userscriptsEnabled').addEventListener('change', () => {
+    if (busy || confirming) return;
     const enabled = el('userscriptsEnabled').checked;
-    void run(async () => { await send({ type: 'MODULE_SET', id: 'userscripts', enabled }); await load(); }, enabled ? 'Userscripts enabled for future page loads.' : 'Userscripts paused for future page loads. Reload open pages to clear earlier changes.');
+    pausingScripts = !enabled;
+    if (pausingScripts) {
+      el('status').className = 'notice';
+      el('status').textContent = 'Pausing userscripts. Waiting for the browser to confirm removal.';
+    }
+    void run(async () => {
+      try {
+        // MODULE_SET already verified registrations and read back storage.
+        // A second full reload here would queue two more synchronizations.
+        const result = await send({ type: 'MODULE_SET', id: 'userscripts', enabled });
+        if (result.enabled !== enabled || !Array.isArray(result.scripts)) throw new Error('Could not confirm the userscript switch.');
+        showLibrary(result);
+        const { active, available, needsPermission, error } = result;
+        modules = modules.map(module => module.id === 'userscripts'
+          ? { id: module.id, enabled, active, available, needsPermission, error } : module);
+      } catch (error) {
+        pendingRefresh = true;
+        throw error;
+      } finally { pausingScripts = false; }
+    }, enabled ? 'Userscripts enabled for future page loads.' : 'Userscripts paused for future page loads. Reload open pages to clear earlier changes.');
   });
   el('grantAccess').addEventListener('click', () => {
     // Request directly in the trusted gesture, before any asynchronous work.
@@ -629,9 +657,14 @@
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !['userscriptManager', 'userscriptUpdates', 'enabled', 'protectionError'].some(key => key in changes)) return;
     if (changes.userscriptManager && !changes.userscriptUpdates && !changes.enabled && !changes.protectionError) {
+      const { oldValue, newValue } = changes.userscriptManager;
+      // A pause returns the full new library. Coalesce only that transition.
+      // An error always forces a fresh read, including after rollback.
+      if (pausingScripts && oldValue?.enabled && newValue?.enabled === false &&
+          oldValue.revision === library?.revision && newValue.revision === oldValue.revision + 1) return;
       const visible = value => JSON.stringify({ enabled: value?.enabled,
         scripts: value?.scripts?.map(script => [script.id, script.revision, script.enabled]) });
-      if (visible(changes.userscriptManager.oldValue) === visible(changes.userscriptManager.newValue)) return;
+      if (visible(oldValue) === visible(newValue)) return;
     }
     requestRefresh();
   });

@@ -46,6 +46,8 @@
 .module-head p { grid-area: desc; font-size: 13px; }
 .module-switch { grid-area: switch; display: flex; gap: 10px; align-items: center; cursor: pointer; }
 .module-switch:has(input:disabled) { cursor: not-allowed; }
+#userscriptsEnabled:indeterminate { background: var(--switch-off); border-color: var(--warn); }
+#userscriptsEnabled:indeterminate::before { background: var(--warn); transform: translateX(7px); }
 /* One button-row tall, so the dividers line up across the two cards. */
 .module-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-height: 49px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }
 .stat { display: inline-flex; flex-wrap: wrap; gap: 6px; }

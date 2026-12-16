@@ -76,7 +76,9 @@
     const runtime = {
       sendMessage(message) {
         if (closed || suspended) return Async.reject(new Error('Page bridge is ' + (closed ? 'closed' : 'suspended') + '. Reload or return to the page.'));
-        if (calls.size >= 8) return Async.reject(new Error('Too many pending page GM requests.'));
+        // Four HTTP jobs and four downloads can occupy all normal slots.
+        const abort = message?.operation === 'abortRequest' || message?.operation === 'abortDownload';
+        if (calls.size >= (abort ? 16 : 8)) return Async.reject(new Error('Too many pending page GM requests.'));
         return new Async((resolve, reject) => {
           const n = ++next, timer = schedule(() => { calls.delete(n); reject(new Error('Page bridge request timed out; it may still complete and was not retried.')); }, 130000);
           const completionOnly = /^(set|delete)(Many)?$/.test(message?.operation) || message?.operation === 'cookie' && ['set', 'delete'].includes(message.method);
@@ -160,9 +162,12 @@
       if (packet.kind !== 'call') return;
       const reply = value => emit({ kind: 'reply', n, value });
       const message = packet.message;
+      // Enforce the exception again in the isolated host. Only small abort
+      // packets can use the extra slots, under the same event rate limit.
+      const abort = event.detail.length <= 512 && (message?.operation === 'abortRequest' || message?.operation === 'abortDownload');
       // Page packets never name the script: site code can read them, and the
       // install ID would identify the user across sites. This host adds it.
-      if (suspended || calls.size >= 8 || calls.has(n) || !message || message.type !== 'US_VALUE' || message.id !== undefined ||
+      if (suspended || calls.size >= (abort ? 16 : 8) || calls.has(n) || !message || message.type !== 'US_VALUE' || message.id !== undefined ||
           message.token !== undefined || message.operation === 'connect' || typeof native?.sendMessage !== 'function') {
         reply({ ok: false, error: 'Invalid, suspended or busy page GM request.' }); return;
       }

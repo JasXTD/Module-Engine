@@ -44,6 +44,7 @@ test('exceptions cover subdomains, and websites follow the theme only while swit
 // styles, boxes, hit testing, colour scheme, frames, timers and extension storage.
 function page({ host = 'news.example.com', userAgent = CHROME, frame = null, html = true, systemDark = false } = {}) {
   const calls = [], messages = [], frames = [], observers = new Set(), mediaListeners = [], timers = [];
+  const events = new Map();
   const styles = new Map(), boxes = new Map();
   let resolveGet, rejectGet, clock = 0, timerIds = 0;
   class Node {
@@ -92,7 +93,7 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
     clearTimeout: id => { const index = timers.findIndex(timer => timer.id === id); if (index >= 0) timers.splice(index, 1); },
     MutationObserver: class { constructor(callback) { this.callback = callback; this.targets = new Map(); this.records = []; observers.add(this); }
       observe(target, options) { this.targets.set(target, options); } disconnect() { this.targets.clear(); observers.delete(this); } },
-    addEventListener() {},
+    addEventListener(type, listener) { events.set(type, listener); },
     chrome: {
       runtime: { id: 'test', onMessage: { addListener: listener => messages.push(listener) },
         sendMessage: message => { calls.push(message.type); return new Promise((resolve, reject) => { resolveGet = resolve; rejectGet = reject; }); } }
@@ -102,10 +103,12 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
   context.window = context;
   context.top = frame === null ? context : frame;
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src/shared/page-requests.js'), 'utf8'), context);
   vm.runInContext(settingsSource, context);
   vm.runInContext(source, context, { filename: 'website-theme.js' });
   const view = {
     context, document, documentElement, calls,
+    event: (type, properties = {}) => events.get(type)?.({ isTrusted: true, ...properties }),
     answer: theme => resolveGet({ ok: true, theme: theme || Settings.DEFAULT }),
     refuse: () => rejectGet(new Error('Extension context invalidated.')),
     change: theme => messages.forEach(listener => listener({ type: 'PAGE_SETTINGS_CHANGED', theme }, { id: 'test' })),
@@ -146,6 +149,20 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
   return view;
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('a late initial theme reply cannot paint a suspended page and a real restore fetches fresh settings', async () => {
+  const view = page();
+  const dark = { mode: 'dark', websites: true, excluded: false };
+  view.event('pagehide', { persisted: true });
+  view.answer(dark); await settle();
+  assert.equal(view.state(), null);
+  view.event('pageshow', { persisted: true, isTrusted: false });
+  assert.equal(view.calls.length, 1);
+  view.event('pageshow', { persisted: true });
+  assert.deepEqual(view.calls, ['GET_WEBSITE_THEME', 'GET_WEBSITE_THEME']);
+  view.answer(dark); await settle();
+  assert.equal(view.state(), 'on');
+});
 
 test('nothing changes on a page while websites are off', async () => {
   const view = page();

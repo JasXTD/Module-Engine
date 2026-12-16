@@ -85,22 +85,89 @@
     if (matchCase) condition.isUrlFilterCaseSensitive = true;
     return {priority:PRIORITY,action:{type:exception ? 'allow' : 'block'},condition};
   }
-  function parse(text) {
+  // A cell applies to one initiating site, destination and resource category.
+  // A site can drop an inherited block without creating an allow rule (which
+  // could override unrelated filters). Decisions in other cells still apply.
+  const categories = Object.freeze({
+    '3p-script':['Third-party scripts', 'script', 'thirdParty'],
+    '3p-frame':['Third-party frames', 'sub_frame', 'thirdParty'],
+    '3p':['All third-party resources', null, 'thirdParty'],
+    '1p-script':['First-party scripts', 'script', 'firstParty'],
+    image:['Images', 'image'], media:['Media', 'media'], xhr:['Fetch and XHR', 'xmlhttprequest'],
+    '*':['All subresources']
+  });
+  const scope = name => name === '*' ? '*' : hostname(name);
+  function cell(site, destination, category, action) {
+    if (!Object.hasOwn(categories, category) || !['block','noop'].includes(action) || (site === '*' && action === 'noop')) {
+      throw new Error('Choose a supported request type and a block or site-specific reset.');
+    }
+    return {site:scope(site), destination:scope(destination), category, action};
+  }
+  const keyFor = ({site,destination,category}) => [site,destination,category].join(' ');
+  function compileCells(cells, rules) {
+    for (const entry of cells.values()) {
+      if (entry.action !== 'block') continue;
+      const {site,destination,category} = entry;
+      const [, type, party] = categories[category];
+      const condition = {resourceTypes:type ? [type] : TYPES.slice(1)};
+      if (party) condition.domainType = party;
+      if (destination !== '*') condition.requestDomains = [destination];
+      if (site !== '*') condition.initiatorDomains = [site];
+      const except = [];
+      for (const other of cells.values()) {
+        if (other.action === 'noop' && other.category === category && other.destination === destination &&
+            (site === '*' || other.site.endsWith('.' + site))) except.push(other.site);
+      }
+      if (except.length > LIMITS.domains) throw new Error('At most 100 site resets are allowed per dynamic block.');
+      if (except.length) condition.excludedInitiatorDomains = except.sort();
+      rules.push({priority:PRIORITY,action:{type:'block'},condition});
+    }
+  }
+  function read(text) {
     if (typeof text !== 'string' || text.length > LIMITS.text) throw new Error('Custom network filters must be text of at most 100,000 characters.');
-    const rules = [], seen = new Set();
+    const rules = [], seen = new Set(), cells = new Map();
     for (const [index, raw] of text.split('\n').entries()) {
       const line = raw.trim();
       try {
         if (line.startsWith('!#')) throw new Error('Preprocessor directives and remote includes are unsupported.');
         if (!line || line.startsWith('!')) continue;
         if (line.length > LIMITS.line) throw new Error('A filter may contain at most 2,000 characters.');
-        const rule = compileLine(line), key = JSON.stringify(rule);
-        if (seen.has(key)) continue;
-        seen.add(key); rules.push(rule);
-        if (rules.length > LIMITS.rules) throw new Error('At most 500 custom network rules are allowed.');
+        if (line.startsWith('dynamic ')) {
+          const fields = line.split(/\s+/);
+          if (fields.length !== 5) throw new Error('Use dynamic site destination type block or noop.');
+          const entry = cell(...fields.slice(1)), key = keyFor(entry);
+          if (cells.has(key)) throw new Error('Repeated dynamic rule for ' + key + '.');
+          cells.set(key, {...entry,index});
+        } else {
+          const rule = compileLine(line), key = JSON.stringify(rule);
+          if (seen.has(key)) continue;
+          seen.add(key); rules.push(rule);
+        }
+        if (rules.length + cells.size > LIMITS.rules) throw new Error('At most 500 custom network rules are allowed.');
       } catch (error) { throw new Error('Line ' + (index + 1) + ': ' + error.message); }
     }
+    return {rules,cells};
+  }
+  function parse(text) {
+    const {rules,cells} = read(text);
+    compileCells(cells, rules);
     return rules;
   }
-  globalThis.BlockAdsNetwork = Object.freeze({parse, LIMITS, TYPES, PRIORITY});
+  function setDynamic(text, {site,destination,category,action}) {
+    const remove = action === 'remove';
+    const key = keyFor(cell(site, destination, category, remove ? 'block' : action));
+    const existing = read(text).cells.get(key);
+    const lines = text ? text.split('\n') : [];
+    if (remove && !existing) throw new Error('That dynamic rule is no longer saved.');
+    lines.splice(existing?.index ?? lines.length, existing ? 1 : 0, ...(remove ? [] : ['dynamic ' + key + ' ' + action]));
+    const next = lines.join('\n');
+    parse(next);
+    return next;
+  }
+  function summary(text) {
+    const {rules,cells} = read(text);
+    return {count:rules.length + cells.size, dynamic:[...cells.values()]};
+  }
+  const labels = Object.freeze(Object.fromEntries(Object.entries(categories).map(([key,[label]]) => [key,label])));
+  globalThis.BlockAdsNetwork = Object.freeze({parse, summary, setDynamic, labels, LIMITS, TYPES, PRIORITY});
 })();

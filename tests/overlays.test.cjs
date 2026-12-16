@@ -43,6 +43,19 @@ const inline = (element, property) => [element.style.getPropertyValue(property),
 const notification = doc => h(doc, 'div', { role: 'dialog', rect: { x: 400, y: 100, width: 420, height: 180 }, stylesheet: { position: 'fixed' } },
   h(doc, 'p', {}, 'Turn on notifications to receive breaking news'), h(doc, 'button', {}, 'Allow'), h(doc, 'button', {}, 'No thanks'));
 
+test('the two prompt policies read an ordinary action label once per reindex', () => {
+  const { doc, engine, prompts, rescan, problems } = setup();
+  const link = h(doc, 'a', {});
+  let reads = 0;
+  Object.defineProperty(link, 'textContent', { get() { reads++; return 'Watch'; } });
+  doc.body.append(link);
+  engine.setRules([prompts.notification, prompts.install]);
+  assert.equal(reads, 1);
+  rescan({ type: 'attributes', target: link, attributeName: 'aria-label' });
+  assert.equal(reads, 2);
+  assert.deepEqual(problems, []);
+});
+
 test('prompt scans leave unrelated controls alone and still follow inserted and relabelled actions', () => {
   const { doc, engine, prompts, problems, rescan, isHidden } = setup();
   const unrelated = h(doc, 'button', {}, 'Next item');

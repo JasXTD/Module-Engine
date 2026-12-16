@@ -2,7 +2,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { EventEmitter, once } = require('node:events');
 const { assets } = require('./userscripts-network-fixtures.cjs');
+const { clickManager } = require('./userscripts-compatibility.cjs');
 async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scriptSource, temp, evidence, base, other, fixtureState }) {
   const ids = [], pages = [];
   const save = async (name, metadata, body = '') => {
@@ -11,18 +13,7 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
     return result.scripts.find(item => item.id === result.selectedId);
   };
   const refresh = async id => (await send({ type: 'US_LIST' })).scripts.find(script => script.id === id);
-  const pointClick = async selector => {
-    if(b.front)await b.front(manager);else await b.send('Target.activateTarget',{targetId:manager.id});
-    for(let attempt=1;attempt<=5;attempt++) {
-      await until('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)return false;e.scrollIntoView({block:"center",behavior:"instant"});return true;})()',manager);
-      await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',manager);
-      const point=await until('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),p={x:r.x+r.width/2,y:r.y+r.height/2};if(!r.width||!r.height||!e.contains(document.elementFromPoint(p.x,p.y)))return null;globalThis.__assetClickProbe?.abort();const probe=new AbortController();globalThis.__assetClickProbe=probe;globalThis.__assetClickArrived=false;e.addEventListener("click",()=>{globalThis.__assetClickArrived=true;probe.abort();},{capture:true,signal:probe.signal});return p;})()',manager);
-      await b.clickAt(point.x,point.y,manager);
-      if(await b.evaluate('globalThis.__assetClickArrived',manager))return;
-      (evidence.lostAssetClicks||=[]).push({selector,attempt});
-    }
-    throw new Error('Pointer click did not reach '+selector);
-  };
+  const pointClick = selector => clickManager({ b, manager, until, evidence }, selector, 'lostAssetClicks');
   const screenshot = async (name, width = 1200) => {
     if (b.send) {
       await b.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false }, manager);
@@ -42,6 +33,8 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
     (async()=>{ const result={value:offlineLibrary.value,order:offlineOrder,grant:GM_info.script.grant,runAt:GM_info.script.runAt,
       phase:document.readyState,text:GM_getResourceText('style'),modernText:await GM.getResourceText('style')};
       const url=GM_getResourceURL('binary'); result.sameUrl=url===await GM.getResourceUrl('binary');
+      result.dataUrl=GM_getResourceURL('binary',false);
+      result.sameData=result.dataUrl===await GM.getResourceUrl('binary',false);
       result.bytes=Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer()));
       result.styleThen=await GM_addStyle(':root { --native-style-check: yes; }').then(style=>style.tagName);
       document.body.dataset.assets=JSON.stringify(result);
@@ -72,6 +65,7 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
   await until('document.body.dataset.assets||document.body.dataset.assetError', page);
   const output = await b.evaluate('document.body.dataset.assetError||JSON.parse(document.body.dataset.assets)', page);
   evidence.dependencies = output;
+  check('Explicit data URLs preserve resource bytes without a second download', output.sameData && output.dataUrl === 'data:application/octet-stream;base64,AAF/gP8=');
   check('Native libraries run in order before the main source', output.value === 42 && JSON.stringify(output.order) === '["first","second"]');
   check('Legacy and modern resource APIs agree and preserve binary bytes', output.text === output.modernText && output.text.includes('✓') && output.sameUrl && JSON.stringify(output.bytes) === '[0,1,127,128,255]');
   check('Default native timing is document-end with canonical GM_info grants', output.runAt === 'document-end' && ['interactive', 'complete'].includes(output.phase) && output.grant.includes('GM.getResourceUrl'));
@@ -80,6 +74,7 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
   check('Page runs use cached assets without refetching', fixtureState.hits.length === before + 4);
   check('The fixture ad remains blocked during dependency execution', await b.evaluate('window.fixtureAd===undefined', page));
 
+  const disablePath = '/usnet/slow?disable';
   const httpScript = await save('Offline HTTP', '// @connect 127.0.0.1\n// @connect localhost\n// @grant GM.xmlHttpRequest\n// @grant GM_xmlhttpRequest\n', `
     (async()=>{
       const base=${JSON.stringify(base)}, other=${JSON.stringify(other)}, checks={}, request=GM.xmlHttpRequest;
@@ -93,6 +88,9 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
       checks.invalidJSON=(await request({url:other+'/usnet/invalid-json',responseType:'json'})).response===null;
       document.body.dataset.httpStep='auth';checks.basicAuth=(await request({url:other+'/usnet/json',user:'native',password:'secret',responseType:'json'})).response.authorization==='Basic bmF0aXZlOnNlY3JldA==';
       checks.explicitAuth=(await request({url:other+'/usnet/json',user:'native',password:'secret',headers:{Authorization:'Bearer local'},responseType:'json'})).response.authorization==='Bearer local';
+      const bytes=(await request({url:other+'/usnet/multipart',method:'POST',binary:true,data:String.fromCharCode(0,1,127,128,255),nocache:true,responseType:'json'})).response;
+      checks.byteString=bytes.bodyBase64==='AAF/gP8=' && bytes.cacheControl.includes('no-store');
+      checks.revalidate=(await request({url:other+'/usnet/json',revalidate:true,responseType:'json'})).response.cacheControl.includes('no-cache');
       // Firefox's isolated sandbox cannot pass script-owned source objects to
       // new ReadableStream(), so build streams from Blob and TransformStream.
       const streamErrors=[], attempt=async test=>{try{return await test();}catch(error){streamErrors.push(error.message);return false;}};
@@ -125,9 +123,8 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
       checks.blocker=await request({url:base.replace('127.0.0.1','localhost')+'/ad.js'}).then(()=>false,()=>true);
       document.body.dataset.http=JSON.stringify(checks);
       document.addEventListener('offline-start-slow',()=>{
-        request({url:other+'/usnet/slow'}).then(()=>document.body.dataset.revoked='load',()=>document.body.dataset.revoked='revoked');
-        document.body.dataset.slowStarted='true';
-      });
+        request({url:other+${JSON.stringify(disablePath)}}).then(()=>document.body.dataset.revoked='load',error=>document.body.dataset.revoked=error.message);
+      }, {once:true});
     })().catch(error=>document.body.dataset.httpError=error.message);`);
   check('Native request fixture enabled', (await send({ type: 'US_ENABLE', id: httpScript.id, revision: httpScript.revision, enabled: true })).ok);
   const httpPage = await browse('/asset-page-http'); pages.push(httpPage);
@@ -140,14 +137,29 @@ async function runAssetsAndNetwork({ b, manager, send, check, until, browse, scr
   evidence.httpStreamChunkProbe = await b.evaluate('document.body.dataset.streamChunkProbe||null', httpPage);
   check('Native HTTP fixture completed', typeof httpOutput === 'object');
   for (const [name, passed] of Object.entries(httpOutput)) check('Native HTTP: ' + name, passed);
-  await b.evaluate('document.dispatchEvent(new Event("offline-start-slow"))', httpPage);
-  await until('document.body.dataset.slowStarted==="true"', httpPage);
-  const start = Date.now();
-  check('Module disables during slow native HTTP', (await send({ type: 'MODULE_SET', id: 'userscripts', enabled: false })).ok);
-  evidence.httpDisableMs = Date.now() - start;
+  // A returned GM promise does not prove authorization finished or a transfer
+  // started. Wait for this specific request at the loopback server.
+  fixtureState.slowRequests = new EventEmitter();
+  const [[response]] = await Promise.all([
+    once(fixtureState.slowRequests, disablePath, { signal: AbortSignal.timeout(10000) }),
+    b.evaluate('document.dispatchEvent(new Event("offline-start-slow"))', httpPage)
+  ]);
+  check('The native request is in flight before disable', !response.destroyed && !response.writableEnded);
+  const closed = new Promise(resolve => response.once('close', () => resolve(performance.now())));
+  const start = performance.now();
+  const { result, elapsed } = await b.evaluate(`(async () => {
+    const start = performance.now();
+    const result = await (globalThis.browser || chrome).runtime.sendMessage({ type:'MODULE_SET', id:'userscripts', enabled:false });
+    return { result, elapsed: performance.now() - start };
+  })()`, manager);
+  evidence.httpDisableMs = performance.now() - start;
+  evidence.httpManagerMs = elapsed;
+  check('Module disables during slow native HTTP', result.ok && result.enabled === false);
+  evidence.httpAbortMs = (await closed) - start;
   check('Native HTTP does not hold the disable control', evidence.httpDisableMs < 3000);
-  await until('document.body.dataset.revoked==="revoked"', httpPage);
-  check('Disabling revokes the existing native network API', true);
+  check('Disable cancels the server transfer before the deadline', !response.writableFinished && evidence.httpAbortMs < 3000);
+  const reason = await until('document.body.dataset.revoked', httpPage);
+  check('Disabling revokes the existing native network API', /connection closed/i.test(reason));
   check('Ad blocker stays active after network cancellation', (await send({ type: 'GET_STATE' })).settings.enabled);
   for (const id of ids) { const current = await refresh(id); check('Deleted dependency/network fixture', (await send({ type: 'US_DELETE', id, revision: current.revision })).ok); }
   check('Restored userscript module', (await send({ type: 'MODULE_SET', id: 'userscripts', enabled: true })).ok);

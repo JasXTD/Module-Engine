@@ -58,6 +58,7 @@ ${frame ? `<iframe id="frame" src="${frame}/scriptlets/frame"></iframe>` : ''}
 
 // Every rule names this fixture's hosts only.
 const RULES = ['127.0.0.1##+js(set, meFlag, true)', '127.0.0.1##+js(set, meConfig.ads, false)', '127.0.0.1##+js(aopr, meDetector)',
+  '127.0.0.1##+js(nowebrtc)', '127.0.0.1##+js(disable-newtab-links)', '127.0.0.1##+js(aost, atob, meAdLoader)',
   '127.0.0.1##+js(nostif, meAdTimer)', '127.0.0.1##+js(json-prune, meAds)', '127.0.0.1##+js(no-fetch-if, ad-endpoint)',
   '127.0.0.1##+js(no-xhr-if, xhr-ad-endpoint)', '127.0.0.1##+js(aeld, click, meAdClick)', '127.0.0.1##+js(nowoif, me-popup)',
   '127.0.0.1##+js(rc, me-ad-class, #rc-target, stay)', '127.0.0.1##+js(ra, data-me-ad, #ra-target, stay)',
@@ -94,6 +95,13 @@ async function verify({ open, evaluate, wait, close, send, check, origin, frameO
   let page = await open(url);
   // Started late, the scriptlets arrive with the frame's first hiding request.
   await wait('window.meFlag === true', page);
+  check(await evaluate('typeof RTCPeerConnection === "undefined" && typeof webkitRTCPeerConnection === "undefined"', page),
+    'nowebrtc disables page peer connections on the matching site');
+  check(await evaluate('atob("QQ==") === "A" && (function meAdLoader() { try { return atob("QQ=="), false; } catch (e) { return e instanceof ReferenceError; } })()', page),
+    'the stack trap only aborts the matching caller');
+  check(await evaluate("(() => { const a = document.createElement('a'); a.href = '#test'; a.target = '_blank'; document.body.append(a); " +
+    "const e = new Event('click', {bubbles:true, cancelable:true}); a.dispatchEvent(e); a.remove(); return e.defaultPrevented; })()", page),
+    'disable-newtab-links cancels clicks on targeted links');
   check(await evaluate('(window.meConfig = { ads: true, other: 1 }, meConfig.ads === false && meConfig.other === 1)', page),
     'set-constant fixes a value on an object the page creates later');
   check(await evaluate('(() => { try { return window.meDetector, false; } catch (error) { return error instanceof ReferenceError; } })()', page),

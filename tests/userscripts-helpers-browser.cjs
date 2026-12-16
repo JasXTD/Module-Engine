@@ -23,7 +23,7 @@ async function runHelpers({ b, manager, send, check, until, browse, scriptSource
     data.invalidAttributes=String((()=>{try{GM.addElement('div',{id:123});return false;}catch{return true;}})());
     let first,second,early,last,blocked;
     document.addEventListener('helper-open',()=>{
-      first=GM_openInTab('/helper-child-a',true);
+      first=GM_openInTab('/helper-child-a',{loadInBackground:true,insert:true,setParent:true});
       data.tabSync=String(typeof first.close==='function' && first.then===undefined && first.closed===false);
       first.onclose=()=>{data.firstClosed=String(first.closed);data.closeCount=String(Number(data.closeCount||0)+1);};
     });
@@ -67,7 +67,7 @@ async function runHelpers({ b, manager, send, check, until, browse, scriptSource
     await until(api + '.tabs.query({}).then(t=>t.some(x=>x.url===' + JSON.stringify(origin + '/helper-child-a') + '))', manager);
     const first = (await tabs()).find(tab => tab.url === origin + '/helper-child-a');
     check('Legacy GM_openInTab immediately returns a handle and honors background mode', await evaluate('document.documentElement.dataset.tabSync==="true"') && !first.active);
-    check('Default insertion uses the originating window and opener', first.windowId === parent.windowId && first.openerTabId === parent.id && first.index === parent.index + 1);
+    check('Explicit adjacent insertion uses the originating window and opener', first.windowId === parent.windowId && first.openerTabId === parent.id && first.index === parent.index + 1);
     await event('helper-close'); await wait('document.documentElement.dataset.firstClosed==="true"');
     check('A handle closes only its own tab and fires onclose once', !(await tabs()).some(tab => tab.id === first.id) && await evaluate('document.documentElement.dataset.closeCount==="1"'));
     await event('helper-modern');

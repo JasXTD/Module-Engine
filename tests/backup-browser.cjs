@@ -168,10 +168,8 @@ async function runBackup({ b, manager, send, check, until, browse, scriptSource,
       await get("(globalThis.browser||chrome).storage.local.get('userscriptManager').then(r=>r.userscriptManager.scripts.length===0)"));
     check('Backup deny proxy has no unexpected socket errors', evidence.proxyErrors.length === 0);
     const errors = b.consoleErrors ? await b.consoleErrors() : b.events.filter(event => event.method === 'Runtime.exceptionThrown').map(event => event.params.exceptionDetails);
-    const unloaded = error => ['/src/blocking/content.js', '/src/blocking/generic-static.js', '/src/appearance/website-theme.js'].some(file => error.source === 'moz-extension://' + b.id + file) &&
-      /^(?:Promise resolved after context unloaded|Promise rejected after context unloaded: Actor 'Conduits' destroyed before query 'RuntimeMessage' was resolved)\s*$/.test(error.text);
     evidence.backupRuntimeErrors = errors;
-    check('Backup has no unexpected uncaught runtime errors', errors.filter(error => !unloaded(error)).length === 0);
+    check('Backup has no unexpected uncaught runtime errors', errors.length === 0);
     evidence.backupDownloadBytes = Buffer.byteLength(text); evidence.backupFileInput = b.send ? 'native file input' : 'File/DataTransfer fixture';
   } finally {
     for (const page of pages) await b.closePage(page).catch(() => {});

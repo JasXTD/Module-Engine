@@ -131,8 +131,14 @@ async function runExecution({ b, manager, send, check, until, browse, scriptSour
       // Firefox containers: inherit the source container, or honor an index.
       // The cookies permission is granted above; Firefox requires it for this.
       const origin = await b.evaluate('location.origin', cookies);
-      await save('Firefox containers', '/execution/container-*', '// @grant GM.openInTab\n// @grant GM.xmlHttpRequest\n// @connect self\n', `
+      for (const id of [1, 2]) await save('Scoped container ' + id, '/execution/target-*',
+        '// @grant none\n// @run-in container-id-' + id + '\n',
+        'document.documentElement.dataset.scope' + id + '="yes";');
+      await save('Firefox containers', '/execution/container-*', '// @grant GM.openInTab\n// @grant GM.xmlHttpRequest\n// @grant GM.saveTab\n// @grant GM.getTabs\n// @connect self\n', `
         const tag = location.pathname.split('-').pop();
+        GM.saveTab({ tag }).then(() => GM.getTabs()).then(tabs => {
+          document.documentElement.dataset.visibleTags = Object.values(tabs).map(item => item.tag).join(',');
+        }).catch(error => { document.documentElement.dataset.visibleTags = error.message; });
         GM.openInTab(location.origin + '/execution/target-' + tag, tag === 'explicit' ? { container: 2, active: false } : { active: false });
         if (tag === 'inherit') (async () => {
           const url = location.origin + '/execution/store-check';
@@ -142,17 +148,39 @@ async function runExecution({ b, manager, send, check, until, browse, scriptSour
           document.documentElement.dataset.storeCheck = denied + ':' + response.status;
         })().catch(error => { document.documentElement.dataset.storeCheck = error.message; });`);
       const opened = api + '.tabs.query({}).then(tabs=>tabs.filter(tab=>/\\/execution\\/(container|target)-/.test(tab.url)))';
+      const ordinary = await page('/execution/container-explicit');
+      check('Firefox saves regular tab data before opening the container', await until('document.documentElement.dataset.visibleTags', ordinary) === 'explicit');
       await b.evaluate(api + '.tabs.create({url:' + JSON.stringify(origin + '/execution/container-inherit') + ',cookieStoreId:"firefox-container-1",active:false}).then(()=>true)', manager);
-      await page('/execution/container-explicit');
-      await until(opened + '.then(tabs=>["inherit","explicit"].every(tag=>tabs.some(tab=>tab.url.endsWith("/execution/target-"+tag))))');
+      // GM.openInTab exposes the URL before the document or its startup
+      // messages are ready. Closing then can interrupt Firefox's reply.
+      await until(opened + '.then(tabs=>["inherit","explicit"].every(tag=>tabs.some(tab=>tab.status==="complete"&&tab.url.endsWith("/execution/target-"+tag))))');
+      for (const id of await b.evaluate(opened + '.then(tabs=>tabs.filter(tab=>/target-/.test(tab.url)).map(tab=>tab.id))', manager))
+        await until(api + '.scripting.executeScript({target:{tabId:' + id + '},func:()=>!!document.getElementById("blockads-cosmetic-shield")}).then(rows=>rows[0]?.result)');
       const stores = await b.evaluate(opened + '.then(tabs=>Object.fromEntries(tabs.map(tab=>[tab.url.replace(/^.*\\/execution\\//,""),tab.cookieStoreId])))', manager);
       evidence.firefoxContainers = stores;
       check('Firefox GM.openInTab keeps the source tab’s container', stores['container-inherit'] === 'firefox-container-1' && stores['target-inherit'] === 'firefox-container-1');
       check('Firefox GM.openInTab honors an explicit container index', stores['container-explicit'] === 'firefox-default' && stores['target-explicit'] === 'firefox-container-2');
       const containerTab = await b.evaluate(opened + '.then(tabs=>tabs.find(tab=>tab.url.endsWith("/execution/container-inherit")).id)', manager);
+      const visible = await until(api + '.scripting.executeScript({target:{tabId:' + containerTab + '},func:()=>document.documentElement.dataset.visibleTags}).then(rows=>rows[0]?.result)');
+      check('Firefox container cannot read the same script’s regular tab data', visible === 'inherit');
       evidence.containerRequest = await until(api + '.scripting.executeScript({target:{tabId:' + containerTab + '},func:()=>document.documentElement.dataset.storeCheck}).then(rows=>rows[0]?.result)');
       check('Firefox container blocks credentialed HTTP and permits the anonymous request', evidence.containerRequest === 'true:200');
-      await b.evaluate(opened + '.then(tabs=>' + api + '.tabs.remove(tabs.filter(tab=>tab.cookieStoreId!=="firefox-default"||/target-/.test(tab.url)).map(tab=>tab.id))).then(()=>true)', manager);
+      const targets = await b.evaluate(opened + '.then(tabs=>tabs.filter(t=>/target-/.test(t.url)).map(t=>[t.id,t.cookieStoreId]))', manager);
+      const readScope = tabId => until(api + '.scripting.executeScript({target:{tabId:' + tabId +
+        '},func:()=>{const d=document.documentElement.dataset;return (d.scope1?"1":"")+(d.scope2?"2":"")}}).then(r=>r[0].result)');
+      check('Firefox created both scoped targets', targets.length === 2);
+      for (const [id, store] of targets)
+        check('Only the matching script ran in ' + store, 'firefox-container-' + await readScope(id) === store);
+      const close = await b.evaluate(opened + '.then(tabs=>tabs.filter(tab=>tab.cookieStoreId!=="firefox-default"||/target-/.test(tab.url)).map(tab=>tab.id))', manager);
+      // The test needs cookies access to create a container tab. A script
+      // which only restricts execution to that container should not need it.
+      const [target, store] = targets[0], replay = JSON.stringify(origin + '/execution/target-no-cookies');
+      await b.evaluate(api + '.permissions.remove({permissions:["cookies"]})', manager);
+      check('Container scope has no remaining cookie access', !await b.evaluate(api + '.permissions.contains({permissions:["cookies"]})', manager));
+      await b.evaluate(api + '.tabs.update(' + target + ',{url:' + replay + '}).then(()=>true)', manager);
+      await until(api + '.tabs.get(' + target + ').then(t=>t.url===' + replay + '&&t.status==="complete")');
+      check('Firefox can verify the sender container without cookie access', 'firefox-container-' + await readScope(target) === store);
+      await b.evaluate(api + '.tabs.remove(' + JSON.stringify(close) + ').then(()=>true)', manager);
     }
     check('Ad blocker remains enabled during execution compatibility tests', (await send({ type: 'GET_STATE' })).settings.enabled);
   } finally {

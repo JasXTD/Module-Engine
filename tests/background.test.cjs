@@ -170,6 +170,7 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
   }
   if (options.firefox) {
     api.runtime.getBrowserInfo = async () => ({ name: 'Firefox' });
+    api.runtime.onConnect = event('connect');
     delete api.declarativeNetRequest.onRuleMatchedDebug;
     api.declarativeNetRequest.testMatchOutcome = () => { throw new Error('Firefox feedback is disabled'); };
   }
@@ -220,6 +221,72 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
   }); };
   return { state, send, ready, shared: context.BlockAds, listeners, api, context };
 }
+
+test('Firefox page ports isolate settings, picker and Rules requests and discard stale replies', async () => {
+  const appearance = { mode: 'dark', websites: true, websiteExceptions: ['example.com', 'private.test'] };
+  const h = harness({ appearance, whitelistedDomains: ['example.com'] }, 5000, undefined, {}, { firefox: true });
+  await h.ready;
+  const frame = { id: 'test', tab: h.state.tabs[1], frameId: 2, url: 'https://child.test/' };
+  function connect(sender = frame, name = 'ME_PAGE_SETTINGS') {
+    let receive, closed, resolve;
+    const reply = new Promise(done => { resolve = done; });
+    const port = {
+      name, sender, replies: [], reply, disconnected: false,
+      onMessage: { addListener(fn) { receive = fn; }, removeListener(fn) { if (fn === receive) receive = null; } },
+      onDisconnect: { addListener(fn) { closed = fn; } },
+      postMessage(value) { port.replies.push(clone(value)); resolve(clone(value)); },
+      send(message) { receive?.(message); },
+      disconnect() { port.disconnected = true; closed?.(); }
+    };
+    h.listeners.connect(port);
+    return port;
+  }
+  for (const sender of [{ ...frame, id: 'other' }, { ...frame, tab: undefined }, { ...frame, userScriptWorldId: 'script' }])
+    assert.equal(connect(sender).disconnected, true);
+  for (const type of ['GET_STATE', 'GET_TRANSLATOR_SETTINGS', 'GET_LOG', 'MODULE_SET']) {
+    const other = connect(); other.send({ type });
+    assert.equal(other.disconnected, true);
+    assert.deepEqual(other.replies, []);
+  }
+  const first = connect();
+  first.send({ type: 'GET_WEBSITE_THEME', tab: { url: 'https://forged.test/' } });
+  first.send({ type: 'GET_COSMETIC_STATE' });
+  assert.deepEqual(await first.reply, { ok: true, theme: { mode: 'dark', websites: true, excluded: true } });
+  const second = connect();
+  second.send({ type: 'GET_COSMETIC_STATE', url: 'https://forged.test/' });
+  assert.deepEqual(await second.reply, await h.send({ type: 'GET_COSMETIC_STATE' }, frame));
+  assert.equal(second.replies[0].enabled, false, 'parent exception still wins');
+  assert.equal(first.replies.length, 1);
+  const stale = connect();
+  stale.send({ type: 'GET_WEBSITE_THEME' }); stale.disconnect();
+  await h.send({ type: 'GET_WEBSITE_THEME' }, frame);
+  assert.deepEqual(stale.replies, []);
+
+  const rules = { ...frame, url: h.api.runtime.getURL('src/ui/lists/lists.html') + '#customFilters' };
+  for (const sender of [frame, { ...rules, url: h.api.runtime.getURL('src/ui/popup/popup.html') },
+    { ...rules, id: 'other' }, { ...rules, userScriptWorldId: 'script' }]) {
+    assert.equal(connect(sender, 'ME_RULES_READ').disconnected, true);
+  }
+  for (const type of ['GET_STATE', 'GET_FLAGS']) {
+    const read = connect(rules, 'ME_RULES_READ');
+    read.send({ type });
+    assert.deepEqual(await read.reply, await h.send({ type }, rules));
+  }
+  for (const type of ['UPDATE_SETTINGS', 'FLAG_ACTION', 'GET_PICKER_SESSION', 'GET_LOG']) {
+    const denied = connect(rules, 'ME_RULES_READ');
+    denied.send({ type });
+    assert.equal(denied.disconnected, true);
+  }
+  assert.equal(connect(frame, 'ME_PICKER').disconnected, true);
+  const top = { ...frame, frameId: 0 };
+  assert.equal(connect({ ...top, userScriptWorldId: 'script' }, 'ME_PICKER').disconnected, true);
+  const denied = connect(top, 'ME_PICKER');
+  denied.send({ type: 'GET_STATE' });
+  assert.equal(denied.disconnected, true);
+  const expired = connect(top, 'ME_PICKER');
+  expired.send({ type: 'CLOSE_PICKER', token: 'wrong' });
+  assert.equal((await expired.reply).ok, false);
+});
 
 test('storage is restricted and only scoped page decisions and invalidations reach content scripts', async () => {
   const appearance = { mode: 'dark', websites: true, websiteExceptions: ['example.com', 'private.test'] };
@@ -712,6 +779,12 @@ test('modules preserve ad blocking and saved settings when userscript access is 
 });
 test('every module and script management command requires an extension page', async () => {
   const h=harness();
+  for (const sender of [
+    {id:'test',url:'https://example.test/',tab:{id:1}},
+    {id:'test',url:'chrome-extension://test/src/ui/manager/manager.html'},
+    {id:'test',url:'chrome-extension://test/src/ui/popup/popup.html',frameId:1},
+    {id:'test',url:'chrome-extension://test/src/ui/popup/popup.html',userScriptWorldId:'test'}
+  ]) assert.match((await h.send({type:'US_RUN_ONCE',tabId:1},sender)).error, /popup/);
   for(const type of ['MODULES_GET','MODULE_SET','US_LIST','US_SAVE','US_ENABLE','US_DELETE','US_MENU_LIST','US_MENU_RUN','US_PREPARE_ASSETS','US_CANCEL_ASSETS','US_ASSET_READ','US_FETCH_SOURCE','US_CHECK_UPDATE','US_CANCEL_SOURCE','US_APPLY_SOURCE']) {
     for(const sender of [{id:'test',url:'https://example.test/',tab:{id:1}},{id:'other',url:'chrome-extension://test/src/ui/manager/manager.html'}]) {
       assert.equal((await h.send({type,id:'blocking',enabled:false},sender)).ok,false);
@@ -828,7 +901,7 @@ test('only the extension interface can start a picker on a supported active page
 test('picker sessions bind exact host, top frame, document, URL and short-lived authority', async () => {
   const h = harness(), session = await openPicker(h), sender = pickerSender();
   assert.equal(session.domain,'www.example.com');
-  assert.deepEqual(h.state.executions.at(-1),{target:{tabId:1,frameIds:[0]},files:['src/blocking/cosmetic.js','src/blocking/picker-core.js','src/blocking/picker.js']});
+  assert.deepEqual(h.state.executions.at(-1),{target:{tabId:1,frameIds:[0]},files:['src/shared/page-requests.js','src/blocking/cosmetic.js','src/blocking/picker-core.js','src/blocking/picker.js']});
   for (const altered of [{...sender,frameId:2},{...sender,documentId:'other'},{...sender,url:'https://other.example/'},{...sender,id:'other'}]) {
     assert.equal((await h.send({type:'SAVE_PICKER_FILTER',token:session.token,selector:'.picked'},altered)).ok,false);
   }
@@ -3060,9 +3133,10 @@ test('a new install updates its filter lists as a change from the bundled rules,
   assert.deepEqual([state.communityStatus.source, state.communityStatus.lists[0].version, state.communityStatus.updates.result], ['update', NEWER, 'installed']);
   assert.deepEqual(state.communityStatus.changed, { disabled: 2, added: 3 });
   assert.deepEqual(disabledRules(h), [1, listFixture.removedSingle.id], 'the bundled rules the new list dropped are switched off');
-  assert.deepEqual(state.communityStatus.lists.map(list => list.id), ['easylist', 'easylist-china', 'ublock-filters']);
+  assert.deepEqual(state.communityStatus.lists.map(list => list.id),
+    ['easylist', 'easylist-china', 'easyprivacy', 'ublock-filters', 'ublock-privacy', 'ublock-badware', 'ublock-quick-fixes']);
   assert.equal(h.state.listRequests.some(({ url }) => !url.startsWith(LIST_SOURCE)), false);
-  assert.equal(state.communityStatus.lists[2].lastModified, listFixture.ublockModified);
+  assert.equal(state.communityStatus.lists.find(list => list.id === "ublock-filters").lastModified, listFixture.ublockModified);
   assert.deepEqual(listRules(h).map(rule => rule.id), [1000001, 1000002, 1000003]);
   assert.ok(h.state.enabled.includes('community_ruleset'), 'the bundled ruleset stays on beside the change');
   const frame = { id: 'test', url: 'https://www.example.com/', tab: { id: 1, url: 'https://www.example.com/' } };

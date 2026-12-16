@@ -180,6 +180,27 @@ test('pending page calls stay bounded and shutdown rejects without retrying subm
   assert.equal(h.messages.length, 8);
   await assert.rejects(h.shared.rpc.sendMessage({ type: 'US_VALUE', operation: 'get' }), /closed/);
 });
+test('a full page bridge admits only bounded, small transfer cancellations', async () => {
+  const gate = Promise.withResolvers(), h = transport({ sendMessage: () => gate.promise });
+  const send = (operation, requestId, extra) => h.shared.rpc.sendMessage({
+    type: 'US_VALUE', operation, requestId: String(requestId), connectionId: id, ...extra
+  });
+  const starts = Array.from({ length: 8 }, (_, i) => send(i < 4 ? 'request' : 'download', 1 + i % 4));
+  const done = Promise.allSettled(starts);
+  try {
+    await assert.rejects(send('get', 1), /Too many pending/);
+    const large = await send('abortRequest', 1, { padding: 'x'.repeat(1024) });
+    assert.equal(large.ok, false);
+    const stops = Array.from({ length: 8 }, (_, i) => send(i < 4 ? 'abortRequest' : 'abortDownload', 1 + i % 4));
+    const stopped = Promise.allSettled(stops);
+    await assert.rejects(send('abortRequest', 9), /Too many pending/);
+    await tick();
+    assert.equal(h.messages.length, 16);
+    assert.deepEqual(h.messages.slice(8).map(m => m.operation), [...Array(4).fill('abortRequest'), ...Array(4).fill('abortDownload')]);
+    gate.resolve({ ok: true });
+    assert.ok((await stopped).every(r => r.value?.ok));
+  } finally { gate.resolve({ ok: true }); h.close(); await done; }
+});
 test('pagehide suspends native ports and pageshow allows a fresh connection without re-execution', async () => {
   const h = transport();
   try {

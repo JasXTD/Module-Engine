@@ -118,6 +118,35 @@ test('the page functions use only their own names and page globals', () => {
   }
 });
 
+test('aost uses a narrow literal match and leaves ordinary access and reentrant formatting alone', () => {
+  const context = load(['+js(aost, fetch, adLoader)']);
+  assert.equal(evaluate(context, 'typeof fetch'), 'function');
+  assert.throws(() => evaluate(context, '(function adLoader(){ return fetch; })()'), /ReferenceError/);
+  assert.throws(() => evaluate(context, '(function adLoader(){ fetch = null; })()'), /ReferenceError/);
+  assert.equal(evaluate(context, 'Error.prepareStackTrace = () => typeof fetch; typeof fetch'), 'function');
+  for (const body of ['+js(aost, fetch)', '+js(aost, fetch, /evil/)', '+js(aost, Object.prototype.test, ads)',
+    '+js(aost, fetch, !marker)', '+js(nowebrtc, extra)', '+js(disable-newtab-links, extra)']) assert.throws(() => call(body));
+  assert.throws(() => S.validateCall('abort-on-stack-trace', ['fetch', '']));
+});
+
+test('nowebrtc disables only the page peer connection constructors', () => {
+  const context = load(['+js(nowebrtc)'], 'window.webkitRTCPeerConnection = window.RTCPeerConnection = function Peer() {};');
+  assert.deepEqual(json(context, '[typeof RTCPeerConnection, typeof webkitRTCPeerConnection, typeof fetch]'),
+    ['undefined', 'undefined', 'function']);
+});
+
+test('indexed selection preserves order, overlapping suffixes, exclusions, local and global exceptions', () => {
+  const entry = (include, name, exception = false, exclude = []) => ({include, exclude, name, args:[], exception});
+  const rules = [entry(['example.test','a.example.test'],'nowebrtc'), entry(['a.example.test'],'disable-newtab-links'),
+    entry(['test'],'noeval',false,['skip.example.test']), entry([],'noeval',true,['keep.example.test']),
+    entry(['a.example.test'],'nowebrtc',true),entry(['off.example.test'],'',true),entry(['localhost'],'nowebrtc')];
+  const lookup = S.indexedSelector(rules);
+  for (const host of ['a.example.test','www.A.Example.TEST.','b.example.test','skipped.test','keep.example.test',
+    'skip.example.test','off.example.test','other.example','localhost','']) {
+    assert.deepEqual(lookup(host), S.select(rules,host), host);
+  }
+});
+
 test('arguments split on unescaped commas; quotes keep commas and backslashes stay for regular expressions', () => {
   assert.deepEqual(S.splitArguments('set, a.b , true'), ['set', 'a.b', 'true']);
   assert.deepEqual(S.splitArguments('acs, a, x\\, y'), ['acs', 'a', 'x, y']);

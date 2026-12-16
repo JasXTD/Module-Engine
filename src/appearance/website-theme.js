@@ -203,13 +203,14 @@
   async function read() {
     const current = ++generation;
     let result;
-    try { result = await api.runtime.sendMessage({ type: 'GET_WEBSITE_THEME' }); }
+    try { result = await ModuleEnginePageRequests.settings({ type: 'GET_WEBSITE_THEME' }); }
     catch { return; } // An extension reload leaves the document's current colours intact.
     if (current === generation && result?.ok) receive(result.theme);
   }
 
   systemDark.addEventListener('change', () => { if (value?.websites) { render(); schedule(); } });
-  addEventListener('pageshow', event => { if (event.persisted) void read(); });
+  addEventListener('pagehide', event => { if (event.isTrusted) generation++; });
+  addEventListener('pageshow', event => { if (event.isTrusted && event.persisted) void read(); });
   api.runtime.onMessage.addListener((message, sender) => {
     if (sender.id === api.runtime.id && message?.type === 'PAGE_SETTINGS_CHANGED' && message.theme) receive(message.theme);
   });

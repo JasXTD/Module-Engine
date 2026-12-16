@@ -1,6 +1,6 @@
 /* Explicit UI approval owns the localhost bridge. Secrets stay in page memory.
-   Agent requests relayed here can only read or propose; decisions on proposals
-   are sent to the background only from trusted clicks on this page. */
+   Only trusted local controls can approve a named handler target or decide
+   on a proposal. Agent calls cannot select a different tab or script. */
 (() => {
   'use strict';
   const api = globalThis.browser || chrome, protocol = ModuleEngineDebugProtocol, review = BlockAdsScriptReview, el = id => document.getElementById(id);
@@ -17,7 +17,9 @@
     el('connect').disabled = !consentReady || disposed || connecting || Boolean(session);
     el('disconnect').disabled = !session && !connecting;
     el('pairingCode').disabled = el('scopes').disabled = connecting || Boolean(session);
-    el('connectionBadge').textContent = session?.ready ? (changesApproved() ? 'Connected · changes need your review' : 'Connected · read-only') : connecting ? 'Connecting' : 'Disconnected';
+    const handlers = session?.ready && session.scopes.includes(protocol.HANDLERS);
+    el('handlersCard').hidden = !handlers;
+    el('connectionBadge').textContent = session?.ready ? (handlers ? 'Connected · named calls available' : changesApproved() ? 'Connected · changes need your review' : 'Connected · read-only') : connecting ? 'Connecting' : 'Disconnected';
     el('connectionBadge').className = 'badge' + (session?.ready ? ' active' : '');
     el('proposalsCard').hidden = !changesApproved() && !proposals.size;
   }
@@ -55,6 +57,9 @@
     }
     // Proposals belong to the connection; the background discards them too.
     proposals.clear(); renderProposals();
+    el('shareHandlers').checked = false;
+    el('handlerChoice').replaceChildren();
+    el('handlerSummary').textContent = '';
     el('pairingCode').value = ''; el('sessionDetail').textContent = ''; notice(message, error); render();
   }
   // The manager's parser worker checks syntax off the page thread, so the user
@@ -101,7 +106,7 @@
         if (session !== current) return;
         const item = document.createElement('li'); item.textContent = new Date().toLocaleTimeString() + ' · ' + String(response.request.name).slice(0, 64) + (result.ok === false ? ' · refused' : ' · completed');
         el('reads').prepend(item); while (el('reads').children.length > 20) el('reads').lastChild.remove();
-        el('readCount').textContent = ++reads + (reads === 1 ? ' read' : ' reads'); el('emptyReads').hidden = true;
+        el('readCount').textContent = ++reads + (reads === 1 ? ' request' : ' requests'); el('emptyReads').hidden = true;
         await post(current, '/result', { id: response.request.id, result });
       }
     } catch (error) { if (session === current) disconnect(error.message, true); }
@@ -201,13 +206,27 @@
     catch { disconnect('Browser debugging channel closed.', true); }
   }
   el('proposals').addEventListener('click', decide); el('decisions').addEventListener('click', decide);
+  const chooser = el('handlerChoice');
+  function describeHandlers() {
+    const names = chooser.selectedOptions[0]?.dataset.names;
+    el('allowHandlers').disabled = chooser.disabled || !names;
+    el('handlerSummary').textContent = names ? (chooser.disabled ? 'Sharing ' : 'Available handlers · ') + names : 'Choose a running top-level script with a GM.mcp registration.';
+  }
+  chooser.addEventListener('change', describeHandlers);
+  for (const id of ['refreshHandlers', 'allowHandlers', 'stopHandlers']) el(id).addEventListener('click', event => {
+    if (!event.isTrusted || !session?.ready || !session.scopes.includes(protocol.HANDLERS)) return;
+    const target = id === 'allowHandlers' ? chooser.value : id === 'stopHandlers' ? null : undefined;
+    if (id === 'allowHandlers' && !target) return;
+    session.port.postMessage({ type: 'handlerAccess', target });
+  });
   el('connectForm').addEventListener('submit', async event => {
     event.preventDefault(); if (!consentReady || disposed || connecting || session || !event.isTrusted) return;
     let current;
     try {
       const code = protocol.pairing(el('pairingCode').value.trim());
       const requested = ['status', ...(el('shareScripts').checked ? ['scripts'] : []), ...(el('shareLogs').checked ? ['logs'] : []),
-        ...(el('shareNetwork').checked ? ['network'] : []), ...(el('shareChanges').checked ? [protocol.CHANGES] : [])];
+        ...(el('shareNetwork').checked ? ['network'] : []), ...(el('shareChanges').checked ? [protocol.CHANGES] : []),
+        ...(el('shareHandlers').checked ? [protocol.HANDLERS] : [])];
       current = { ...code, controller: new AbortController(), pending: new Map(), scopes: [] };
       session = current; connecting = true; render();
       if (dataConsent) {
@@ -237,10 +256,28 @@
           current.timer = setTimeout(() => disconnect('Debug session expired. Connect again to continue.'), Math.max(0, expiresAt - Date.now()));
           current.heartbeat = setInterval(() => { try { current.port.postMessage({ type: 'heartbeat' }); } catch { disconnect('Browser debugging channel closed.', true); } }, 10000);
           el('sessionDetail').textContent = 'Approved: ' + scopes.join(', ') + ' · expires ' + new Date(expiresAt).toLocaleTimeString();
-          notice(requested.includes(protocol.CHANGES) && !scopes.includes(protocol.CHANGES)
+          if (scopes.includes(protocol.HANDLERS)) {
+            chooser.replaceChildren(); el('allowHandlers').disabled = true;
+            current.port.postMessage({ type: 'handlerAccess' });
+          }
+          notice(requested.includes(protocol.HANDLERS) && !scopes.includes(protocol.HANDLERS)
+            ? 'Named calls unavailable. Start the server with --allow-handlers to offer them.'
+            : requested.includes(protocol.CHANGES) && !scopes.includes(protocol.CHANGES) && !scopes.includes(protocol.HANDLERS)
             ? 'Connected. This MCP server was started without --allow-changes, so the agent can only read.'
             : 'Connected. Keep this tab open; you can switch sections while your agent inspects Module Engine.');
           render(); renderProposals(); void poll(current);
+        } else if (message.type === 'handlerChoices') {
+          chooser.disabled = el('refreshHandlers').disabled = message.shared;
+          el('stopHandlers').disabled = !message.shared;
+          if (!message.shared) {
+            chooser.replaceChildren(new Option('Select a document', ''));
+            for (const item of message.choices) {
+              const option = new Option(item.origin + ' · tab ' + item.tab + ' · ' + BlockAdsUserScriptCore.escapeBidi(item.name), item.target);
+              option.dataset.names = item.handlers.join(', ');
+              chooser.append(option);
+            }
+          }
+          describeHandlers();
         } else if (message.type === 'result') {
           const job = current.pending.get(message.id); if (!job) return;
           clearTimeout(job.timer); current.pending.delete(message.id); job.resolve(message.result);

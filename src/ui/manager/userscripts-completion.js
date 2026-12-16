@@ -37,7 +37,7 @@
       result = suggest(input.value, input.selectionStart, input.selectionEnd);
       // Longer options for a complete token appear only on request (Ctrl+Space).
       if (result?.exact && !explicit) result = null;
-      if (!result) { hide(); if (explicit) status.textContent = 'Place the caret after @ in the metadata block, or in a grant, run-at or inject-into value.'; return; }
+      if (!result) { hide(); if (explicit) status.textContent = 'Place the caret after @ in the metadata block, or in a grant, run-at, inject-into or sandbox value.'; return; }
       original = input.value; caret = input.selectionStart;
       list.replaceChildren(...result.items.map((text, index) => {
         const option = document.createElement('li'); option.id = 'sourceSuggestion' + index; option.setAttribute('role', 'option'); option.textContent = text;

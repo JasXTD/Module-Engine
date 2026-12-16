@@ -32,7 +32,8 @@ def originals(root):
 
 def fixture(old, *, change=True):
     catalog = json.loads(old["lists/community-lists.json"])["lists"]
-    easy, china, ublock = catalog
+    entries = {entry["id"]: entry for entry in catalog}
+    easy, ublock = entries["easylist"], entries["ublock-filters"]
     commit = ("a" * 40) if change else ublock["source"].split("/")[-2]
     # Recover the publisher's separate local files from the bundled snapshot.
     parts, main, active = {}, [], None
@@ -55,8 +56,12 @@ def fixture(old, *, change=True):
     commit_time = parsedate_to_datetime(modified).strftime("%Y-%m-%dT%H:%M:01Z")
     data[sources["UBLOCK_COMMIT"]] = json.dumps([{"sha": commit, "commit": {"committer": {"date": commit_time}},
         "html_url": "https://untrusted.invalid/ignore"}]).encode()
-    data[easy["source"]] = old["lists/" + easy["file"]]
-    data[china["source"]] = old["lists/" + china["file"]]
+    for key in sources["EASY"]:
+        entry = entries[key]
+        data[entry["source"]] = old["lists/" + entry["file"]]
+    for key, name in sources["EXTRAS"].items():
+        data[prefix + name] = re.sub(rb"(?m)^! Last modified: .*$", b"! Last modified: %timestamp%",
+                                     old["lists/" + entries[key]["file"]])
     if change:
         version = next(entry["version"] for entry in info if entry["id"] == easy["id"])
         following = datetime.strptime(version.ljust(14, "0"), "%Y%m%d%H%M%S") + timedelta(seconds=1)
@@ -66,10 +71,25 @@ def fixture(old, *, change=True):
                                  b"!#include https://untrusted.invalid/private.txt\n! Redirect: https://untrusted.invalid/\n"
                                  b"||push-refresh.example^\n")
         data[prefix + "filters-general.txt"] += b"\nexample.com##.push-ublock-ad\n"
+        for key, name in sources["EXTRAS"].items():
+            data[prefix + name] += b"\n||" + key.encode() + b".example^$script\n!#include https://untrusted.invalid/file.txt\n"
+        privacy = entries["easyprivacy"]["source"]
+        following = sources["easy_version"](data[privacy], "EasyPrivacy") + timedelta(seconds=1)
+        data[privacy] = re.sub(rb"(?m)^! Version: \d+", following.strftime("! Version: %Y%m%d%H%M%S").encode(),
+                               data[privacy], count=1) + b"\n||easyprivacy.example^$image\n"
     return data, prefix
 
 
 class Ads(unittest.TestCase):
+    def test_privacy_normalization_is_exact_and_stable(self):
+        snapshot = sources["privacy_snapshot"]
+        kept = (ROOT / "lists/community/easyprivacy.txt").read_bytes()
+        self.assertEqual(snapshot(kept), kept)
+        # Test matching and near misses without putting account-like strings in the repository.
+        sample = b"||fixture.invalid^"
+        with patch.dict(snapshot.__globals__, PRIVACY_OMISSIONS={hashlib.sha256(sample).hexdigest()}):
+            self.assertEqual(snapshot(sample + b"\r\n" + sample + b"$script\n" + sample), sample + b"$script\n")
+
     def test_reject_unlisted_urls_before_network(self):
         with patch("http.client.HTTPSConnection", side_effect=AssertionError("Unexpected network access")):
             for url in ("https://untrusted.invalid/list.txt", sources["EASY"]["easylist"][2] + "?next=foo",
@@ -121,6 +141,18 @@ class Ads(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         sources["stage_sources"](ROOT, Path(tmp), NODE, old, responses.__getitem__)
         self.assertEqual(originals(ROOT), old)
+
+    def test_extra_snapshots_cannot_be_interchanged_or_rolled_back(self):
+        old = originals(ROOT)
+        data, prefix = fixture(old)
+        for key, name in sources["EXTRAS"].items():
+            self.assertIn(prefix + name, data)
+            wrong = data[prefix + name].replace(sources["EXTRA_TITLES"][key].encode(), b"Wrong list", 1)
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "snapshot headers"):
+                sources["stage_sources"](ROOT, Path(tmp), NODE, old, {**data, prefix + name: wrong}.__getitem__)
+        older = re.sub(rb'"date": "[^"]+"', b'"date": "2001-01-01T00:00:00Z"', data[sources["UBLOCK_COMMIT"]])
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "older"):
+            sources["stage_sources"](ROOT, Path(tmp), NODE, old, {**data, sources["UBLOCK_COMMIT"]: older}.__getitem__)
 
     def test_ublock_cannot_read_an_unapproved_sibling_that_exists(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -217,6 +249,10 @@ class Ads(unittest.TestCase):
             self.assertTrue(any("push-refresh.example" in r["condition"].get("requestDomains", [])
                                 for r in json.loads(current["rules/community.json"])))
             self.assertIn(".push-ublock-ad", json.loads(current["rules/community-cosmetic.json"])["hide"]["example.com"])
+            hosts = {host for rule in json.loads(current["rules/community.json"])
+                     for host in rule["condition"].get("requestDomains", [])}
+            for key in ("easyprivacy", *sources["EXTRAS"]):
+                self.assertIn(key + ".example", hosts)
             signed = json.loads(current["rules/ad-list-update.json"])["payload"]
             self.assertEqual(signed["revision"], json.loads(old["rules/ad-list-update.json"])["payload"]["revision"] + 1)
             for name, digest in signed["files"].items():

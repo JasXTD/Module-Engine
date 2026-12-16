@@ -6,6 +6,44 @@ function scriptSource(name, grants = '// @grant none\n', body = '', metadata = '
   return '// ==UserScript==\n// @name ' + name + '\n// @namespace offline.blockads\n// @version 1.0\n// @match http://127.0.0.1/*\n' +
     grants + metadata + '// ==/UserScript==\n' + body;
 }
+// Focus the manager before measuring. A refresh can replace the target or
+// move it after the first scroll. Only repeat a press if no click arrived.
+async function clickManager({ b, manager, until, evidence }, selector, lost = 'lostManagerClicks') {
+  await b.front(manager);
+  const locate = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    await until(`(() => {
+      const element = ${locate};
+      if (!element || element.disabled || !element.getClientRects().length) return false;
+      element.scrollIntoView({block: 'center', behavior: 'instant'});
+      return true;
+    })()`, manager);
+    await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))', manager);
+    const point = await until(`(() => {
+      const element = ${locate};
+      if (!element || element.disabled) return null;
+      const rect = element.getBoundingClientRect();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      if (!rect.width || !rect.height || !element.contains(document.elementFromPoint(x, y))) {
+        element.scrollIntoView({ block: 'center', behavior: 'instant' });
+        return null;
+      }
+      globalThis.__managerClickProbe?.abort();
+      const probe = globalThis.__managerClickProbe = new AbortController();
+      globalThis.__managerClickArrived = false;
+      element.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        globalThis.__managerClickArrived = true;
+        probe.abort();
+      }, { capture: true, signal: probe.signal });
+      return { x, y };
+    })()`, manager);
+    await b.clickAt(point.x, point.y, manager);
+    if (await b.evaluate('globalThis.__managerClickArrived', manager)) return;
+    (evidence[lost] ||= []).push({ selector, attempt });
+  }
+  throw new Error('Pointer click did not reach ' + selector);
+}
 async function runCompatibility({ b, manager, send, check, until, browse, scriptSource, temp, evidence }) {
   const savedIds = [], pages = [];
   const install = async (name, grants, body, metadata = '', scope = '/compat/*') => {
@@ -21,6 +59,67 @@ async function runCompatibility({ b, manager, send, check, until, browse, script
     return script.id;
   };
   const page = async pathname => { const target = await browse(pathname); pages.push(target); return target; };
+  const tabScript = await install('Session helpers', ['GM_getTab', 'GM_getTabs', 'GM_saveTab', 'GM.getTab', 'GM.getTabs',
+    'GM.saveTab', 'GM_log', 'GM.log', 'window.onurlchange'], `
+    const out = document.body.dataset;
+    const fail = error => out.tabError = String(error);
+    out.support = String(window.onurlchange === null && GM_info.script.sandbox === 'DOM');
+    GM_log('legacy log'); GM.log('modern log');
+    const observed = [];
+    window.onurlchange = e => { out.latest = e.url; };
+    window.addEventListener('urlchange', e => {
+      observed.push([e.oldURL,e.newURL]); out.changes = JSON.stringify(observed);
+    });
+    document.addEventListener('read-tabs', () => GM.getTabs().then(tabs => {
+      out.tabs = JSON.stringify(Object.values(tabs).map(x => x.path).sort());
+    }, fail));
+    document.addEventListener('check-scope', () => GM.getTab().then(() => out.scope = 'allowed', () => out.scope = 'denied'));
+    (async () => {
+      const initial = await GM.getTab();
+      await GM.saveTab({ path: location.pathname });
+      GM_getTab(tab => GM_saveTab({ ...tab, counter: 1 }, () => GM_getTabs(tabs => {
+        out.legacy = String(Object.keys(initial).length === 0 && Object.values(tabs).some(x => x.path === location.pathname && x.counter === 1));
+      })));
+    })().catch(fail);`, '// @sandbox DOM\n// @noframes\n', '/tab-data/*');
+  const secondListener = await install('Another URL listener', ['window.onurlchange'], `
+    const changes = [];
+    window.addEventListener('urlchange', event => {
+      changes.push(event.url);
+      document.body.dataset.otherURLs = JSON.stringify(changes);
+    });`, '// @noframes\n', '/tab-data/*');
+  const openTab = async path => {
+    const target = await browse(path);
+    await until('document.body.dataset.legacy || document.body.dataset.tabError', target);
+    const status = await b.evaluate('({...document.body.dataset})', target);
+    evidence.tabHelpers = status;
+    check('Tab storage, logging and DOM metadata work on ' + path, status.support === 'true' && status.legacy === 'true');
+    return target;
+  };
+  const tabA = await openTab('/tab-data/a'), tabB = await openTab('/tab-data/b');
+  const readTabs = async () => {
+    await b.evaluate("(()=>{delete document.body.dataset.tabs; document.dispatchEvent(new Event('read-tabs'));})()", tabA);
+    return until('document.body.dataset.tabs', tabA);
+  };
+  check('GM.getTabs returns just the two saved objects', await readTabs() === '["/tab-data/a","/tab-data/b"]');
+  await b.closePage(tabB);
+  check('Closed tabs disappear from GM.getTabs', await readTabs() === '["/tab-data/a"]');
+  const origin = await b.evaluate('location.origin', tabA);
+  await b.evaluate("(()=>{history.pushState({}, '', '/tab-data/pushed'); history.replaceState({}, '', '/tab-data/replaced'); history.replaceState({}, '', location.href); location.hash='fragment';})()", tabA);
+  await until("document.body.dataset.changes && document.body.dataset.otherURLs", tabA);
+  const routes = ['/tab-data/a', '/tab-data/pushed', '/tab-data/replaced', '/tab-data/replaced#fragment'].map(path => origin + path);
+  evidence.tabRoutes = await b.evaluate('JSON.parse(document.body.dataset.changes)', tabA);
+  evidence.otherURLs = await b.evaluate('JSON.parse(document.body.dataset.otherURLs)', tabA);
+  check('The assigned URL handler sees the final route', await b.evaluate('document.body.dataset.latest', tabA) === routes.at(-1));
+  check('URL events cover push, replace and hash once each', JSON.stringify(evidence.tabRoutes) === JSON.stringify(routes.slice(1).map((url, i) => [routes[i], url])));
+  check('Two independent URL listeners each receive a single event', JSON.stringify(evidence.otherURLs) === JSON.stringify(routes.slice(1)));
+  await b.evaluate("(()=>{history.replaceState({}, '', '/outside-scope'); document.dispatchEvent(new Event('check-scope'));})()", tabA);
+  check('Tab data access stops on an out-of-scope route', await until('document.body.dataset.scope', tabA) === 'denied');
+  await b.closePage(tabA);
+  for (const id of [tabScript, secondListener]) {
+    const current = (await send({ type: 'US_LIST' })).scripts.find(item => item.id === id);
+    check('Tab fixture removed', (await send({ type: 'US_DELETE', id, revision: current.revision })).ok);
+    savedIds.splice(savedIds.indexOf(id), 1);
+  }
   const grants = ['GM_getValue', 'GM_setValue', 'GM_listValues', 'GM_getValues', 'GM_deleteValue', 'GM_addValueChangeListener',
     'GM_removeValueChangeListener', 'GM_registerMenuCommand', 'GM_unregisterMenuCommand', 'GM.setValues', 'GM.getValues', 'GM.deleteValues', 'GM.getValue'];
   const main = await install('Offline legacy and menus', grants, `
@@ -227,4 +326,4 @@ async function stopNativeWorker(b, manager) {
   }
   throw new Error('Owned worker not found');
 }
-module.exports = { runCompatibility, files, scriptSource, stopNativeWorker };
+module.exports = { clickManager, runCompatibility, files, scriptSource, stopNativeWorker };

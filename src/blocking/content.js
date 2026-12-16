@@ -179,10 +179,37 @@
     staticReady() { staticSheets = staticKnown = true; syncStaticSheets(); }
   });
 
+  let shieldStyle = null, siblingObserver = null;
+  function stopSiblingWatch() {
+    siblingObserver?.disconnect();
+    siblingObserver = null;
+  }
+
+  // One ID lookup per pending rule per mutation batch, without walking added
+  // subtrees. Once a trigger appears the original CSS handles changes itself.
+  function watchSiblings(style, pending) {
+    const observer = new MutationObserver(() => {
+      if (siblingObserver !== observer) return;
+      if (!style.isConnected || style.ownerDocument !== document || !api.runtime.id) { stopSiblingWatch(); return; }
+      const ready = [];
+      for (const [selector, id] of pending) if (document.getElementById(id)) {
+        pending.delete(selector);
+        ready.push(selector);
+      }
+      if (!pending.size) stopSiblingWatch();
+      if (ready.length) style.append("\n" + BlockAdsCosmetic.hidingCss(ready));
+    });
+    observer.observe(document, { subtree: true, childList: true, attributeFilter: ["id"] });
+    siblingObserver = observer;
+  }
+
   function applyCosmeticShield(state) {
-    const existing = document.getElementById(STYLE_ID);
+    stopSiblingWatch();
+    // Only update our own style. A page may already use this ID on a control.
+    const existing = shieldStyle?.isConnected && shieldStyle.ownerDocument === document ? shieldStyle : null;
     if (!state.enabled) {
       existing?.remove();
+      shieldStyle = null;
       return;
     }
     const exceptions = new Set(state.exceptions || []);
@@ -194,16 +221,25 @@
     // A site's own display rule must not undo the existing extra safeguards.
     const baseCss = base.length ? base.join(",\n") + COSMETIC_CSS.slice(COSMETIC_CSS.indexOf("{")) : "";
     const selectors = [...selectorsOf(SITE_COSMETIC_CSS), ...state.siteSelectors || [], ...state.genericSelectors || []];
-    const css = baseCss + siteListCss([...new Set(selectors)].filter(selector => !exceptions.has(selector)));
-    if (existing) {
-      if (existing.textContent !== css) existing.textContent = css;
-      return;
+    const pending = new Map();
+    // In quirks mode CSS IDs can be case insensitive, unlike getElementById.
+    // Beyond the watch budget let the browser match the remaining rules directly.
+    const watch = document.compatMode === "CSS1Compat" && document.contentType === "text/html";
+    const css = baseCss + siteListCss([...new Set(selectors)].filter(selector => {
+      if (exceptions.has(selector)) return false;
+      const id = watch && pending.size < 8 && BlockAdsCosmetic.siblingId(selector);
+      if (!id || document.getElementById(id)) return true;
+      pending.set(selector, id);
+      return false;
+    }));
+    const style = existing || document.createElement("style");
+    if (style.textContent !== css) style.textContent = css;
+    if (!existing) {
+      style.id = STYLE_ID;
+      (document.head || document.documentElement)?.appendChild(style);
+      shieldStyle = style;
     }
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = css;
-    const parent = document.head || document.documentElement;
-    if (parent) parent.appendChild(style);
+    if (pending.size && style.isConnected) watchSiblings(style, pending);
   }
 
   const youtubeFallback = onYouTube ? BlockAdsYouTube.create({ document, onSkipped: () => {
@@ -219,10 +255,11 @@
     const installScriptlets = !scriptletsAsked && !scriptletsAsking;
     if (installScriptlets) scriptletsAsking = true;
     try {
-      const state = await api.runtime.sendMessage({
+      const state = await ModuleEnginePageRequests.settings({
         type: "GET_COSMETIC_STATE", installPopupGuard, ...(installScriptlets ? { installScriptlets: true } : {}),
         staticGeneric: staticSheets || (staticKnown ? false : null)
       });
+      if (state?.cancelled || pageSuspended) return;
       if (state?.popupGuard) popupGuardRequested = true;
       if (installScriptlets && state?.ok) scriptletsAsked = true;
       if (version !== evaluation) return;
@@ -243,7 +280,7 @@
     } catch (error) {
       // Existing tabs may retain an invalidated context after extension reload.
       // Leave their current style intact and make the unavailable refresh visible.
-      console.warn("[Module Engine] Cosmetic settings unavailable; reload this page:", error.message);
+      if (!pageSuspended) console.warn("[Module Engine] Cosmetic settings unavailable; reload this page:", error.message);
     } finally {
       if (installPopupGuard) popupGuardRequesting = false;
       if (installScriptlets) scriptletsAsking = false;
@@ -323,7 +360,7 @@
     void evaluateAndApply();
   }, { once: true });
   window.addEventListener('pagehide', event => {
-    if (event.isTrusted) { pageSuspended = true; evaluation++; youtubeFallback?.setEnabled(false); proceduralShield.clear(); overlayShield.clear(); buttonShield.clear(); }
+    if (event.isTrusted) { pageSuspended = true; evaluation++; stopSiblingWatch(); youtubeFallback?.setEnabled(false); proceduralShield.clear(); overlayShield.clear(); buttonShield.clear(); }
   });
   window.addEventListener('pageshow', event => { if (event.isTrusted) { pageSuspended = false; void evaluateAndApply(); } });
 

@@ -210,6 +210,9 @@
   // injected on `exceptedSites`, and `perFrame` ones stay in each frame's state.
   // A frame whose root element has GENERIC_OFF_ATTRIBUTE ignores both sheets.
   const GENERIC_OFF_ATTRIBUTE = "data-me-generic-off";
+  // A universal sibling selector can scan every preceding sibling of every
+  // element. Only this exact form has a safe, cheap ID precondition.
+  const siblingId = selector => /^#([a-zA-Z_][\w-]*)\s*~\s*\*$/.exec(selector)?.[1];
   const bundles = new WeakMap();
   const suffixesOf = host => host.split(".").map((_, i, labels) => labels.slice(i).join("."));
   function staticBundle(data) {
@@ -282,5 +285,5 @@
       siteSelectors: [...hide].filter(selector => !allow.has(selector)),
       genericSelectors: [...genericHide].filter(selector => !allow.has(selector)) };
   }
-  globalThis.BlockAdsCosmetic = Object.freeze({ parse, resolve, safeSelector, compileSelector, hidingCss, staticBundle, GENERIC_OFF_ATTRIBUTE, LIMITS });
+  globalThis.BlockAdsCosmetic = Object.freeze({ parse, resolve, safeSelector, compileSelector, hidingCss, siblingId, staticBundle, GENERIC_OFF_ATTRIBUTE, LIMITS });
 })();

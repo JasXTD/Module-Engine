@@ -264,7 +264,14 @@ test('disconnect discards proposals; draft matching never saves', async t => {
 test('protocol keeps change tools closed and pairs id with revision', () => {
   const tools = protocol.tools.filter(tool => tool.scope === protocol.CHANGES).map(tool => tool.name);
   assert.deepEqual(tools, ['module_engine_propose_script', 'module_engine_propose_enabled', 'module_engine_get_proposal']);
-  for (const tool of protocol.tools) assert.equal(tool.annotations.readOnlyHint, !tool.name.includes('propose_'));
+  assert.deepEqual(protocol.tools.filter(tool => tool.scope === protocol.HANDLERS).map(tool => tool.name),
+    ['module_engine_script_handlers','module_engine_script_call','module_engine_script_results']);
+  for (const tool of protocol.tools) {
+    const invokes = tool.name === 'module_engine_script_call';
+    assert.equal(tool.annotations.readOnlyHint, !tool.name.includes('propose_') && !invokes);
+    assert.equal(tool.annotations.destructiveHint, invokes);
+    assert.equal(tool.annotations.openWorldHint, invokes);
+  }
   assert.deepEqual(protocol.scopes(['status', 'scripts', 'logs', 'network', 'changes']), ['status', 'scripts', 'logs', 'network', 'changes']);
   assert.throws(() => protocol.scopes(['status', 'changes', 'delete']));
   assert.throws(() => protocol.call('module_engine_propose_script', { source: 'x', id: crypto.randomUUID() }), /together/);

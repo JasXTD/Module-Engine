@@ -45,12 +45,21 @@ function gmFloodFixture() {
   wave();
 }
 (async () => {
+  const nativeClicks = process.argv.includes('--notification-clicks-only');
+  if (nativeClicks && process.platform === 'win32' && browserName === 'chrome' && !process.argv.includes('--browser-alerts')) {
+    return require('./userscripts-windows-notifications.cjs').main();
+  }
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'blockads-userscripts-' + browserName + '-')), extension = path.join(temp, 'extension');
   await fs.mkdir(extension);
   for (const file of files) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
   const evidence = { browser: browserName, temp, started: new Date().toISOString(), checks: [], hashes: {}, deniedRequests: 0, proxyErrors: [] };
   for (const file of files) evidence.hashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
-  if (!['--backup-only', '--navigation-only', '--network-log-only', '--layout-only', '--editor-only', '--install-only', '--matching-only', '--execution-only', '--mcp-only', '--page-only', '--scriptlets-only', '--compatibility-only'].some(flag => process.argv.includes(flag))) await require('./userscripts-desktop-browser.cjs').installClipboardSink(extension, evidence);
+  const loadTest = process.argv.includes('--load-only');
+  if (nativeClicks) await require('./userscripts-notifications-browser.cjs').prepare(extension, evidence);
+  else if (loadTest) await require('./userscripts-load-browser.cjs').prepare(extension, evidence);
+  else if (process.argv.includes('--extended-api-only')) await require('./userscripts-api-browser.cjs').install(extension, evidence);
+  else if (process.argv.includes('--cancellation-only')) await require('./userscripts-cancellation-browser.cjs').install(extension, evidence);
+  else if (!['--backup-only', '--navigation-only', '--network-log-only', '--layout-only', '--editor-only', '--install-only', '--matching-only', '--execution-only', '--mcp-only', '--page-only', '--scriptlets-only', '--compatibility-only'].some(flag => process.argv.includes(flag))) await require('./userscripts-desktop-browser.cjs').installClipboardSink(extension, evidence);
   const aliasState = {};
   const { forwardMatching, runMatching } = require('./userscripts-matching-browser.cjs');
   const proxy = http.createServer((request, response) => { if (forwardMatching(request, response, aliasState, evidence)) return; evidence.deniedRequests++; response.writeHead(403); response.end('Offline test'); });
@@ -64,6 +73,7 @@ function gmFloodFixture() {
   await new Promise(resolve => secondOrigin.listen(0, '127.0.0.1', resolve));
   let port;
   const fixtures = http.createServer((request, response) => {
+    if (loadTest && require('./page-load-browser.cjs').serve(request, response)) return;
     if (require('./scriptlets-browser.cjs').serve(request, response)) return;
     if (require('./network-log-browser.cjs').networkLogFixture(request, response, fixtureState)) return;
     if (pageFixture(request, response)) return;
@@ -146,8 +156,10 @@ function gmFloodFixture() {
   const browse = async pathname => b.open('http://127.0.0.1:' + port + pathname);
   try {
     await fs.mkdir(path.join(temp, 'exports'));
-    const testPrivate = browserName === 'chrome' && process.argv.includes('--network-log-only');
-    b = await chromium(extension, path.join(temp, 'profile'), proxy.address().port, { headless: !process.argv.includes('--native-helper-prompt'),
+    const testPrivate = process.argv.includes('--extended-api-only') && !process.argv.includes('--no-private') ||
+      browserName === 'chrome' && process.argv.includes('--network-log-only');
+    b = await chromium(extension, path.join(temp, 'profile'), proxy.address().port, { headless: !nativeClicks && !process.argv.includes('--native-helper-prompt'),
+      browserAlerts: nativeClicks && process.argv.includes('--browser-alerts'),
       downloadDirectory: path.join(temp, 'exports'), enableInIncognito: testPrivate });
     evidence.version = b.version;
     manager = await b.open('chrome-extension://' + b.id + '/src/ui/manager/manager.html');
@@ -203,6 +215,22 @@ function gmFloodFixture() {
     await click('userscriptsEnabled'); await ready();
     check('Userscript module is independently enabled', (await send({ type: 'US_LIST' })).enabled);
     check('Local ad canary saved to blocker', (await send({ type: 'ADD_CUSTOM_DOMAIN', domain: 'localhost' })).ok);
+    if (nativeClicks) {
+      await require('./userscripts-notifications-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, evidence, port });
+      evidence.success = true; evidence.focus = 'notification-clicks-only'; return;
+    }
+    if (loadTest) {
+      await require('./userscripts-load-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, port, evidence });
+      evidence.success = true; evidence.focus = 'load-only'; return;
+    }
+    if (process.argv.includes('--extended-api-only')) {
+      await require('./userscripts-api-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, temp, evidence, port });
+      evidence.success = true; evidence.focus = 'extended-api-only'; return;
+    }
+    if (process.argv.includes('--cancellation-only')) {
+      await require('./userscripts-cancellation-browser.cjs').run({ b, manager, send, check, until, browse, scriptSource, fixtureState, temp, evidence });
+      evidence.success = true; evidence.focus = 'cancellation-only'; return;
+    }
     if (process.argv.includes('--compatibility-only')) {
       await runCompatibility({ b, manager, send, check, until, browse, scriptSource, temp, evidence });
       evidence.success = true; evidence.focus = 'compatibility-only'; return;

@@ -122,3 +122,33 @@ test('uBlock Origin conditions, HTML filters and short exception names convert a
     'conditional: block that does not apply to Module Engine': 5, 'cosmetic: snippet or HTML filter': 2 });
   assert.deepEqual([result.rules, result.cosmetic.allow, result.cosmetic.procedural], [[], {}, []]);
 });
+
+test('supplements only add protection and domain-only Badware all covers navigation and subrequests', () => {
+  const data = lists.convert([
+    {id:'easylist',text:'||blocked.test^\nexample.test##.old\nexample.test##+js(nowebrtc)'},
+    {id:'easyprivacy',text:'@@||blocked.test^\n@@||example.test^$elemhide'},
+    {id:'ublock-quick-fixes',text:'example.test#@#.old\nexample.test#@#+js(nowebrtc)\nexample.test##.fresh'},
+    {id:'ublock-badware',text:'||danger.test^$all\n@@||danger.test^$all\n/path$all\n||too.test^$all,script\n||page.test^$doc'}
+  ], { compileSelector:cosmetic.compileSelector, parseScriptlet:scriptlets.parseBody });
+  assert.equal(data.rules.length, 3);
+  assert.ok(data.rules.every(r => r.action.type === 'block'));
+  const types = host => data.rules.find(r => r.condition.requestDomains?.includes(host)).condition.resourceTypes;
+  assert.ok(types('danger.test').includes('main_frame') && types('danger.test').includes('script'));
+  assert.deepEqual(types('page.test'), ['main_frame']);
+  assert.deepEqual(data.cosmetic.disableAll, []);
+  assert.deepEqual(data.cosmetic.allow, {});
+  assert.deepEqual(data.cosmetic.hide['example.test'], ['.fresh', '.old']);
+  assert.deepEqual(scriptlets.select(data.cosmetic.scriptlets,'example.test'), [{name:'nowebrtc',args:[]}]);
+});
+
+test('all seven hashed snapshots contribute filters individually', () => {
+  assert.equal(snapshots.length,7);
+  for (const snapshot of snapshots) {
+    const result = lists.convert([snapshot], { compileSelector:cosmetic.compileSelector, parseScriptlet:scriptlets.parseBody });
+    assert.ok(result.rules.length > 0, snapshot.id);
+    if (snapshot.id === 'ublock-badware') assert.ok(result.rules.some(r => r.condition.resourceTypes?.includes('main_frame')));
+  }
+  for (const name of ['nowebrtc', 'disable-newtab-links', 'abort-on-stack-trace']) {
+    assert.ok(converted.cosmetic.scriptlets.some(rule => rule.name === name), name);
+  }
+});

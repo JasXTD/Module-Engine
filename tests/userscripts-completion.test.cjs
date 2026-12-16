@@ -10,7 +10,9 @@ test('metadata completion replaces only the current key or enum token', () => {
   const value = start + '// @grant GM.setV';
   assert.deepEqual(suggest(value,value.length).items,['GM.setValue','GM.setValues']);
   const run = start + '// @run-at document-';
-  assert.deepEqual(suggest(run,run.length).items,BlockAdsUserScriptCore.METADATA.values['run-at']);
+  assert.deepEqual(suggest(run,run.length).items,['document-start','document-body','document-end','document-idle']);
+  const manual = start + '// @run-at con';
+  assert.deepEqual(suggest(manual,manual.length).items,['context-menu']);
   const mode = start + '// @inject-into p'; assert.deepEqual(suggest(mode,mode.length).items,['page']);
 });
 test('completion is bounded to actual metadata and collapsed selections', () => {
@@ -27,7 +29,12 @@ test('every suggested grant is supported; informational and flag keys are availa
   const grant=start+'// @grant ';assert.deepEqual(suggest(grant,grant.length).items,BlockAdsUserScriptCore.GRANTS);
   const all=start+'// @';const keys=suggest(all,all.length).items;
   for(const key of ['name','downloadURL','top-level-await','exclude-match','tag','resource'])assert.ok(keys.includes(key),key);
-  assert.ok(!keys.includes('sandbox'));
+  for(const key of ['sandbox','source','website','copyright','iconURL','icon64URL','defaulticon'])assert.ok(keys.includes(key),key);
+  const sandbox=start+'// @sandbox ';
+  assert.deepEqual(suggest(sandbox,sandbox.length).items,['DOM','JavaScript','raw']);
+  for (const key of ['run-in', 'antifeature']) assert.ok(keys.includes(key));
+  const context=start+'// @run-in ';
+  assert.deepEqual(suggest(context,context.length).items,['normal-tabs','incognito-tabs','container-id-']);
 });
 test('external codes cannot select arbitrary hosts, paths, schemes or MCP ports via a URL', () => {
   const token='A'.repeat(43);assert.deepEqual(pairing('MEF1.1234.'+token),{origin:'http://127.0.0.1:1234',token});

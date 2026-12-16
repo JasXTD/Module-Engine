@@ -38,6 +38,44 @@ module.exports=async function verifyNetwork({browser,page,send,state,match,until
   check(await evaluate("[...document.querySelectorAll('#threatEvidence tbody tr')].every(row=>row.cells[0].textContent.includes('[.]') && !row.cells[0].querySelector('a'))"),'reported hosts are defanged inert text');
   check(await evaluate("[...document.querySelectorAll('#threatEvidence a')].every(link=>['www.proofpoint.com','www.volexity.com'].includes(new URL(link.href).hostname) && link.rel === 'noopener noreferrer')"),'only approved publisher reports are links, with no opener or referrer');
   check(await evaluate("document.getElementById('threatEvidenceStatus').textContent.includes('enabled')"),'evidence display uses verified protection status');
+  await click('#dynamicFiltering > summary');
+  const changeDynamic = async (site, action, count) => {
+    await wait("!busy && !document.getElementById('saveDynamic').disabled");
+    await evaluate("document.getElementById('dynamicSite').value=" + JSON.stringify(site));
+    await evaluate("document.getElementById('dynamicAction').value=" + JSON.stringify(action));
+    await click('#saveDynamic');
+    await wait("!busy && document.querySelectorAll('#dynamicRows tr').length===" + count);
+  };
+  await changeDynamic('*','block',1);
+  const url = 'https://cdn.request-probe.test/dynamic.js';
+  check(await action(url)==='block' && await action(url,'image')==='' &&
+    await action(url,'script','https://request-probe.test')==='', 'dynamic global third-party scripts are blocked selectively');
+  await changeDynamic('publisher-fixture.test','noop',2);
+  check(await evaluate("document.getElementById('networkCount').textContent==='(2)'"), 'the shared editor counts the block and its reset');
+  check(await action(url)==='' && await action(url,'script','https://other.test')==='block',
+    'site reset is limited to its inherited dynamic block');
+  check((await match('https://doubleclick.net/fixture','script','https://publisher-fixture.test')).matchedRules.length>0 &&
+    (await match('https://'+threatHosts[0]+'/fixture','script','https://publisher-fixture.test')).matchedRules.length>0,
+    'ad and reported-threat matches remain after a dynamic reset');
+  if (browser.send) {
+    await browser.send('Target.activateTarget',{targetId:editor.id});
+    for (const width of [1100,380]) {
+      await browser.send('Emulation.setDeviceMetricsOverride',{width,height:980,deviceScaleFactor:1,mobile:false},editor);
+      await evaluate("document.getElementById('dynamicFiltering').scrollIntoView({block:'center'})");
+      check(await evaluate("document.documentElement.scrollWidth <= innerWidth+1 && [...document.querySelectorAll('#dynamicForm :is(input, select),#dynamicRows td')].every(el=>el.getBoundingClientRect().right <= innerWidth)"),
+        'dynamic filtering controls fit the '+width+'px viewport');
+      const image = await browser.send('Page.captureScreenshot',{format:'png'},editor);
+      await fs.writeFile(path.join(temporary,'dynamic-filtering-'+width+'.png'),Buffer.from(image.data,'base64'));
+    }
+    await browser.send('Emulation.clearDeviceMetricsOverride',{},editor);
+  }
+  await click('#dynamicRows tr:last-child button');
+  await wait("!busy && document.querySelectorAll('#dynamicRows tr').length===1");
+  check(await action(url)==='block','removing a reset restores the inherited rule');
+  await click('#dynamicRows button');
+  await wait("!busy && document.querySelectorAll('#dynamicRows tr').length===0");
+  check(await action(url)==='' && (await state()).settings.customNetworkFilters==='', 'removing the block clears the native rule and editor');
+  await click('#dynamicFiltering > summary');
   await click('#networkFilterPanel > summary');
   const filters=[
     '! Original local request-matching fixtures',
@@ -126,6 +164,7 @@ module.exports=async function verifyNetwork({browser,page,send,state,match,until
   await input(filters+'\n||invalid.example^$redirect=script');
   check(await evaluate("document.getElementById('saveNetworkFilters').disabled && /Line 15:/.test(document.getElementById('networkStatus').textContent)"),'unsupported syntax reports its source line and prevents submission');
   check((await state()).settings.customNetworkFilters===filters,'an invalid draft leaves active filters unchanged');
+  check(await evaluate("document.getElementById('saveDynamic').disabled"),'a network draft cannot be overwritten by the dynamic controls');
   const draft=filters+'\n||draft.request-probe.test^$script',remote=filters+'\n||remote.request-probe.test^$image';
   await input(draft); await save(remote);
   await wait(`!busy && settings.customNetworkFilters === ${JSON.stringify(remote)}`);
@@ -190,7 +229,14 @@ module.exports=async function verifyNetwork({browser,page,send,state,match,until
   expiredText=await expiredView(true);
   check(expiredText.includes('expired') && expiredText.includes('retired') && !expiredText.includes('enabled'),'with the expiry switch on, an expired evidence view says the layer stops');
   await evaluate('(render(),true)');
-  await evaluate("(async () => {const original=api.runtime.sendMessage;api.runtime.sendMessage=async()=>{throw new Error('Fixture messaging failure');};try {await run({type:'GET_STATE'});} finally {api.runtime.sendMessage=original;}return true;})()");
+  await evaluate(`(async () => {
+    const method = location.protocol === 'moz-extension:' ? 'connect' : 'sendMessage';
+    const original = api.runtime[method];
+    api.runtime[method] = () => { throw new Error('Fixture messaging failure'); };
+    try { await run({type:'GET_STATE'}); }
+    finally { api.runtime[method] = original; }
+    return true;
+  })()`);
   check(await evaluate("!protectionVerified && document.getElementById('threatEvidenceStatus').textContent.includes('not verified') && document.getElementById('notice').textContent.includes('Fixture messaging failure')"),'a failed background connection clears the verified-protection claim');
   await evaluate("run({type:'GET_STATE'})");
   check(await evaluate("protectionVerified && document.getElementById('threatEvidenceStatus').textContent.includes('enabled')"),'a successful protection check recovers the evidence status');

@@ -45,7 +45,8 @@
   const policy = kind => Object.freeze({
     small: true,
     selector: actions,
-    anchor: element => (kind === 'notification' ? allowAction : installAction)(label(element)),
+    label,
+    anchor: (element, value = label(element)) => (kind === 'notification' ? allowAction : installAction)(value),
     matches: scope => {
       const buttons = scope.querySelectorAll(actions);
       if (buttons.length > 64) return false;

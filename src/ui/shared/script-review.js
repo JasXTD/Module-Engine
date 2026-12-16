@@ -30,6 +30,9 @@
   function rows(previousSource, source, { previousSourceURL = null, sourceURL = null } = {}) {
     const old = previousSource ? core.parse(previousSource) : null, next = core.parse(source);
     const list = FIELDS.map(([label, value]) => ({ label, before: old ? value(old) : '—', after: value(next) }));
+    for (const [field, label, fallback] of [['runIn', 'Browsing contexts', 'All permitted tabs'], ['antifeatures', 'Author disclosures', 'None declared']]) {
+      if (old?.[field].length || next[field].length) list.push({ label, before: old ? old[field].join('\n') || fallback : '—', after: next[field].join('\n') || fallback });
+    }
     list.push({ label: 'Update source', before: previousSourceURL ? updateRoute(previousSource, previousSourceURL) : 'Not linked',
       after: updateRoute(source, sourceURL) });
     return list.map(row => ({ ...row, changed: Boolean(old && row.before !== row.after) }));

@@ -6,6 +6,222 @@ These are dated results, not a promise that every live site is blocked. The late
 
 [Installation](../README.md#getting-started) · [User guide](USER_GUIDE.md) · [Development](DEVELOPMENT.md)
 
+## Userscript connection timing — 16 December 2026
+
+The [native API fixture](../tests/userscripts-api-browser.cjs) counted userscript ports in the extension. Before the change, Chrome and Firefox opened a port as soon as the isolated style script ran, even though it used no HTTP requests at startup. With the change, Chrome, Firefox and Edge each opened zero ports while idle and one on the first request. The script received the expected local bytes and the broker rejected a second destination outside `@connect`. The connection setup time moves to the first request. Scripts requiring startup state still connect immediately.
+
+In a separate test with timers added to temporary Chrome and Firefox builds, eight matching scripts added styles without using their HTTP grants. Each browser ran 48 measured matching visits and eight warmups across both startup orders. Before the change each browser opened 448 unused ports, including the warmups. Afterward each opened zero. The median sum of eight synchronous runner times per measured page fell from 4.0 to 3.7 ms in Chrome and from 4 to 2 ms in Firefox. The timers covered runner setup and the synchronous script body. They excluded compilation, background work and the rest of the page. The instrumented copies were excluded from the page load table.
+
+### Page load results
+
+The [paired benchmark](../tests/userscripts-load-browser.cjs) used installed Chrome 159.0.8154.59, Firefox 162.0 and Edge 159.0.4402.55. Only `userscripts-core.js` differed between the original checkout snapshot and the final test copy. The ad, community and tracker rules stayed enabled. Only the 600-article page matched the scripts. The other two measured ordinary navigations. Each profile ran four warmups and then measured 24 loads per size. Profiles alternated the first navigation and ran in both startup orders. All 2,016 measured loads for these builds are included. Times are in milliseconds through `loadEventEnd`, with nearest-rank 90th percentiles. Paired change is the median of individual after-minus-before differences. Positive means slower.
+
+| Browser | Scripts enabled | Articles | Visits per build | Median before → after | 90th percentile before → after | Paired change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Chrome | One | 12 | 96 | 40.8 → 42.1 | 63.9 → 54 | 1.4 |
+| Chrome | One | 600 | 96 | 86.1 → 88.2 | 100.3 → 105.6 | 2.25 |
+| Chrome | One | 2,200 | 96 | 164.15 → 161 | 181.1 → 172.9 | -4 |
+| Firefox | One | 12 | 96 | 24 → 24 | 42 → 52 | 0 |
+| Firefox | One | 600 | 96 | 105 → 105 | 120 → 116 | 0 |
+| Firefox | One | 2,200 | 96 | 123 → 122 | 148 → 140 | -1 |
+| Edge | One | 12 | 48 | 53.25 → 53.65 | 82.8 → 86.9 | -2.2 |
+| Edge | One | 600 | 48 | 102.55 → 102.7 | 160.8 → 176.5 | -0.6 |
+| Edge | One | 2,200 | 48 | 179.2 → 180.95 | 228.4 → 241.1 | 6.15 |
+| Chrome | Eight | 12 | 48 | 42.9 → 44.85 | 49.2 → 51.6 | 2.6 |
+| Chrome | Eight | 600 | 48 | 96.95 → 101.7 | 115.3 → 127.6 | 5.2 |
+| Chrome | Eight | 2,200 | 48 | 164.1 → 171.1 | 207.5 → 195.8 | 4.25 |
+| Firefox | Eight | 12 | 48 | 23 → 24 | 52 → 49 | 0 |
+| Firefox | Eight | 600 | 48 | 116 → 117 | 131 → 135 | 0.5 |
+| Firefox | Eight | 2,200 | 48 | 125 → 127 | 145 → 145 | 2 |
+
+Startup work decreased, but full-page times varied. On Chrome's one-script matching page the paired change was −2.6 and −4.8 ms with the original profile started first, and +2.25 and +5.8 ms with the updated profile started first. In an identical-build control, two Chrome profiles differed by 12.1 ms at the 90th percentile on the same workload. The eight-script Chrome trials also showed a higher pooled median and 90th percentile after the change. The local results do not establish a general page speedup or identify the cause of every outlier. Live sites and video playback were outside the test.
+
+A separate trial deferred Network capture observers. It produced higher large-page times in both Chromium browsers and inconsistent results when tested alone. That change was discarded. Network capture, activity logging, blocking rules and the permission broker match the starting snapshot.
+
+The final Node suite passed all 942 tests with no skips. Regression tests cover simultaneous legacy and modern requests, back/forward cache restoration, retry delays, scope changes and disable/re-enable. The extended API suites passed 81 checks in Chrome, 79 in Firefox and 81 in Edge, including blocking a local ad. The [local package tests](../tests/package-browser.cjs) passed 24, 14 and 24 checks respectively. Chrome and Edge verified that detailed logging retained redaction and that blocking worked with logging disabled. No package was submitted.
+
+## Userscript permissions, notifications and loading — 16 December 2026
+
+The [extended API checks](../tests/userscripts-api-browser.cjs) used installed browsers in disposable profiles and local HTTP pages. All three kept blocking the local ad fixture. The isolated top document opened a private window with permission, returned to its own background tab after a real gesture and closed only its own tab. Attempts to close automatically and grant these helpers to page or auto scripts were refused. Two scripts on separate tabs exchanged a message and a reply. A page event could not impersonate the other script. One keyboard command reached matching frames while a separate frame command stayed local.
+
+| Browser | Extended APIs | Legacy compatibility | Interactive clicks | MCP regression checks |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome 159.0.8154.59 | 78 | 139 | 28 | 170 |
+| Edge 159.0.4402.55 | 78 | 139 | 28 | 170 |
+| Firefox 162.0 | 76 | 172 | 27 | 171 |
+
+The columns count successful checks. Firefox's legacy suite includes network tests. The final Node suite passed 939 tests without skips. Separate HTTP runs with private access off passed 76, 76 and 75 checks respectively. A real local client needed specific document approval to call a registered handler. Revocation denied further calls and results. The existing MCP suites tested both transports and review-gated proposals. The manifest, main background file and blocking modules matched the pre-change snapshot.
+
+The automated fixture simulates a click signal on three tagged alerts. The separate [interactive tests](../tests/userscripts-notifications-browser.cjs) recorded three actual clicks in each browser, including a modern promise resolving true with the link action cancelled. Chrome used its own alerts in a separate profile. The Windows Chrome helper was outside this run. The interactive and private-access refusal checks preceded the last change to legacy file errors and lazy metadata. The final extended suites verified timeout resolution, click handling, download refusal, browser context and ad blocking again.
+
+Firefox's immediate private-access grant reloaded the temporary add-on during startup. The fixture now waits for the popup's initial reads before granting private access and reloading the temporary ID. The console check stayed enabled. Two earlier Chrome launches timed out at unpacked installation, including one baseline. Subsequent comparisons and MCP checks used fresh profiles on a quieter local drive. The timeouts do not establish a problem with loading websites.
+
+### Final paired page loads
+
+The [load harness](../tests/userscripts-load-browser.cjs) changed only the userscript modules between profiles, with the same ad, community and tracker rules enabled. The 600-article page exercised a matched script. The others had no matching script. Each browser ran both profile startup orders, alternating which profile navigated first. After four warmups per page and profile in each run, there were 48 measurements per page and build, or 864 measured loads. Times below are milliseconds to `loadEventEnd`. The 90th percentile uses the nearest rank.
+
+| Browser | Articles | Median before → after | 90th percentile before → after |
+| --- | ---: | ---: | ---: |
+| Chrome | 12 | 41.8 → 44.3 | 56.0 → 50.1 |
+| Chrome | 600 | 89.9 → 87.4 | 105.2 → 115.9 |
+| Chrome | 2,200 | 168.3 → 155.8 | 189.5 → 181.5 |
+| Edge | 12 | 58.0 → 57.2 | 124.0 → 122.5 |
+| Edge | 600 | 110.9 → 106.2 | 255.6 → 249.5 |
+| Edge | 2,200 | 201.1 → 206.6 | 457.9 → 431.0 |
+| Firefox | 12 | 25.0 → 25.0 | 49.0 → 56.0 |
+| Firefox | 600 | 109.0 → 109.0 | 140.0 → 178.0 |
+| Firefox | 2,200 | 124.5 → 125.0 | 200.0 → 183.0 |
+
+The median of the paired differences on the matched page was −0.45 ms in Chrome, −1.45 ms in Edge and +2 ms in Firefox. Chrome and Firefox had higher pooled 90th percentiles there, with the direction changing between the two runs. The small page medians also rose in Chrome and the large page medians rose in Edge and Firefox. These local measurements do not establish a universal speedup or rule out slower loads on particular sites.
+
+## Edge userscript registration — 16 December 2026
+
+The original Edge 159 run exceeded the 20-second driver deadline during `US_ENABLE` for **Public suffix match (page)**. The earlier report ended after a successful save. It had no timings inside the browser call. A later fresh profile also timed out during startup, before any enable. Windows then showed 0% idle time on the system drive across three samples, with average transfer latency reaching 1.04 seconds. Disk contention is a possible contributor. The original stall cannot be attributed to a specific native operation.
+
+A trace of the previous runtime showed that enabling a page script removed an unrelated marker and then installed three registrations. A disposable Edge test copy deliberately held only that unnecessary removal for 20.25 seconds. It reproduced the same timeout and cleanup sequence. With the change, the same test finished that enable in 32.2 ms, registering just the guard and runner. Across 20 enables and 20 deletes, the trace showed 40 registration or removal calls instead of 78. This comparison counts calls and does not establish a typical speedup.
+
+Three consecutive matching runs with profiles on a separate drive passed 139 checks each. The affected call took 23.9–37.4 ms. Another 139 checks passed in the usual temporary folder, where the call took 32.7 ms. Both broader Edge runs passed 638 checks. Disk activity also eased, so the effect of moving the profile could not be isolated.
+
+| Browser | Broader checks | Cancellation checks | Page checks | Affected enable in broader run |
+| --- | ---: | ---: | ---: | ---: |
+| Edge 159 | 638 | 93 | 108 | 26.3 ms |
+| Chrome 159 | 638 | 93 | 108 | 23.7 ms |
+| Firefox 162 | 563 | 92 | 104 | 27.1 ms |
+
+The broader runs used local pages and `--skip-desktop`, excluding interactive desktop prompts. Cancellation tests use a disposable extension copy. A Chrome run recorded seven of eight aborts. A separate experiment showed that delaying the test driver by 2.25 seconds could let the two-second page check expire before aborts were sent. With the browser triggering the aborts as soon as the held check and eight starts were observed, the same delayed-driver experiment passed all 93 checks. Neither timeout changed. All 922 Node tests passed with no skips.
+
+## Firefox userscript pause — 16 December 2026
+
+The [shutdown test](../tests/userscripts-disable-browser.cjs) separates the server disconnect from the browser's confirmation. With the previous userscript runtime and the current manager, a normal Firefox 162 trial took 8,514 ms. The loopback request closed in 4.1 ms. Firefox spent 6,573 ms in `userScripts.unregister()` and 1,914 ms in `storage.local.set()`. The trace establishes a cause for that trial. The older 4,285 ms incident had no internal timings.
+
+The updated runtime skips unnecessary comparisons of injected code and clears up to eight unused Firefox worlds together after unregistering the entire module. Cleanup finishes before verification or rollback. The manager shows **Pausing…** immediately and uses the verified switch response. It refreshes on error and still listens for independent changes.
+
+In two traced runs with the final code, all 24 normal trials met the original three-second deadline. The slowest took 1,907 ms, including 1,845 ms in Firefox's removal call. The previous runtime failed the deadline on the first trial of the last comparison run. The preceding comparison with an intermediate build had a lower two-script median and a higher 16-script median. The timings varied too much to establish a consistent speedup.
+
+With tracing off, all 12 normal trials passed. Median confirmation took 39.9 ms for two enabled scripts and 215.4 ms for 16. The maximum was 637.2 ms. A manager click with 16 scripts showed **Pausing…** in 1 ms and confirmed **Off** in 82 ms. The original Firefox API suite passed 172 checks with a 16.6 ms disable and a 2.1 ms disconnect.
+
+A separate loopback tab ran a 3.4-second task. The manager showed **Pausing…** in 2 ms. The request closed within 49 ms of starting the click and the switch confirmed **Off** after 3.81 seconds. Firefox can still exceed three seconds when a tab or storage is slow. No success timeout replaces native confirmation.
+
+The broader userscript suites used fresh profiles and local pages with `--skip-desktop`. Interactive desktop prompts were excluded. The [cancellation tests](../tests/userscripts-cancellation-browser.cjs) held removal open and simulated a failed save in disposable extension copies. All three managers reported the error and restored an active, usable switch. The timings below are from the broader runs.
+
+| Browser | Broader checks | Cancellation checks | Disable | Server disconnect |
+| --- | ---: | ---: | ---: | ---: |
+| Firefox 162 | 563 | 90 | 66.5 ms | 9.6 ms |
+| Chrome 159 | 638 | 91 | 13.7 ms | 2.7 ms |
+| Edge 159 | 638 | 91 | 16.3 ms | 3.3 ms |
+
+The first Edge run timed out in `Runtime.evaluate` while enabling a public suffix matching fixture. Its cause is unknown. All 139 matching checks and the full suite passed on rerun without changing the timeouts. All 917 Node tests passed with no skips.
+
+## Userscript compatibility — 16 December 2026
+
+The [extended API checks](../tests/userscripts-api-browser.cjs) exercised tab opening, tab audio, clipboard callbacks, notification completion and timeouts, local Blob and File inputs, streamed responses and partial text, browsing contexts and disclosures, and GM metadata. All 914 Node tests passed. No manifest permissions were added.
+
+| Browser | API checks | Cancellation checks | Broader userscript checks | Disable | Server disconnect |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chrome 159 | 39 | 89 | 638 | 8.9 ms | 1.8 ms |
+| Edge 159 | 39 | 89 | 638 | 9.8 ms | 1.9 ms |
+| Firefox 162 | 36 | 88 | 563 | 14.4 ms | 2.0 ms |
+
+The 2,219 checks used real browsers with fresh profiles and local pages. Chrome Incognito and Edge InPrivate ran only the script allowed there. Each of two Firefox containers ran only its matching script. One was also tested successfully after cookie access was removed. Firefox private windows were not tested. Each browser rejected page-world audio access, muted and unmuted the test tab, blocked the test ad, saved the expected bytes and received part of a response while the server held the rest. Cancelling the reader closed the connection.
+
+The API test copies pre-granted optional desktop helper permissions and intercepted clipboard writes. The broader runs used `--skip-desktop`. System clipboard changes and interactive desktop prompts were excluded. The [cancellation fixtures](../tests/userscripts-cancellation-browser.cjs) delayed page checks and unregister operations and simulated a failed save. The six userscript files checked in each final browser run matched the local preview packages byte for byte.
+
+The timings above are individual observations from the broader runs. One separate Firefox API run took 4,285 ms to confirm Disable despite cancelling HTTP in 1.9 ms. The exact cause remains unconfirmed. A traced rerun took 16.4 ms and eight more internal disable operations took 12–167 ms. The original suite passed in a fresh profile with a 17.8 ms disable and its original three-second limit. Two Firefox UI runs stopped while trying to click Prepare dependencies or obtain optional helper access. A controlled scroll reproduced the first failure. The shared test helper now focuses the manager, checks the target again after scrolling and confirms the trusted click. The forced-scroll test and the broader suites passed on rerun.
+
+### Page-load comparison
+
+The [load harness](../tests/userscripts-load-browser.cjs) swapped only the userscript modules between the previous local build and this build. Both profiles kept the same ad, community and tracker rules enabled. Each pair alternated which profile navigated first. Each run discarded four warmups per size and profile, then measured 24 visits per size and profile using Navigation Timing’s `loadEventEnd`. Only the 600-article page ran a script. It added a style and checked that the HTTP API was available, without starting a request.
+
+The first comparisons used separate runs, which produced large variations including slower Firefox samples. A preliminary alternating run on an intermediate revision had a lower matching-page median in all three browsers, with some higher 90th percentiles. The table uses only the final revision. It includes both profile startup orders, 96 samples per size and build for Chrome and Edge, and 48 for Firefox. That is 1,440 measured page loads. The two extra Chromium comparisons followed variable results when startup order changed.
+
+| Browser | Articles | Median before → after | 90th percentile before → after |
+| --- | ---: | ---: | ---: |
+| Chrome | 12 | 39.5 → 40.1 ms | 51.9 → 64.5 ms |
+| Chrome | 600 | 78.0 → 81.5 ms | 93.0 → 94.4 ms |
+| Chrome | 2200 | 154.8 → 157.9 ms | 170.0 → 171.9 ms |
+| Edge | 12 | 46.3 → 46.1 ms | 75.8 → 69.7 ms |
+| Edge | 600 | 92.2 → 91.0 ms | 105.4 → 104.5 ms |
+| Edge | 2200 | 155.0 → 157.9 ms | 181.1 → 184.8 ms |
+| Firefox | 12 | 22.0 → 22.0 ms | 43.0 → 49.0 ms |
+| Firefox | 600 | 97.5 → 98.0 ms | 104.0 → 105.0 ms |
+| Firefox | 2200 | 116.0 → 116.5 ms | 124.0 → 127.0 ms |
+
+Chrome’s matching page was slower with whichever profile launched first in each of the four comparisons. The updated build’s matching-page median ranged from 7.8 ms faster to 14.5 ms slower across those runs. Two additional Chrome comparisons used identical copies of the updated code. The first profile was 2.6 ms faster on the matching page in one and 3.9 ms slower in the other. These 288 control loads are excluded from the table.
+
+The largest increase in the 90th percentile was 12.6 ms on Chrome’s small unmatched page. The results do not isolate a consistent slowdown attributable to the new code. The benchmark excludes live websites and the time a script spends waiting for a remote response or for an optional `@run-in` context check.
+
+## Userscript aborts and script replacements — 15 December 2026
+
+The expanded [cancellation suite](../tests/userscripts-cancellation-browser.cjs) held the browser's page check open and filled all eight pending slots in both isolated and page scripts. In each browser, all 16 aborted calls settled once and none reached the loopback server. Six more calls stopped before dispatch during pauses or deletion. Seven transfers already on the server disconnected before native script removal finished, including an HTTP request and a download for each of Save and Apply Update. Only the intended download after rollback wrote a file, with the expected bytes.
+
+| Browser | Cancellation checks passed | Broader userscript checks passed | Module disable | Server saw disconnect |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome 159 | 89 | 638 | 20.2 ms | 4.1 ms |
+| Edge 159 | 89 | 638 | 18.7 ms | 3.5 ms |
+| Firefox 162 | 88 | 554 | 983.8 ms | 6.5 ms |
+
+The timings are single observations from the broader suites. The first Edge run timed out waiting for the fresh download after rollback. Two reruns passed with the same deadline. Each recorded one request and five saved bytes. The cause of the timeout is unknown.
+
+All 907 Node tests passed, including failed saves, failed updates and automatic replacement. The browser runs used disposable profiles. The focused copies pre-granted downloads, delayed page checks and unregister operations, and simulated a storage failure. The broader runs used `--skip-desktop` to exclude interactive permission prompts. The userscript runtime, actions, core, network and page bridge matched the preview ZIPs in all six passing runs.
+
+## Userscript request and download cancellation — 15 December 2026
+
+The [cancellation suite](../tests/userscripts-cancellation-browser.cjs) ran in installed browsers with fresh profiles and a loopback server. Each browser stopped three active transfers before native unregister completed. Six pending, queued or mid-pause calls never reached the server. A second script finished normally during a targeted disable. After a simulated failed save, fresh HTTP and download calls succeeded. Only the intended file appeared in the browser's download history and on disk, with the expected bytes.
+
+| Browser | Cancellation checks passed | Broader userscript checks passed | Module disable | Server saw disconnect |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome 159 | 48 | 638 | 10.2 ms | 1.8 ms |
+| Edge 159 | 48 | 638 | 10.7 ms | 2.2 ms |
+| Firefox 162 | 47 | 554 | 20.8 ms | 4.1 ms |
+
+The focused test copy grants download access at install time, delays frame and unregister operations and fails one storage write. The broader suites used `--skip-desktop` and provided the timings above. Interactive helper prompts were excluded. Firefox ran alongside the Node suite, which passed all 896 tests. The userscript runtime, actions, core and network files matched the local preview ZIPs in all six runs.
+
+## Userscript disable timing — 15 December 2026
+
+The earlier 3,417 ms sample below recorded only the end-to-end duration. It did not recur, so its exact breakdown is unknown. The old fixture started timing when a script created a promise. In eight instrumented Firefox trials with that signal, the HTTP requests were still awaiting authorization when Disable arrived, and all eight started afterward. Separate trials with confirmed transfers showed cancellation waiting on native script removal. In one intermediate run Firefox spent 510 ms unregistering scripts during a 540 ms disable.
+
+Under concurrent Node load, a disposable Firefox 162 profile ran 16 instrumented trials on the fix. None of the eight pending starts reached the loopback server. All eight confirmed transfers closed in 2–3 ms, before the server sent a response. Disable took 18–36 ms across those trials. These timings describe this machine and fixture.
+
+The standard headless Firefox suite ran alongside 886 passing Node tests. The browser suites used disposable profiles, local fixtures and `--skip-desktop`, which excludes interactive desktop prompts. Each browser loaded the same userscript runtime as its corresponding local ZIP. The original 3-second limit remains in place.
+
+| Browser | Checks passed | Disable, end to end | Manager round trip | Server saw disconnect |
+| --- | ---: | ---: | ---: | ---: |
+| Firefox 162 | 554 | 15.0 ms | 14.0 ms | 1.6 ms |
+| Chrome 159 | 638 | 11.9 ms | 11.0 ms | 2.7 ms |
+| Edge 159 | 638 | 10.9 ms | 9.9 ms | 2.3 ms |
+
+The new tests also cover stalled page checks, a stalled unregister operation, failed settings writes, no automatic replay and the ability to make a fresh request after rollback.
+
+## Firefox page unloading — 15 December 2026
+
+In Firefox 162 on Windows, twelve frames that removed themselves during startup produced 24 late replies, one each for website theme and cosmetic filtering per frame. After the initial fix, navigating away from the picker and removing an embedded Rules view during refresh exposed three more late replies. The final build passed all 14 checks in `node tests/userscripts-firefox.cjs firefox --lifecycle-only` with zero extension errors. The live frame kept its theme and ad protection, and navigation revoked the picker session.
+
+Firefox passed 866 blocker and UI checks, 552 userscript checks with `--skip-desktop` and 14 packaged extension checks with `--listed`. The browser tests now count dropped replies as failures. The separate Firefox runs for navigation (77), backup (42), network logging (46), MCP (104) and combined userscript and MCP coverage (755) also passed. These suites overlap.
+
+One run alongside the Node suite took 3,417 ms to disable userscripts during a slow HTTP request. Separate runs took 114 ms, 42 ms and 25 ms against the unchanged 3,000 ms limit. The final Node run passed 882 tests. Chrome passed 878 blocker and UI checks, and Edge passed 24 packaged extension checks. The browsers used local fixtures and disposable profiles and excluded interactive desktop prompts.
+
+## Seven community lists — 15 December 2026
+
+The seven-list build contains 22,084 browser network rules and 7,456 scriptlet records. Expanding grouped domains and comparing each condition, action and priority against the three-list build gave 131,498 distinct entries. All 70,465 previous entries remained. Every additional entry was a block. Core ads, trackers and reported-threat rules stayed byte-identical. The [conversion notes](../lists/README.md) explain the supported subset, skipped exceptions and three omitted public filters.
+
+The browser fixtures exercised a Badware navigation and script using the browser’s rule matcher without contacting the listed host. A site reset removed the inherited dynamic block while the ad and reported-threat rules still matched. Prompt checks shared one label read. A broad sibling rule waited for its ID, hid only following siblings and restored them on pause and ID removal.
+
+All 871 Node tests, 710 PowerShell assertions and 32 offline Python tests passed. The main browser suites passed 878 checks in Chrome 159, 878 in Edge 159 and 866 in Firefox 162. All three browsers passed 40 document-start scriptlet checks apiece. Signed list updates passed 32 checks each in Chrome and Edge and 30 in Firefox. The separate Chrome YouTube fixture passed 40 checks. The local hook used test publishers and temporary keys for its refresh tests. No push was made.
+
+### Page-load comparison
+
+[The offline harness](../tests/page-load-browser.cjs) compared the previous three-list build with this seven-list build in Chrome 159. Each of eight pairs of fresh profiles alternated which build loaded first. Each profile ran four warmups and 24 measured navigations per size. The 1,152 measured loads used the default ad, tracker and community rulesets. Each article contained a link, text and a button. The small page loaded one local script and the other two loaded 16 each.
+
+| Articles | Previous median | New median | Previous 90th percentile | New 90th percentile |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 56.15 ms | 53.85 ms | 100.31 ms | 114.24 ms |
+| 600 | 74.30 ms | 76.65 ms | 187.97 ms | 196.14 ms |
+| 2,200 | 183.95 ms | 191.55 ms | 362.11 ms | 431.77 ms |
+
+These are pooled Navigation Timing measurements through the end of the load event. Both builds slowed substantially in two runs. All runs are included. Taking the difference for each pair of navigations first, the median increases were 1.35, 1.05 and 6.20 ms. Slower loads increased across all sizes. The results do not establish speed parity. Live browsing, video startup and optional dynamic rules were outside this timing test.
+
+The separate browser-launch and fresh unpacked installation timer was noisy. The median went from 1.84 s to 1.36 s and the slowest observed startup went from 2.55 s to 12.21 s. This measurement includes installing and indexing the unpacked rules in a new profile. It does not measure restarting an existing installation.
+
 ## Local LLM translation and userscripts — 14 December 2026
 
 Before the fix, a passive listener in the source document received one connection when **Translate page once** ran in Chrome 159. After the fix, a messaging-enabled userscript in Chrome 159 and Edge 159 received the empty control connection on each test document and zero Translator connections. The tests covered a single pass, private page, selection, A to B and opt-in automatic translation. Closing the private tab while picking a range stopped the picker without sending a model request.

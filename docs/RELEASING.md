@@ -1,6 +1,6 @@
 # Releasing Module Engine
 
-Packaging runs offline. Before pushing, the maintainer’s hook checks the Proofpoint and Volexity report indexes, both EasyList sources and the official uBlock filters. The packaging script reads the resulting committed files.
+Packaging runs offline. Before pushing, the maintainer’s hook checks the Proofpoint and Volexity report indexes, EasyList, EasyList China, EasyPrivacy and four uBlock lists (main, Privacy, Badware risks and Quick fixes). The packaging script reads the resulting committed files. Ship a new extension version for the seven-list catalog. Older three-list builds reject an incompatible feed and keep their previously verified rules.
 
 [Development](DEVELOPMENT.md) · [Verification](VERIFICATION.md) · [README](../README.md)
 

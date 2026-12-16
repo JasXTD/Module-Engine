@@ -38,13 +38,27 @@
           <label><input type="checkbox" id="shareLogs" checked> Recent activity and captured userscript errors</label>
           <label><input type="checkbox" id="shareNetwork" aria-describedby="networkHelp"> Captured network request metadata</label>
           <label><input type="checkbox" id="shareChanges" aria-describedby="changesHelp"> Propose script changes for my review</label>
+          <label><input type="checkbox" id="shareHandlers" aria-describedby="handlersHelp" autocomplete="off"> Allow named script calls after selecting a document</label>
         </fieldset>
         <p id="networkHelp" class="muted">Network sharing is optional. <a href="../network/network.html">Open Network</a> and start capture there; MCP stays connected while you switch sections. The agent can only read existing metadata; it cannot start, stop or clear capture. Headers and bodies are omitted, but URL paths may contain private information.</p>
         <p id="changesHelp" class="muted">Change proposals are optional and need a server started with <code>--allow-changes</code>. Each one appears below for your review. Nothing is saved until you apply it, and an applied script stays off unless you choose Apply &amp; enable. The agent cannot delete scripts or decide for you.</p>
-        <p class="muted">Source and error messages can contain private text. Cookie jars, saved GM values and page content are outside this connection’s access. Agents cannot run code or change settings.</p>
+        <p id="handlersHelp" class="muted">Named calls require <code>--allow-handlers</code> and a separate selection below. An approved script can act with its grants and share private page data. Only share a script you trust.</p>
+        <p class="muted">Source and error messages can contain private text. The agent has no direct access to cookies or saved GM values.</p>
         <div class="actions"><button id="connect" class="primary" type="submit">Connect</button><button id="disconnect" type="button" disabled>Disconnect</button></div>
       </form>
       <p id="sessionDetail" class="muted"></p>
+    </section>
+    <section class="card" id="handlersCard" aria-labelledby="handlersHeading" hidden>
+      <h2 id="handlersHeading">Named script calls</h2>
+      <p>Allow all listed handlers for one current document until you stop sharing, disconnect or the document closes. Calls may change the page or send data. Stopping sharing cannot undo a call already started.</p>
+      <label for="handlerChoice">Script and site</label>
+      <select id="handlerChoice"></select>
+      <p id="handlerSummary" role="status"></p>
+      <div class="actions">
+        <button type="button" id="refreshHandlers">Refresh</button>
+        <button type="button" id="allowHandlers" disabled>Allow selected script</button>
+        <button type="button" id="stopHandlers" disabled>Stop sharing</button>
+      </div>
     </section>
     <section id="proposalsCard" class="card" aria-labelledby="proposalsHeading" hidden>
       <div class="toolbar"><h2 id="proposalsHeading">Pending changes</h2><span id="proposalCount" class="muted">None waiting</span></div>
@@ -53,7 +67,7 @@
       <h3 id="decisionsHeading" hidden>Decided this session</h3>
       <ol id="decisions" aria-live="polite"></ol>
     </section>
-    <section class="card" aria-labelledby="readsHeading"><div class="toolbar"><h2 id="readsHeading">Recent agent reads</h2><span id="readCount" class="muted">0 reads</span></div><p id="emptyReads" class="muted">Approved reads will appear here. Request contents are not saved.</p><ol id="reads" aria-live="polite"></ol></section>
+    <section class="card" aria-labelledby="readsHeading"><div class="toolbar"><h2 id="readsHeading">Recent agent requests</h2><span id="readCount" class="muted">0 requests</span></div><p id="emptyReads" class="muted">The tool name and outcome appear here. This history omits request contents.</p><ol id="reads" aria-live="polite"></ol></section>
     <details class="card"><summary>Setup and capture limits</summary>
       <p>Use the default local stdio connection, or the optional authenticated localhost HTTP connection. Both require the same browser approval above. No package installation is needed. See <a href="../../../docs/MCP.md">the setup guide</a> for commands and client configuration.</p>
       <p>Captured userscript errors include wrapper exceptions, top-level-await rejections and errors reported by managed GM callbacks in native messaging worlds, including page scripts using the GM bridge. Connect before reproducing the error. Ordinary page-console messages, raw scripts and unrelated asynchronous errors still require browser developer tools.</p>

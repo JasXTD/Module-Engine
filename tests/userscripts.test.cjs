@@ -20,6 +20,7 @@ function harness(initial, options = {}) {
   const state = { data: initial ? clone(initial) : {}, scripts: [], worlds: [], faults: {}, granted: options.granted ?? true, apiOn: true, hooks: {}, writes: 0 };
   state.tabs = new Map([[7, { id: 7, windowId: 2, index: 3 }], [8, { id: 8, windowId: 2, index: 4 }]]);
   state.frames = new Map();
+  state.session = options.session || {};
   state.createdTabs = []; state.removedTabs = []; state.nextTab = 100;
   state.helperPermissions = new Set(options.helperPermissions ?? ['clipboardWrite', 'offscreen', 'notifications', 'downloads']);
   state.copies = []; state.notifications = new Map(); state.downloads = new Map(); state.nextDownload = 1; state.downloadCancels = [];
@@ -76,7 +77,10 @@ function harness(initial, options = {}) {
       async remove(id) { fault('tabRemove'); if (!state.tabs.delete(id)) throw new Error('No tab'); state.removedTabs.push(id); state.hooks.tabRemoved?.(id); }
     },
     permissions: { contains: async ({ permissions }) => permissions.every(permission => permission === 'userScripts' ? state.granted : state.helperPermissions.has(permission)), onAdded: event('added'), onRemoved: event('removed') },
-    storage: { local: {
+    storage: { session: {
+      async get(key) { fault('sessionRead'); return { [key]: clone(state.session[key]) }; },
+      async set(patch) { fault('sessionWrite'); Object.assign(state.session, clone(patch)); }
+    }, local: {
       // Chromium returns object keys sorted, including nested values.
       async get() { fault('read'); return options.insertionOrderStorage ? clone(state.data) : sortedKeys(clone(state.data)); },
       async set(patch) { fault('save'); Object.assign(state.data, clone(patch)); state.writes++; fault('afterSave'); }
@@ -138,14 +142,15 @@ function harness(initial, options = {}) {
         ports.push(client); queueMicrotask(() => state.hooks.connect(native)); return client;
       }
     };
-    const context = vm.createContext({ URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData, atob, btoa, setTimeout, clearTimeout, queueMicrotask,
+    const context = vm.createContext({ URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData, ReadableStream, atob, btoa, setTimeout, clearTimeout, queueMicrotask,
+      EventTarget, Event, postMessage() {},
       console: { error: (...args) => errors.push(args.map(String).join(' ')) }, chrome: { runtime }, location: { href: from.url },
       addEventListener: (name, callback) => { const list = events.get(name) || []; list.push(callback); events.set(name, list); },
       removeEventListener: (name, callback) => { const list = events.get(name) || []; if (list.includes(callback)) list.splice(list.indexOf(callback), 1); },
       MouseEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } },
       document: { body: {}, documentElement: {} }, ...extra.globals });
     const record = state.data.userscriptManager.scripts.find(item => item.id === id);
-    inject(core.registration(record), context);
+    inject(extra.registration ?? core.registration(record), context);
     return { context, run: code => vm.runInContext(code, context), errors, ports, messages, from,
       event: (name, event = {}) => { for (const callback of events.get(name) || []) callback({ isTrusted: true, ...event }); } };
   }
@@ -156,6 +161,239 @@ const eventually = async predicate => {
   assert.fail('Condition did not become true.');
 };
 const json = value => JSON.parse(JSON.stringify(value));
+const tabDataGrants = ['GM.getTab', 'GM.getTabs', 'GM.saveTab', 'GM_getTab', 'GM_getTabs', 'GM_saveTab'].map(name => '// @grant ' + name + '\n').join('');
+const tabDataBody = 'globalThis.helpers = { GM, GM_getTab, GM_getTabs, GM_saveTab };';
+test('context and disclosure changes preserve review and never auto-expand scope', () => {
+  const restricted = source('Context', '// @run-in normal-tabs\n// @antifeature ads Help fund development\n');
+  const meta = core.parse(restricted);
+  assert.deepEqual(meta.runIn, ['normal-tabs']);
+  assert.ok(meta.warnings.some(item => item.includes('Help fund development')));
+  assert.ok(core.accessChange(restricted, source('Context')).some(s => /contexts/.test(s)));
+  assert.ok(core.accessChange(restricted, restricted.replace('ads', 'tracking')).some(s => /antifeature/.test(s)));
+  assert.ok(core.accessChange(restricted, restricted.replace('normal-tabs', 'incognito-tabs')).length);
+  assert.deepEqual(core.accessChange(restricted, restricted + '\n// update'), []);
+  for (const directive of ['run-in container-id-0', 'run-in container-id-2147483648', 'run-in normal-tabs,incognito-tabs',
+    'antifeature:en', 'run-in normal-tabs\n// @unwrap\n// @inject-into page']) {
+    assert.throws(() => core.parse(source('Scopes', '// @' + directive + '\n')), /@run-in|@antifeature/);
+  }
+  const localized = core.parse(source('Local', '// @antifeature:de tracking Text\n'));
+  assert.deepEqual(localized.antifeatures, ['tracking:de Text']);
+});
+
+test('run-in loaders withhold author code until the browser verifies the exact document and browsing context', async () => {
+  const h = harness(undefined, { firefox: true }), executed = [];
+  h.api.userScripts.execute = async details => { executed.push(details); return []; };
+  const script = await h.enable(await h.save('Scope gate',
+    '// @run-in container-id-2\n// @run-in incognito-tabs\n// @grant GM.setValue\n', 'globalThis.authorMarker = 123;'));
+  const loader = h.state.scripts[0];
+  assert.doesNotMatch(JSON.stringify(loader.js), /authorMarker/);
+  const from = (store, incognito = false) => ({ ...h.sender(), documentId: crypto.randomUUID(),
+    tab: { id: 7, incognito, cookieStoreId: store } });
+  const denied = from('firefox-default');
+  for (const sender of [denied, from('firefox-container-1'), from(undefined), { ...denied, tab: { id: 7 } }])
+    assert.ok((await h.value(script.id, 'runIn', {}, sender)).ok);
+  assert.equal(executed.length, 0);
+  assert.equal((await h.value(script.id, 'set', { key: 'bad', value: 1 }, denied)).ok, false);
+  const missing = from('firefox-container-2'); delete missing.documentId;
+  assert.equal((await h.value(script.id, 'runIn', {}, missing)).ok, false);
+  for (const sender of [from('firefox-container-2'), from('firefox-private', true)]) {
+    const reply = await h.value(script.id, 'runIn', { tabId: 99 }, sender);
+    assert.ok(reply.ok, reply.error);
+    const run = executed.at(-1);
+    assert.deepEqual(run.target, { tabId: 7, documentIds: [sender.documentId] });
+    assert.equal(run.worldId, loader.worldId);
+    assert.match(run.js.at(-1).code, /authorMarker/);
+  }
+  assert.equal(executed.length, 2);
+});
+
+test('audio stays in the isolated top frame, respects user mutes and sanitizes state changes', async () => {
+  assert.throws(() => core.parse(source('Audio', '// @grant GM.audio\n// @inject-into auto\n')), /isolated/);
+  assert.throws(() => core.parse(source('Audio', '// @grant GM_audio\n// @inject-into page\n')), /isolated/);
+  const h = harness(), tab = h.state.tabs.get(7);
+  Object.assign(tab, { url: h.sender().url, audible: false, mutedInfo: { muted: true, reason: 'user' } });
+  const writes = [];
+  h.api.tabs.update = async (id, options) => {
+    writes.push([id, options]);
+    tab.mutedInfo = { muted: options.muted, reason: 'extension', extensionId: 'test' };
+    h.state.hooks.tabUpdated(id, { mutedInfo: tab.mutedInfo }, tab);
+  };
+  const script = await h.enable(await h.save('Audio', '// @grant GM.audio\n// @grant GM_audio\n', 'globalThis.testAudio=GM.audio;globalThis.old=GM_audio;'));
+  const realm = h.realm(script.id);
+  await eventually(() => realm.context.testAudio);
+  const audio = realm.context.testAudio, events = [], listener = event => events.push(json(event));
+  assert.equal(realm.context.old, audio);
+  await assert.rejects(audio.setMute({ isMuted: false }), /another mute/);
+  await assert.rejects(audio.setMute({ isMuted: true, tabId: 8 }), /only isMuted/);
+  assert.equal(writes.length, 0);
+  tab.mutedInfo = { muted: false };
+  await audio.addStateChangeListener(listener);
+  h.state.hooks.tabUpdated(8, { audible: true }, { ...tab, id: 8 });
+  await audio.setMute({ isMuted: true });
+  assert.deepEqual(json(await audio.getState()), {isMuted:true,isAudible:false,muteReason:'extension'});
+  await new Promise((resolve, reject) => audio.setMute({isMuted:false}, e => e ? reject(new Error(e)) : resolve()));
+  await audio.removeStateChangeListener(listener);
+  h.state.hooks.tabUpdated(7, { audible:true }, tab);
+  assert.deepEqual(events, [{muted:'extension'}, {muted:false}]);
+  assert.deepEqual(writes, [[7,{muted:true}],[7,{muted:false}]]);
+  const child = h.realm(script.id, 7, {sender:{frameId:1}});
+  await eventually(() => child.context.testAudio);
+  await assert.rejects(child.context.testAudio.getState(), /top frame/);
+  const conn = realm.messages.find(m => m.type === 'ready').connectionId;
+  assert.equal((await h.value(script.id, 'audio', { method: 'set', isMuted:true, connectionId:conn },
+    { ...realm.from, documentId: crypto.randomUUID() })).ok, false);
+  assert.equal(writes.length, 2);
+});
+
+test('tab helpers support callbacks, promises and worker restarts, with no durable or cross-script state', async () => {
+  const h = harness(), script = await h.enable(await h.save('Tabs', tabDataGrants, tabDataBody));
+  const other = await h.enable(await h.save('Other', tabDataGrants, tabDataBody));
+  const a = h.realm(script.id), b = h.realm(script.id, 8), { GM, GM_getTab, GM_saveTab, GM_getTabs } = a.context.helpers;
+  const before = clone(h.state.data);
+  assert.deepEqual(await GM.getTab(), {});
+  assert.deepEqual(await GM.getTabs(), {});
+  const data = { name: 'only-a', inner: [true] };
+  const saving = GM.saveTab(data); data.inner.push(false);
+  assert.equal(await saving, undefined);
+  const item = await new Promise(resolve => GM_getTab(resolve));
+  assert.deepEqual(item, { name: 'only-a', inner: [true] });
+  item.name = 'changed';
+  assert.equal((await GM.getTab()).name, 'only-a');
+  const callbackArgs = await new Promise(resolve => assert.equal(GM_saveTab(item, (...args) => resolve(args)), undefined));
+  assert.deepEqual(callbackArgs, []);
+  assert.deepEqual(await b.context.helpers.GM.getTab(), {});
+  await b.context.helpers.GM.saveTab({ count: 2 });
+  const all = { 7: item, 8: { count: 2 } };
+  assert.deepEqual(await new Promise(resolve => GM_getTabs(resolve)), all);
+  assert.deepEqual(await h.realm(other.id).context.helpers.GM.getTabs(), {});
+  assert.deepEqual(h.state.data, before);
+  assert.ok(!JSON.stringify(h.state.session).includes(before.userscriptManager.scripts[0].token));
+  assert.equal(a.ports.length, 0, 'tab helpers do not need long-lived ports');
+  const resumed = harness(h.state.data, { session: h.state.session }); await resumed.ready;
+  const same = resumed.realm(script.id).context.helpers.GM;
+  assert.deepEqual(await same.getTabs(), all);
+  await resumed.api.tabs.remove(8);
+  assert.deepEqual(await same.getTabs(), { 7: item });
+  await eventually(() => resumed.state.session.userscriptTabData.length === 1);
+  await resumed.command({ type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: false });
+  await assert.rejects(same.getTab(), /inactive|expired/);
+  await eventually(() => !resumed.state.session.userscriptTabData.length);
+});
+test('tab data denies missing grants, page bridges, unverified contexts and callers outside the live scope', async () => {
+  for (const mode of ['auto', 'page']) for (const grant of ['GM_getTab', 'GM.saveTab', 'GM.getTabs'])
+    assert.throws(() => core.parse(source('Bridge', '// @inject-into ' + mode + '\n// @grant ' + grant + '\n')), /isolated/);
+  const h = harness(undefined, { firefox: true }), script = await h.enable(await h.save('Tabs', tabDataGrants, tabDataBody));
+  const tab = (id, incognito, cookieStoreId) => h.realm(script.id, id, { sender: { tab: { id, incognito, cookieStoreId } } }).context.helpers.GM;
+  const regular = tab(7, false, 'firefox-default');
+  await regular.saveTab({ regular: true });
+  assert.deepEqual(await tab(8, false, 'firefox-container-1').getTabs(), {});
+  assert.deepEqual(await tab(8, true, 'firefox-default').getTabs(), {});
+  await assert.rejects(tab(8, false).getTabs(), /context/);
+  await assert.rejects(tab(8, undefined, 'firefox-default').getTab(), /context/);
+  const limited = await h.enable(await h.save('Limited', '// @grant GM.saveTab\n', tabDataBody));
+  const writer = h.realm(limited.id).context.helpers;
+  assert.equal(writer.GM.getTabs, undefined); assert.equal(writer.GM_saveTab, undefined);
+  assert.equal((await h.value(limited.id, 'getTabs')).ok, false);
+  assert.equal((await h.value(limited.id, 'getTab')).ok, false);
+  assert.equal((await h.value(script.id, 'saveTab', { tabId: 8, value: { own: true } })).ok, true);
+  assert.deepEqual(await regular.getTabs(), { 7: { own: true } });
+  h.state.frames.set('7:0', { url: 'https://other.test/' });
+  await assert.rejects(regular.getTab(), /scope|allowed|match|changed/);
+});
+test('tab writes reject invalid data and failed saves leave the last good record intact', async () => {
+  const h = harness(), script = await h.enable(await h.save('Quota', tabDataGrants, tabDataBody));
+  const realm = h.realm(script.id), { GM, GM_getTabs, GM_saveTab } = realm.context.helpers;
+  assert.throws(() => GM_getTabs(), /callback/);
+  assert.throws(() => GM_saveTab({}, true), /callback/);
+  await assert.rejects(GM.saveTab([]), /plain object/);
+  await assert.rejects(GM.saveTab({ x: Infinity }), /JSON-compatible/);
+  await assert.rejects(GM.saveTab({ x: '✓'.repeat(5500) }), /16 KiB/);
+  assert.equal((await h.value(script.id, 'saveTab', { value: ['bad'] })).ok, false);
+  await GM.saveTab({ good: true });
+  h.state.faults.sessionWrite = 1;
+  await assert.rejects(GM.saveTab({ bad: true }), /sessionWrite/);
+  assert.deepEqual(await GM.getTab(), { good: true });
+  realm.event('pagehide', { persisted: true });
+  await assert.rejects(GM.getTab(), /inactive/);
+  realm.event('pageshow', { persisted: true });
+  assert.deepEqual(await GM.getTab(), { good: true });
+  await h.host.setEnabled(false); await h.host.setEnabled(true);
+  assert.deepEqual(await h.realm(script.id).context.helpers.GM.getTab(), {});
+});
+test('closing a tab during its first save clears the pending write and unavailable session storage fails closed', async () => {
+  const h = harness(), script = await h.enable(await h.save('Close race', tabDataGrants, tabDataBody));
+  const store = h.api.storage.session, write = store.set;
+  let resume;
+  store.set = async patch => {
+    if (patch.userscriptTabData.length) await new Promise(resolve => { resume = resolve; });
+    await write(patch);
+  };
+  const saving = h.realm(script.id).context.helpers.GM.saveTab({ temporary: true });
+  await eventually(() => resume);
+  await h.api.tabs.remove(7);
+  resume(); await saving;
+  await eventually(() => h.state.session.userscriptTabData?.length === 0);
+  const next = h.realm(script.id, 8).context.helpers.GM;
+  delete h.api.storage.session;
+  await assert.rejects(next.getTabs(), /session storage/);
+  await assert.rejects(next.saveTab({ volatile: true }), /session storage/);
+  assert.deepEqual(h.state.data.userscriptManager.scripts[0].values, {});
+});
+test('tab storage enforces a cumulative script limit and replaces an existing entry within the limit', async () => {
+  const h = harness(), script = await h.enable(await h.save('Quota per script', tabDataGrants, tabDataBody));
+  const data = { text: 'x'.repeat(16000) };
+  for (let id = 7; id <= 15; id++) h.state.tabs.set(id, { id });
+  for (let id = 7; id < 15; id++) await h.realm(script.id, id).context.helpers.GM.saveTab(data);
+  const ninth = h.realm(script.id, 15).context.helpers.GM;
+  await assert.rejects(ninth.saveTab(data), /128 KiB/);
+  await h.realm(script.id).context.helpers.GM.saveTab({ small: true });
+  await ninth.saveTab(data);
+  assert.equal(Object.keys(await ninth.getTabs()).length, 9);
+});
+test('URL events deduplicate browser signals, resume after back-forward cache and require an explicit grant', async () => {
+  const h = harness(), script = await h.enable(await h.save('Routes', '// @grant window.onurlchange\n', ''));
+  const navigation = new EventTarget(), window = new EventTarget(), seen = [];
+  window.navigation = navigation;
+  const r = h.realm(script.id, 7, { globals: { window, Event } });
+  assert.equal(window.onurlchange, null); assert.equal(r.ports.length, 0);
+  window.onurlchange = e => seen.push([e.oldURL, e.newURL, e.url]);
+  const base = r.context.location.href;
+  r.context.location.href += '#one';
+  navigation.dispatchEvent(new Event('currententrychange'));
+  window.dispatchEvent(new Event('hashchange'));
+  assert.deepEqual(seen, [[base, base + '#one', base + '#one']]);
+  r.event('pagehide', { persisted: true }); r.context.location.href = base;
+  window.dispatchEvent(new Event('popstate')); assert.equal(seen.length, 1);
+  r.event('pageshow', { persisted: true });
+  window.dispatchEvent(new Event('popstate')); assert.equal(seen.length, 2);
+  r.event('pagehide'); r.context.location.href += '#last';
+  window.dispatchEvent(new Event('hashchange')); assert.equal(seen.length, 2);
+  const plain = await h.enable(await h.save('No event', '// @grant none\n', ''));
+  assert.equal(h.realm(plain.id).context.onurlchange, undefined);
+});
+test('logging and informational metadata stay local, sandbox changes require review', async () => {
+  const h = harness(), logs = [];
+  const metadata = '// @sandbox DOM\n// @grant GM_log\n// @grant GM.log\n// @website https://example.test/\n// @source https://example.test/source\n' +
+    '// @iconURL https://example.test/icon\n// @icon64URL local\n// @defaulticon local\n// @copyright Author\n';
+  const script = await h.enable(await h.save('Logger', metadata, 'GM_log(1, "hello"); GM.log(2); globalThis.info=GM.info;'));
+  const realm = h.realm(script.id, 7, { globals: { console: { log: (...args) => logs.push(args) } } });
+  assert.deepEqual(logs, [[1, 'hello'], [2]]);
+  assert.equal(h.state.worlds[0].messaging, false);
+  assert.equal(realm.context.info.script.copyright, 'Author');
+  assert.equal(realm.context.info.script.sandbox, 'DOM');
+  assert.equal(realm.context.info.script.source, 'https://example.test/source');
+  assert.equal(realm.context.info.injectInto, 'content');
+  for (const mode of ['JavaScript', 'raw']) {
+    const page = source('World', '// @sandbox ' + mode + '\n');
+    assert.equal(core.parse(page).world, 'MAIN');
+    assert.ok(core.accessChange(source('World'), page).length);
+    assert.throws(() => core.parse(source('World', '// @sandbox ' + mode + '\n// @grant GM.setValue\n')), /explicit/);
+  }
+  assert.throws(() => core.parse(source('World', '// @sandbox DOM\n// @inject-into page\n')), /Conflicting/);
+  assert.throws(() => core.parse(source('World', '// @sandbox unknown\n')), /@sandbox/);
+  assert.throws(() => core.parse(source('World', '// @run-in unknown-tabs\n')), /@run-in/);
+  assert.deepEqual(core.parse(source('World', '// @run-in normal-tabs\n')).runIn, ['normal-tabs']);
+});
 test('debug inspection detects drift without repairing registrations or writing storage', async () => {
   const h = harness(), s = await h.enable(await h.save('Inspect', '// @grant GM.getValue\n'));
   h.state.scripts = []; const writes = h.state.writes, stored = clone(h.state.data);
@@ -512,6 +750,70 @@ test('tags normalize old libraries and keep local organization separate from aut
   const saved = await h.command({ type: 'US_SAVE', id: script.id, revision: script.revision, source: script.source + '\n// update' });
   assert.deepEqual(saved.scripts[0].tags, script.tags);
 });
+test('appending and removing a page script never unregisters or re-adds the live marker', async () => {
+  const h = harness(), native = h.api.userScripts;
+  const first = await h.enable(await h.save('Marker', '// @grant GM.getValue\n'));
+  const marker = clone(h.state.scripts[0]);
+  const second = await h.save('Suffix page', '// @match http://matching.example.tld:8765/matching/suffix*\n// @grant none\n// @inject-into page\n');
+  const register = native.register, unregister = native.unregister, calls = [];
+  native.register = scripts => { calls.push(['add', ...scripts.map(s => s.id)]); return register(scripts); };
+  native.unregister = args => { calls.push(['remove', ...args.ids]); return unregister(args); };
+  const result = await h.command({ type: 'US_ENABLE', id: second.id, revision: second.revision, enabled: true });
+  const pair = h.state.scripts.slice(1).map(s => s.id);
+  assert.equal(pair.length, 2, 'the guard and page runner stay together');
+  assert.deepEqual(calls, [['add', ...pair]]);
+  assert.deepEqual(h.state.scripts[0], marker);
+  assert.equal((await h.value(first.id, 'get', { key: 'live' })).ok, true);
+  const active = result.scripts.find(s => s.id === second.id);
+  await h.command({ type: 'US_DELETE', id: second.id, revision: active.revision });
+  assert.deepEqual(calls, [['add', ...pair], ['remove', ...pair]]);
+  assert.deepEqual(h.state.scripts, [marker]);
+});
+
+test('a partial native page registration is rebuilt as a complete pair', async () => {
+  const h = harness();
+  await h.enable(await h.save('Guarded page', '// @match http://matching.example.tld:8765/matching/suffix*\n// @grant none\n// @inject-into page\n'));
+  const pair = clone(h.state.scripts);
+  assert.equal(pair.length, 2);
+  h.state.scripts.pop();
+  const native = h.api.userScripts, unregister = native.unregister, removed = [];
+  native.unregister = args => { removed.push(...args.ids); return unregister(args); };
+  assert.equal((await h.command({ type: 'US_LIST' })).active, true);
+  assert.deepEqual(removed, [pair[0].id]);
+  assert.deepEqual(h.state.scripts, pair);
+});
+
+test('a failed append rolls back only new registrations and leaves the previous script usable', async () => {
+  const h = harness(), native = h.api.userScripts;
+  const first = await h.enable(await h.save('Keep', '// @grant GM.getValue\n'));
+  const second = await h.save('Failed append');
+  const before = clone({ data: h.state.data, scripts: h.state.scripts, worlds: h.state.worlds });
+  const unregister = native.unregister, removed = [];
+  native.unregister = args => { removed.push(...args.ids); return unregister(args); };
+  h.state.faults.afterSave = 1;
+  await assert.rejects(h.command({ type: 'US_ENABLE', id: second.id, revision: second.revision, enabled: true }), /not applied/);
+  assert.deepEqual(removed, [core.nativeId(second.id, 1)]);
+  assert.deepEqual({ data: h.state.data, scripts: h.state.scripts, worlds: h.state.worlds }, before);
+  assert.equal((await h.value(first.id, 'get', { key: 'live' })).ok, true);
+});
+
+test('appending after code or messaging drift rebuilds the affected registration', async () => {
+  for (const fault of ['code', 'world']) {
+    const h = harness();
+    await h.enable(await h.save('First', '// @grant GM.getValue\n'));
+    const second = await h.save('Second');
+    const script = clone(h.state.scripts[0]), world = clone(h.state.worlds[0]);
+    if (fault === 'code') h.state.scripts[0].js[0].code += '\n// stale';
+    else h.state.worlds[0].messaging = false;
+    const native = h.api.userScripts, unregister = native.unregister, removed = [];
+    native.unregister = args => { removed.push(...args.ids); return unregister(args); };
+    await h.command({ type: 'US_ENABLE', id: second.id, revision: second.revision, enabled: true });
+    assert.deepEqual(removed, [script.id], fault);
+    assert.deepEqual(h.state.scripts[0], script);
+    assert.deepEqual(h.state.worlds.find(w => w.worldId === world.worldId), world);
+  }
+});
+
 test('ordering survives restart, toggles and rollback while keeping stable script worlds and values', async () => {
   const h = harness(); const scripts = [];
   for (const name of ['one', 'two', 'three']) scripts.push(await h.enable(await h.save(name, '// @grant GM.setValue\n')));
@@ -570,6 +872,25 @@ async function installFixture(t, text = updateSource(), options = {}) {
   const check = () => h.command({ type: 'US_CHECK_UPDATE', id: current().id, revision: current().revision, requestId: crypto.randomUUID() });
   return { h, base, state, url, fetch, apply, current, check };
 }
+
+test('GM_info follows verified update preferences on new pages without exposing private links', async t => {
+  const f = await installFixture(t, updateSource('1.0', '// @connect self\n// @noframes\n', 'globalThis.details=GM_info;'));
+  const script = await f.h.enable(f.current());
+  // Read the installed registration, including the broker's policy snapshot.
+  const info = () => f.h.realm(script.id, 7, { registration: f.h.state.scripts[0] }).context.details;
+  assert.equal(info().scriptWillUpdate, true);
+  assert.equal(info().script.options.check_for_updates, true);
+  assert.equal(info().script.options.noframes, true);
+  assert.deepEqual(json(info().script.connects), ['self']);
+  assert.ok(!JSON.stringify(info()).includes(f.url));
+  await f.h.command({type:'US_UPDATE_SETTINGS', settings:{autoApply:false}});
+  assert.equal(info().scriptWillUpdate, false);
+  assert.equal(info().script.options.check_for_updates, true);
+  await f.h.command({type:'US_UPDATE_SETTINGS', settings:{autoCheck:false,autoApply:true}});
+  assert.equal(info().scriptWillUpdate, false);
+  assert.equal(info().script.options.check_for_updates, false);
+  assert.equal(f.state.hits.length, 1);
+});
 
 test('URL fetching is inert, cookie-free, redirect-free, bounded and validates source before review', async t => {
   const { base, state } = await loopback(t), h = harness(); await h.ready;
@@ -742,10 +1063,10 @@ test('responses that are not a direct userscript carry a code so an intercepted 
   state.sources = { '/usnet/redirect.user.js': { status: 302, headers: { Location: '/usnet/final.user.js' }, body: '' },
     '/usnet/page.user.js': { body: '<h1>File view</h1>', mime: 'text/html; charset=utf-8' },
     '/usnet/plain.user.js': { body: 'console.log("no metadata")' },
-    '/usnet/unsupported.user.js': { body: updateSource('1.0', '// @antifeature tracking\n') },
+    '/usnet/unsupported.user.js': { body: updateSource('1.0', '// @webRequest []\n') },
     '/usnet/missing.user.js': { body: '', status: 404 } };
   for (const [path, code, message] of [['/usnet/redirect.user.js', 'SOURCE_REDIRECT', /redirected/], ['/usnet/page.user.js', 'SOURCE_NOT_SCRIPT', /HTML/],
-    ['/usnet/plain.user.js', 'SOURCE_NOT_SCRIPT', /metadata block/], ['/usnet/unsupported.user.js', undefined, /Unsupported metadata @antifeature/],
+    ['/usnet/plain.user.js', 'SOURCE_NOT_SCRIPT', /metadata block/], ['/usnet/unsupported.user.js', undefined, /Unsupported metadata @webRequest/],
     ['/usnet/missing.user.js', undefined, /404/]]) {
     const error = await fetch(path).then(() => assert.fail(path + ' was accepted'), error => error);
     assert.match(error.message, message, path); assert.equal(error.code, code, path);
@@ -849,6 +1170,27 @@ test('clipboard legacy writes return void, modern writes confirm completion, pre
   assert.deepEqual(realm.errors, []);
 });
 
+test('clipboard info and callbacks complete once after success, and notification timeout cleans up', async () => {
+  const { h, api, realm } = await desktopRealm();
+  let done = 0, written = 0;
+  assert.equal(api.GM_setClipboard('one', {type:'text',mimetype:'text/plain'}, () => written++), undefined);
+  assert.equal(written, 0);
+  await api.GM.setClipboard('two', {type:'html'}, () => written++);
+  assert.equal(written, 2);
+  assert.deepEqual(h.state.copies.map(item => item.type), ['text/plain','text/html']);
+  await assert.rejects(api.GM.setClipboard('three', { type:'text', mimetype:'image/png' }), /Clipboard/);
+  h.state.faults.clipboard = 1;
+  await assert.rejects(api.GM.setClipboard('four', 'text', () => written++), /failure/);
+  assert.equal(written, 2);
+  for (const timeout of [-1, 1.5, 30001, NaN]) assert.throws(() => api.GM_notification({text:'x', timeout}), /timeout/);
+  const handle = api.GM_notification({text:'test', timeout:25}, () => done++);
+  await waitFor(() => done);
+  await handle.remove();
+  assert.equal(h.state.notifications.size, 0);
+  assert.equal(done, 1);
+  assert.deepEqual(realm.errors, []);
+});
+
 test('desktop actions require exact grants and native document-bound connections', async () => {
   const { h, script, realm, connectionId } = await desktopRealm();
   for (const details of [{ name: 'unsafe.exe' }, { name: 'regular.bin', conflictAction: 'overwrite' }]) {
@@ -865,19 +1207,106 @@ test('desktop actions require exact grants and native document-bound connections
   assert.equal(h.state.copies.length, 0);
 });
 
+test('unused browser hints and privileged clients stay out of an ordinary script startup', () => {
+  const record = { id: crypto.randomUUID(), token: 'a'.repeat(64), source: source('Ordinary', '// @grant none\n', 'globalThis.info = GM.info;') };
+  const registration = core.registration(record);
+  const code = registration.js.map(item => item.code).join('\n');
+  assert.doesNotMatch(code, /function scriptWindow|function scriptMcp|function scriptRequests/);
+  let reads = 0;
+  const context = vm.createContext({ URL, location: { href: 'https://example.test/' }, navigator: {
+    userAgent: 'Chrome/159.0.0.0',
+    get userAgentData() { reads++; return { platform: 'Windows', mobile: false, brands: [], getHighEntropyValues() { throw new Error('Unexpected high-entropy request'); } }; }
+  } });
+  inject(registration, context);
+  assert.equal(reads,0);
+  assert.equal(context.info.isIncognito,undefined);
+  assert.equal(context.info.platform.browserName,'chrome');
+  assert.equal(context.info.userAgentData.getHighEntropyValues,undefined);
+  assert.equal(context.info.userAgentData.platform,'Windows');
+});
+
+test('extra grants require isolated execution, reviewed upgrades and native permission', async () => {
+  const base = source('New grants', '// @grant GM.openInTab\n');
+  for (const grant of ['window.close', 'window.focus', 'window.postMessage', 'GM_openInTabIncognito', 'GM_infoContext', 'GM.mcp', 'GM_mcp']) {
+    const metadata = '// @grant GM.openInTab\n// @grant ' + grant + '\n';
+    assert.ok(core.accessChange(base, source('New grants', metadata)).length, grant);
+    for (const world of ['auto','page']) assert.throws(() => core.parse(source('New grants', metadata + '// @inject-into ' + world + '\n')), /isolated/);
+  }
+  assert.throws(() => core.parse(source('Private', '// @grant GM_openInTabIncognito\n')), /openInTab/);
+  for (const option of [{container:0},{insert:0},{setParent:true},{pinned:true}])
+    assert.throws(() => core.tabOptions('https://example.test', { incognito:true, ...option }), /Private/);
+  const h = harness(), script = await h.enable(await h.save('Same window', '// @grant GM.openInTab\n', 'globalThis.openTab=GM.openInTab;'));
+  const r = h.realm(script.id);
+  await eventually(() => r.messages.some(m => m.type === 'ready'));
+  assert.throws(() => r.context.openTab('/one', {incognito:true}), /grant/);
+  const { connectionId } = r.messages.find(m => m.type === 'ready');
+  const actions = ['window.close', 'window.focus', 'window.postMessage', 'mcpRegister', 'mcpReport', 'mcpResult'];
+  for (const operation of actions) assert.equal((await h.value(script.id, operation, { connectionId }, r.from)).ok, false);
+  assert.equal(h.state.createdTabs.length,0); assert.equal(h.state.removedTabs.length,0);
+});
+
+test('script messages stay inside the active origin, container and privacy boundary', async () => {
+  const h = harness(undefined,{firefox:true});
+  const script = await h.enable(await h.save('Messages','// @grant window.postMessage\n// @grant GM_infoContext\n// @match https://other.test/*\n',
+    'globalThis.ready=GM.info;addEventListener("tampermonkey:message",e=>globalThis.heard=e.data);'));
+  const a=h.realm(script.id), b=h.realm(script.id,8);
+  const privatePage=h.realm(script.id,9,{sender:{tab:{id:9,incognito:true,cookieStoreId:'firefox-private'}}});
+  const container=h.realm(script.id,10,{sender:{tab:{id:10,incognito:false,cookieStoreId:'firefox-container-2'}}});
+  const other=h.realm(script.id,11,{sender:{url:'https://other.test/'}});
+  await eventually(()=>[a,b,privatePage,container,other].every(r=>r.context.ready));
+  for (const r of [a,b,privatePage,container,other]) h.state.frames.get(r.from.tab.id+':0').documentId = r.from.documentId;
+  assert.equal(privatePage.context.ready.isIncognito,true);
+  assert.equal(container.context.ready.container.id,'2');
+  assert.throws(()=>a.run('postMessage("a".repeat(17000),"tampermonkey:*")'),/exceeds/);
+  a.run('postMessage({test:true},"tampermonkey:*")');
+  await eventually(()=>b.context.heard?.test);
+  for (const r of [a,privatePage,container,other]) assert.equal(r.context.heard,undefined);
+  const {route,connectionId}=b.messages.find(m=>m.type==='ready');
+  assert.ok(route && !route.includes(connectionId));
+  b.event('pagehide',{persisted:true});
+  assert.throws(()=>b.run('postMessage(1,"tampermonkey:self")'),/disconnected/);
+  a.run('postMessage(2,'+JSON.stringify(route)+')');
+  assert.deepEqual(json(b.context.heard),{test:true});
+});
+
+test('MCP refuses private frames and closes a pending call when the shared document is lost', async () => {
+  const h=harness();
+  const script=await h.enable(await h.save('Shared handler','// @grant GM.mcp\n',
+    'GM.mcp.register({wait:{handle(){globalThis.called=true;return new Promise(()=>{});}}}).then(()=>globalThis.ready=true,e=>globalThis.denied=e.message);'));
+  const privatePage=h.realm(script.id,9,{sender:{tab:{id:9,incognito:true}}});
+  const child=h.realm(script.id,10,{sender:{frameId:1}});
+  const r=h.realm(script.id);
+  await eventually(()=>privatePage.context.denied && child.context.denied && r.context.ready);
+  const choices=h.host.handlerChoices();
+  assert.equal(choices.length,1);
+  assert.throws(()=>h.host.shareHandlers('stale'),/select/);
+  const share=h.host.shareHandlers(choices[0].target);
+  await assert.rejects(share.read('module_engine_script_call',{name:'unknown'}),/Unknown/);
+  await assert.rejects(share.read('module_engine_script_call',{name:'wait',params:'['}),/JSON/);
+  const pending=share.read('module_engine_script_call',{name:'wait'});
+  await eventually(()=>r.context.called);
+  await assert.rejects(share.read('module_engine_script_call',{name:'wait'}),/running/);
+  r.event('pagehide');
+  assert.equal((await pending).ok,false);
+  await assert.rejects(share.read('module_engine_script_results',{}),/ended/);
+  assert.deepEqual(h.host.handlerChoices(),[]);
+});
+
 test('notification handles return synchronously, dispatch owned callbacks and remove exactly once', async () => {
   const { h, api, realm } = await desktopRealm(); let clicked = 0, done = 0;
   const handle = api.GM.notification({ text: 'fixture', title: 'Local', silent: true, onclick: () => clicked++, ondone: () => done++ });
-  assert.equal(handle.then, undefined);
+  assert.equal(typeof handle.then, 'function');
   await eventually(() => h.state.notifications.size === 1);
   const id = [...h.state.notifications.keys()][0];
   assert.equal(h.state.notifications.get(id).title, 'Desktop helpers · Local');
   h.state.hooks.notificationClicked('unrelated'); h.state.hooks.notificationClicked(id);
   await eventually(() => clicked === 1);
   const removal = handle.remove(); assert.equal(handle.remove(), removal); await removal;
+  assert.equal(await handle, true);
   h.state.hooks.notificationClosed(id, true); await handle.remove();
   assert.equal(done, 1); assert.equal(h.state.notifications.size, 0);
   const legacy = api.GM_notification('legacy', 'Title', undefined, () => { throw new Error('callback failure'); });
+  assert.equal(legacy.then, undefined);
   await eventually(() => h.state.notifications.size === 1);
   h.state.hooks.notificationClicked([...h.state.notifications.keys()][0]);
   await eventually(() => realm.errors.some(error => error.includes('callback failure')));
@@ -896,6 +1325,65 @@ test('notification tags replace only the same document and forged native IDs can
   assert.equal((await h.value(script.id, 'removeNotification', { actionId: [...h.state.notifications.keys()][0], connectionId }, realm.from)).ok, false);
   assert.equal(h.state.notifications.size, 2);
   await replacement.remove(); await other.remove();
+});
+
+test('only a native click can activate a fixed approved link or its sending tab, once and while live', async () => {
+  const { h, api, connectionId, script, realm } = await desktopRealm();
+  const updates = [];
+  h.api.tabs.update = async (id, patch) => updates.push([id, patch]);
+  const shown = async () => {
+    await eventually(() => h.state.notifications.size === 1);
+    return [...h.state.notifications.keys()][0];
+  };
+  assert.throws(() => api.GM.notification({ text: 'bad', highlight: 1 }), /boolean/);
+  const link = { text: 'Link', url: '/original' };
+  api.GM.notification(link);
+  link.url = '/changed';
+  const id = await shown();
+  assert.match(h.state.notifications.get(id).message, /^https:\/\/example\.test\n/);
+  const fake = { connectionId, actionId: '1', ticket: crypto.randomUUID(), prevented: false };
+  assert.equal((await h.value(script.id, 'notificationClick', fake, realm.from)).ok, false);
+  assert.equal(h.state.createdTabs.length, 0);
+  h.state.hooks.notificationClicked(id); h.state.hooks.notificationClicked(id);
+  h.state.hooks.notificationClosed(id, true);
+  await eventually(() => !h.state.notifications.size);
+  assert.deepEqual(h.state.createdTabs, [{ id:100, url:'https://example.test/original', active:true, pinned:false, windowId:2 }]);
+  const ticket = realm.messages.find(m => m.ticket).ticket;
+  assert.equal((await h.value(script.id, 'notificationClick', { ...fake, ticket }, realm.from)).ok, false);
+  let cancelled = false;
+  api.GM_notification({ text: 'Cancel', url: '/cancel', onclick(event) { event.preventDefault(); cancelled = event.defaultPrevented; } });
+  h.state.hooks.notificationClicked(await shown());
+  await eventually(() => cancelled && !h.state.notifications.size);
+  assert.equal(h.state.createdTabs.length, 1);
+  api.GM_notification({ highlight: true });
+  const highlight = await shown();
+  assert.equal(updates.length, 0);
+  h.state.hooks.notificationClicked(highlight);
+  await eventually(() => !h.state.notifications.size);
+  assert.deepEqual(updates, [[7, { active:true }]]);
+  for (const url of ['javascript:void(0)', 'file:///local', 'https://user@example.test/', 'https://outside.invalid/']) {
+    const result = await h.value(script.id, 'notification', { connectionId, actionId: '77', details: { text:'bad', url } }, realm.from);
+    assert.equal(result.ok, false);
+  }
+  api.GM_notification({ text:'revoked', url:'/late' });
+  const stale = await shown();
+  await h.host.setEnabled(false);
+  h.state.hooks.notificationClicked(stale);
+  assert.equal(h.state.createdTabs.length, 1);
+});
+
+test('disabling during a notification tab lookup releases the broker and cancels navigation', async () => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const { h, api } = await desktopRealm({ tabGet: () => { entered.resolve(); return release.promise; } });
+  api.GM_notification({text:'Link', url:'/pending'});
+  await eventually(() => h.state.notifications.size === 1);
+  h.state.hooks.notificationClicked([...h.state.notifications.keys()][0]);
+  await entered.promise;
+  try { await h.host.setEnabled(false); }
+  finally { release.resolve(); }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.state.createdTabs.length,0);
+  assert.equal(h.state.notifications.size,0);
 });
 
 test('Firefox notifications omit the unsupported native silent field', async () => {
@@ -981,11 +1469,14 @@ test('downloads preserve bytes and resolve only after the native save completes'
 
 test('downloads reject permission, scope, HTTP, redirect, oversized and filename failures before saving', async t => {
   const { base, state } = await loopback(t), { h, api } = await desktopRealm({ helperPermissions: [] });
-  await assert.rejects(api.GM.download(base + '/usnet/bytes.bin', 'denied.bin'), /Allow downloads/);
+  await assert.rejects(api.GM.download(base + '/usnet/bytes.bin', 'denied.bin'), error =>
+    error.error === 'not_permitted' && /Allow downloads/.test(error.details));
   assert.equal(state.hits.length, 0);
   h.state.helperPermissions.add('downloads'); h.state.hooks.added({ permissions: ['downloads'] });
   await assert.rejects(api.GM.download(base.replace('127.0.0.1', 'localhost') + '/usnet/bytes.bin', 'scope.bin'), /connect scope/);
   for (const endpoint of ['missing', 'redirect', 'oversize']) await assert.rejects(api.GM.download({ url: base + '/usnet/' + endpoint, name: endpoint + '.bin', redirect: 'error' }));
+  assert.throws(() => api.GM_download(base + '/usnet/bytes.bin', 'blocked.exe'),
+    error => error.error === 'not_whitelisted' && /filename/.test(error.details));
   assert.throws(() => api.GM_download(base + '/usnet/bytes.bin', '../escape.bin'), /filename/);
   assert.equal(h.state.downloads.size, 0);
 });
@@ -1007,7 +1498,8 @@ test('downloads pass collision policies to the native save and send Basic creden
 
 test('Firefox rejects the unimplemented prompt collision policy before transferring', async t => {
   const { base, state } = await loopback(t), { h, api } = await desktopRealm({ firefox: true });
-  await assert.rejects(api.GM.download({ url: base + '/usnet/bytes.bin', name: 'prompt.bin', conflictAction: 'prompt' }), /Firefox does not support conflictAction "prompt"/);
+  await assert.rejects(api.GM.download({ url: base + '/usnet/bytes.bin', name: 'prompt.bin', conflictAction: 'prompt' }), error =>
+    error.error === 'not_supported' && /Firefox does not support conflictAction "prompt"/.test(error.details));
   assert.equal(state.hits.length, 0); assert.equal(h.state.downloads.size, 0);
   assert.throws(() => api.GM.download({ url: base + '/usnet/bytes.bin', name: 'overwrite.bin', conflictAction: 'overwrite' }), /cannot overwrite/);
   assert.equal(state.hits.length, 0); assert.equal(h.state.downloads.size, 0);
@@ -1106,7 +1598,7 @@ test('Firefox tabs keep the source container, honor container indexes and ignore
   assert.equal('cookieStoreId' in (await opened({ container: 2 }, {}, false, [])).tab, false, 'Chromium ignores Firefox containers');
 });
 test('tab options normalize defaults and background booleans while rejecting privileged URLs and unsupported options', () => {
-  assert.deepEqual(core.tabOptions('/next', undefined, 'https://example.test/start'), { url: 'https://example.test/next', active: true, insert: true, pinned: false });
+  assert.deepEqual(core.tabOptions('/next', undefined, 'https://example.test/start'), { url: 'https://example.test/next', active: false, insert: false, setParent: false, pinned: false });
   assert.equal(core.tabOptions('/next', true, 'https://example.test/start').active, false);
   for (const url of ['javascript:alert(1)', 'data:text/html,test', 'file:///private', 'chrome://settings', 'moz-extension://other/page', 'https://user:secret@example.test/']) {
     assert.throws(() => core.tabOptions(url), /HTTP|URL/);
@@ -1120,7 +1612,7 @@ test('tab options normalize defaults and background booleans while rejecting pri
 });
 test('both tab helpers return immediate owned handles with close-before-open and a single onclose notification', async () => {
   const { h, realm } = await tabRealm();
-  const control = realm.context.openTab('/next', true); let closed = 0;
+  const control = realm.context.openTab('/next', { loadInBackground: true, insert: true, setParent: true }); let closed = 0;
   control.onclose = () => closed++; control.close();
   assert.equal(control.then, undefined); assert.equal(control.closed, false);
   await eventually(() => control.closed);
@@ -1237,6 +1729,19 @@ test('default timing, GM_info grant metadata and case-insensitive globs match co
   assert.equal(context.info.script.author, 'Offline'); assert.equal(context.info.script.runAt, 'document-end');
   assert.equal(context.info.scriptWillUpdate, false); assert.equal(context.info.uuid, record.id);
   assert.equal(context.info.injectInto, 'content'); assert.match(context.info.scriptMetaStr, /@name Info/);
+  assert.equal(context.info.script.name_i18n, null);
+  assert.equal(context.info.script['run-in'], null);
+  assert.equal(context.info.sandboxMode, 'dom');
+  assert.equal(context.info.downloadMode, 'disabled');
+});
+test('GM_info includes translated labels and the declared run time without disclosing browser helper permissions', async () => {
+  const h = harness(undefined,{helperPermissions:[]});
+  const localized = await h.enable(await h.save('Info','// @name:zh-TW 名稱\n// @name:fr Nom\n// @description:fr Exemple\n// @grant GM.info\n// @grant GM.download\n// @run-at document-start\n','globalThis.info=GM.info;'));
+  const info = json(h.realm(localized.id).context.info);
+  assert.deepEqual(info.script.name_i18n, {'zh-TW':'名稱',fr:'Nom'});
+  assert.deepEqual(info.script.description_i18n,{fr:'Exemple'});
+  assert.equal(info.script['run-at'],'document-start');
+  assert.equal(info.downloadMode,'browser');
 });
 
 test('menu icons accept bounded raster data and ignore remote or executable content', async () => {
@@ -1248,6 +1753,107 @@ test('menu icons accept bounded raster data and ignore remote or executable cont
   realm.context.menu('SVG', () => {}, { icon: 'data:image/svg+xml;base64,aGVsbG8=' });
   await eventually(async () => (await h.command({ type: 'US_MENU_LIST', tabId: 7 })).commands.length === 3);
   assert.deepEqual((await h.command({ type: 'US_MENU_LIST', tabId: 7 })).commands.map(item => item.icon), [icon, '', '']);
+});
+
+test('clickedFrame targets only the chosen connection even when siblings share a menu ID', async () => {
+  const h = harness(), script = await h.enable(await h.save('Frames', '// @grant GM_registerMenuCommand\n', 'globalThis.menu = GM_registerMenuCommand;'));
+  const hits = [];
+  for (const frameId of [0, 1]) {
+    const { menu } = h.realm(script.id, 7, { sender: { frameId } }).context;
+    assert.throws(() => menu('One', () => {}, { clickedFrame: 1 }), /Invalid/);
+    menu('One', () => hits.push(frameId), { id:'shared', clickedFrame:true });
+  }
+  let commands;
+  await eventually(async () => (commands = (await h.command({ type:'US_MENU_LIST', tabId:7 })).commands).length === 2);
+  const selected = commands.find(item => item.frameId === 1);
+  assert.equal(selected.clickedFrame, true);
+  await h.command({ type:'US_MENU_RUN', tabId:7, menuId:selected.id, connectionId:selected.connectionId });
+  await eventually(() => hits.length);
+  assert.deepEqual(hits,[1]);
+});
+
+test('ordinary registrations omit the menu implementation unless a menu grant needs it', () => {
+  for (const grant of ['none','GM.xmlHttpRequest','GM.notification','GM_registerMenuCommand','GM.unregisterMenuCommand']) {
+    const record = { id:crypto.randomUUID(), token:'a'.repeat(64), source:source('Optional','// @grant '+grant+'\n') };
+    const js = core.registration(record).js.at(-1).code;
+    assert.equal(js.includes('function scriptMenus('),grant.endsWith('MenuCommand'));
+  }
+});
+
+test('manual scripts need a matching popup selection, live document and enabled revision, including after worker restart', async () => {
+  const h = harness(), runs = [], url = 'https://example.test/page', documentId = crypto.randomUUID();
+  h.state.tabs.get(7).url = url;
+  h.state.tabs.get(7).incognito = false;
+  h.state.frames.set('7:0', { documentId, url });
+  h.api.userScripts.execute = async opts => { runs.push(opts); return [{frameId:0, documentId, result:true}]; };
+  const saved = await h.save('Manual', '// @grant GM.getValue\n// @grant GM.saveTab\n// @run-at context-menu\n// @run-in normal-tabs\n// @exclude *blocked*\n',
+    'globalThis.manual=GM.info;');
+  const script = await h.enable(saved), sender = { ...h.sender(), documentId };
+  assert.equal(h.state.scripts.length, 0);
+  assert.equal((await h.value(script.id,'runIn',{},sender)).ok,false);
+  assert.equal((await h.value(script.id,'get',{key:'x'},sender)).ok,false);
+  const list = () => h.command({type:'US_MENU_LIST',tabId:7}).then(r => r.commands);
+  const [entry] = await list();
+  const launch = {type:'US_RUN_ONCE', tabId:7, ...entry.manual};
+  for (const change of [{revision:saved.revision}, {documentId:crypto.randomUUID()}, {url:url+'?other'}])
+    await assert.rejects(h.command({...launch,...change}),/expired/);
+  h.state.tabs.get(7).incognito = true;
+  assert.deepEqual(await list(), []);
+  h.state.tabs.get(7).incognito = false;
+  h.state.frames.set('7:0', {documentId, url:url+'#blocked'});
+  await assert.rejects(h.command(launch), /expired/);
+  assert.equal(runs.length, 0);
+  h.state.frames.set('7:0', {documentId, url});
+  assert.equal((await h.command(launch)).ok, true);
+  assert.deepEqual(runs[0].target, {tabId:7, documentIds:[documentId]});
+  assert.equal(runs[0].worldId,core.nativeId(script.id));
+  const realm = h.realm(script.id,7,{sender,registration:runs[0]});
+  h.state.frames.set('7:0',{documentId,url});
+  assert.equal(realm.context.manual.script['run-at'],'context-menu');
+  assert.deepEqual(realm.context.manual.script['run-in'].slice().join(','),'normal-tabs');
+  assert.equal((await h.value(script.id,'saveTab',{value:{demo:1}},sender)).ok,true);
+  assert.equal((await h.value(script.id,'get',{key:'x'},sender)).ok,true);
+  assert.equal((await h.value(script.id,'get',{key:'x'},{...sender,documentId:crypto.randomUUID()})).ok,false);
+  assert.deepEqual(await list(), []);
+  await assert.rejects(h.command(launch),/expired/);
+  assert.equal(runs.length,1);
+  const resumed = harness(h.state.data,{session:h.state.session});
+  resumed.api.userScripts.execute = h.api.userScripts.execute;
+  await resumed.ready;
+  resumed.state.frames.set('7:0',{documentId,url});
+  assert.equal((await resumed.value(script.id,'get',{key:'x'},sender)).ok,true);
+  await resumed.host.setEnabled(false);
+  assert.equal((await resumed.value(script.id,'get',{key:'x'},sender)).ok,false);
+  assert.throws(() => core.parse(source('Manual','// @run-at context-menu\n// @inject-into page\n')), /isolated/);
+  assert.ok(core.accessChange(saved.source,saved.source.replace('context-menu','document-end')).length);
+});
+
+test('the manual injection guard checks the selected route and deadline even for native-exact matches', () => {
+  const script = {id:crypto.randomUUID(),token:'a'.repeat(64),source:source('Manual','// @run-at context-menu\n// @unwrap\n','globalThis.ran=true;')};
+  const url='https://example.test/page';
+  for (const [href,expires,allowed] of [[url,0,false],[url+'#changed',Date.now()+10000,false],[url,Date.now()+10000,true]]) {
+    const runtime=vm.createContext({URL,location:{href}});
+    inject(core.registration(script,0,{}, {url,expires}),runtime);
+    assert.equal(!!runtime.ran,allowed);
+  }
+});
+
+test('no manual receipt survives a failed injection or a tab closing during a run', async () => {
+  const h = harness(), url = 'https://example.test/page', documentId = crypto.randomUUID();
+  h.state.tabs.get(7).url = url;
+  h.state.frames.set('7:0', { documentId, url });
+  h.api.userScripts.execute = async () => [{ frameId:0,documentId,error:'unavailable' }];
+  const script = await h.enable(await h.save('Launch', '// @run-at context-menu\n// @grant GM.getValue\n'));
+  const [entry] = (await h.command({ type:'US_MENU_LIST',tabId:7 })).commands;
+  const launch = {type:'US_RUN_ONCE',tabId:7,...entry.manual};
+  await assert.rejects(h.command(launch),/confirm/);
+  assert.equal((await h.value(script.id,'get',{key:'x'},{...h.sender(),documentId})).ok,false);
+  h.api.userScripts.execute = async () => {
+    await h.api.tabs.remove(7);
+    return [{frameId:0,documentId,result:true}];
+  };
+  await h.command(launch);
+  await eventually(()=>h.state.session.userscriptTabData?.length===0);
 });
 
 test('dependencies require explicit preparation, retain order, expose granted resources and reuse offline cache', async t => {
@@ -1268,6 +1874,10 @@ test('dependencies require explicit preparation, retain order, expose granted re
   assert.equal(result.value, 42); assert.deepEqual(json(result.order), ['first', 'second']); assert.match(result.text, /✓/);
   assert.equal(await result.GM.getResourceText('css'), result.text);
   assert.equal(await result.GM.getResourceUrl('bytes'), result.GM_getResourceURL('bytes'));
+  assert.equal(result.GM_getResourceURL('bytes', false), 'data:application/octet-stream;base64,AAF/gP8=');
+  assert.equal(await result.GM.getResourceUrl('bytes', false), result.GM_getResourceURL('bytes', false));
+  assert.equal(result.GM_getResourceURL('bytes', true), result.GM_getResourceURL('bytes'));
+  assert.throws(() => result.GM_getResourceURL('bytes', 'false'), /boolean/);
   assert.deepEqual([...new Uint8Array(await (await fetch(result.GM_getResourceURL('bytes'))).arrayBuffer())], [0, 1, 127, 128, 255]);
   assert.throws(() => result.GM_getResourceText('missing'), /Unknown @resource/);
   assert.equal(result.GM.xmlHttpRequest, undefined, 'resources grant no network API');
@@ -1321,6 +1931,26 @@ test('dependency hash pins, corrupt caches, changed declarations and invalid fil
   }
 });
 
+test('all declared strong pins are checked at preparation and again against cached bytes', async t => {
+  const { base } = await loopback(t), h = harness();
+  const { createHash } = require('node:crypto'), { assets } = require('./userscripts-network-fixtures.cjs');
+  const pin = (n, fmt='base64') => createHash('sha'+n).update(assets['/usnet/first.js'][1]).digest(fmt);
+  const prefix = '// @require ' + base + '/usnet/first.js#';
+  const pins = 'sha256-' + pin(256) + ',sha384=' + pin(384,'hex') + ';sha512-' + pin(512);
+  for (const bad of ['', 'md5=test', 'sha1='+'a'.repeat(40), 'sha256=abc', 'sha384-'+pin(256), pins+',sha512-'+pin(512), pins+';'])
+    assert.throws(() => core.parse(source('Pin', prefix+bad+'\n')), /pin/);
+  const script = await h.save('Multiple',prefix+pins+'\n');
+  await h.command({type:'US_PREPARE_ASSETS',id:script.id,revision:script.revision});
+  const record=h.state.data.userscriptManager.scripts[0];
+  await BlockAdsUserScriptNetwork.verify(record);
+  assert.equal(record.assets[0].sha256,pin(256,'hex'));
+  const another = createHash('sha384').update('different').digest('hex');
+  record.source = record.source.replace(pin(384,'hex'),another);
+  record.assets[0].url = record.assets[0].url.replace(pin(384,'hex'),another);
+  await assert.rejects(BlockAdsUserScriptNetwork.verify(record),/SHA-384/);
+  await assert.rejects(h.command({type:'US_PREPARE_ASSETS',id:record.id,revision:record.revision}),/SHA-384/);
+});
+
 test('slow dependency jobs are cancellable, do not hold controls, and cannot commit after an edit', async t => {
   const { base, state } = await loopback(t), h = harness();
   for (const action of ['cancel', 'edit', 'delete', 'disable']) {
@@ -1348,6 +1978,166 @@ test('startup integrity failure preserves cached data and removes previously reg
   assert.equal(h.state.scripts.length, 0); assert.equal(h.state.worlds.length, 0);
   assert.deepEqual(h.state.data.userscriptManager, damaged);
   const status = await h.command({ type: 'US_LIST' }); assert.equal(status.active, false); assert.match(status.error, /integrity/);
+});
+
+test('HTTP grants open one channel on demand and leave cached pages idle', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('On demand',
+    '// @grant GM_addStyle\n// @grant GM.xmlHttpRequest\n// @grant GM_xmlhttpRequest\n// @connect 127.0.0.1\n',
+    'globalThis.http = { request: GM.xmlHttpRequest, legacy: GM_xmlhttpRequest };'));
+  const r = h.realm(script.id), { request, legacy } = r.context.http;
+  const details = { url: base + '/usnet/json', responseType: 'json' };
+  assert.throws(() => request({ ...details, fetch: 1 }), /boolean/);
+  await new Promise(setImmediate);
+  assert.equal(r.ports.length, 0, 'an unused grant and invalid options need no browser work');
+  const first = new Promise((resolve, reject) => legacy({ ...details, onload: resolve, onerror: reject }));
+  const second = request(details);
+  assert.equal(r.ports.length, 1);
+  for (const response of await Promise.all([first, second])) assert.equal(response.status, 200);
+  assert.equal(state.hits.length, 2);
+  r.event('pagehide', { persisted: true });
+  assert.throws(() => request(details), /inactive/);
+  r.event('pageshow', { persisted: true });
+  assert.equal(r.ports.length, 1, 'no speculative reconnect on restore');
+  assert.equal((await request(details)).status, 200);
+  assert.equal(r.ports.length, 2);
+  assert.equal(state.hits.length, 3);
+  r.event('pagehide');
+});
+
+test('a request from an HTTP disconnect callback respects the native retry delay', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Retry delay', '// @grant GM.xmlHttpRequest\n// @connect 127.0.0.1\n',
+    'globalThis.request = GM.xmlHttpRequest;'));
+  const timers = new Map();
+  const r = h.realm(script.id, 7, { globals: {
+    setTimeout(callback, delay) { timers.set(callback, delay); return callback; },
+    clearTimeout(callback) { timers.delete(callback); }
+  } });
+  let followup;
+  const request = r.context.request;
+  const pending = request({ url: base + '/usnet/slow', onerror() {
+    followup = request({ url: base + '/usnet/json' });
+  } });
+  await waitFor(() => state.hits.length === 1);
+  r.ports[0].loseConnection();
+  await assert.rejects(pending, /not retried/);
+  assert.equal(r.ports.length, 1);
+  const [[retry, delay]] = timers;
+  assert.equal(delay, 250);
+  timers.delete(retry);
+  retry();
+  assert.equal((await followup).status, 200);
+  assert.equal(r.ports.length, 2);
+  assert.deepEqual(state.hits.map(hit => hit.url), ['/usnet/slow', '/usnet/json']);
+  r.event('pagehide');
+});
+
+test('a delayed first HTTP call rechecks live page scope and revoked grants before sending', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Delayed HTTP', '// @grant GM.xmlHttpRequest\n// @connect 127.0.0.1\n',
+    'globalThis.request = GM.xmlHttpRequest;'));
+  const moved = h.realm(script.id), stale = h.realm(script.id, 8);
+  h.state.frames.set('7:0', { url: 'https://outside.invalid/' });
+  await assert.rejects(moved.context.request({ url: base + '/usnet/json' }), /connection closed/);
+  assert.match(moved.messages.find(m => m.type === 'revoked').error, /scope/);
+  await h.host.setEnabled(false);
+  await h.host.setEnabled(true);
+  await assert.rejects(stale.context.request({ url: base + '/usnet/json' }), /connection closed/);
+  assert.match(stale.messages.find(m => m.type === 'revoked').error, /inactive|expired/);
+  assert.equal(state.hits.length, 0);
+});
+
+test('binary string and cache flags use the existing scoped HTTP transport and reject malformed options', async t => {
+  const { base } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Bytes', '// @connect 127.0.0.1\n// @grant GM.xmlHttpRequest\n', 'globalThis.request = GM.xmlHttpRequest;'));
+  const { request } = h.realm(script.id).context;
+  const options = { url: base + '/usnet/multipart', method: 'POST', data: '\0\x01\x7f\x80\xff', binary: true, responseType: 'json' };
+  const result = (await request({ ...options, nocache: true })).response;
+  assert.equal(result.bodyBase64, 'AAF/gP8='); assert.match(result.cacheControl, /no-store/);
+  assert.match((await request({ ...options, revalidate: true })).response.cacheControl, /no-cache/);
+  for (const key of ['binary', 'nocache', 'revalidate']) assert.throws(() => request({ ...options, [key]: 'yes' }), /booleans/);
+  await assert.rejects(request({ ...options, data: '☃' }), /byte string/);
+  await assert.rejects(request({ ...options, data: 'a'.repeat(8388609) }), /8 MiB/);
+  await assert.rejects(request({ ...options, url: 'https://never-contacted.invalid/' }), /@connect/);
+  await assert.rejects(request({ ...options, nocache: true, headers: { Cookie: 'bad' } }), /header/);
+});
+test('JSON POSTs and explicit fetch preserve header, transfer and destination restrictions', async t => {
+  const {base,state} = await loopback(t), h=harness();
+  const script = await h.enable(await h.save('JSON','// @connect 127.0.0.1\n// @grant GM.xmlHttpRequest\n// @grant GM_xmlhttpRequest\n','globalThis.api={GM,GM_xmlhttpRequest};'));
+  const {GM,GM_xmlhttpRequest} = h.realm(script.id).context.api;
+  const request = GM.xmlHttpRequest, states=[];
+  const opts = {url:base+'/usnet/json',method:'POST',responseType:'json',anonymous:true,fetch:true};
+  const data = JSON.parse('{"text":"☀","__proto__":{"example":true},"array":[1,false,null]}');
+  const result = await request({...opts,data,onreadystatechange:r=>states.push(r.readyState)});
+  assert.equal(result.response.body,JSON.stringify(data));
+  assert.equal(result.response.contentType,'application/json');
+  assert.deepEqual(states,[4]);
+  const legacy = await new Promise((resolve,reject)=>GM_xmlhttpRequest({...opts,fetch:false,headers:{'content-type':'application/custom'},data:[1,2],onload:resolve,onerror:reject}));
+  assert.equal(legacy.response.body,'[1,2]');
+  assert.equal(legacy.response.contentType,'application/custom');
+  const circular = {}; circular.nested = circular;
+  for (const [body, error] of [[{invalid:NaN},/JSON/],[circular,/nested/],[{huge:'x'.repeat(8388609)},/8 MiB/],
+    [Array(10001),/too large/],[new Date(),/JSON/]]) await assert.rejects(request({...opts,data:body}),error);
+  await assert.rejects(request({...opts,data,url:'https://outside.invalid/'}),/@connect/);
+  await assert.rejects(request({...opts,data,headers:{cookie:'not accepted'}}),/header/);
+  assert.equal(state.hits.length,2);
+});
+test('local Blob and File URLs never become relative network requests and retain download checks', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Local URLs', '// @grant GM.xmlHttpRequest\n// @grant GM.download\n// @match http://127.0.0.1/*\n// @connect self\n','globalThis.helpers=GM;'));
+  const realm = h.realm(script.id, 7, {sender:{url:base + '/usnet/page'}});
+  const gm = realm.context.helpers;
+  for (const url of [new Blob(['test']), new File(['test'],'example.bin')]) {
+    const result = await gm.xmlHttpRequest({url});
+    assert.equal(result.responseText, 'test');
+    assert.equal(result.finalUrl, '');
+    await assert.rejects(gm.xmlHttpRequest({url, method:'POST'}), /local Blob/);
+    await assert.rejects(gm.download(url, 'test.exe'), error => error.error === 'not_whitelisted' && /filename/.test(error.details));
+    const saved = gm.download(url, 'test.bin');
+    await waitFor(() => h.state.downloads.size > 0);
+    const [id, item] = [...h.state.downloads].at(-1);
+    assert.equal(item.url, 'data:application/octet-stream;base64,dGVzdA==');
+    completeDownload(h, id); await saved;
+    h.state.downloads.clear();
+  }
+  await assert.rejects(gm.xmlHttpRequest({url:{}}), /HTTP/);
+  await assert.rejects(gm.xmlHttpRequest({url:new Blob([new Uint8Array(8388609)])}), /size limit/);
+  h.state.helperPermissions.delete('downloads');
+  await assert.rejects(gm.download(new Blob(['x']), 'a.bin'), /Allow downloads/);
+  assert.equal(state.hits.length, 0);
+  assert.equal(h.state.downloads.size, 0);
+  const network = BlockAdsUserScriptNetwork;
+  assert.throws(() => network.validate({url:base,localBytes:'AQ==',localType:''}, {connects:[]}, base), /local Blob/);
+  assert.throws(() => network.validate({localBytes:'AQ==',localType:'bad\nheader'}, {connects:[]}, base), /local Blob/);
+});
+
+test('incremental streaming and text progress preserve split UTF-8, cancel readers and enforce the response cap', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Live stream', '// @grant GM.xmlHttpRequest\n// @connect 127.0.0.1\n','globalThis.request=GM.xmlHttpRequest;'));
+  const request = h.realm(script.id).context.request, url = base + '/usnet/held-stream';
+  let held, reader;
+  state.holdStream = res => { held = res; };
+  const stream = request({url, responseType:'stream', onloadstart:e=>{reader=e.response.getReader();}});
+  const aborted = assert.rejects(stream, /abort/i);
+  await waitFor(()=>reader && held);
+  try {
+    assert.deepEqual([...((await reader.read()).value)], [65,226]);
+    const closed = require('node:events').once(held,'close',{signal:AbortSignal.timeout(2000)});
+    await reader.cancel(); await aborted; await closed;
+    assert.equal(held.writableFinished, false);
+  } finally { held.destroy(); }
+  const partial = [];
+  const loaded = request({url,onprogress:e=>partial.push(e.responseText)});
+  await waitFor(()=>partial.length);
+  try {
+    assert.equal(partial[0], 'A');
+    held.write(Buffer.from([0x82,0xac]));
+    await waitFor(()=>partial.length === 2);
+    assert.equal(partial.at(-1), 'A€');
+  } finally { held.end('B'); }
+  assert.equal((await loaded).response, 'A€B');
+  await assert.rejects(request({url:base+'/usnet/oversize',responseType:'stream'}), /size limit/);
 });
 
 test('network API sends bounded real loopback requests with modern results and legacy callback ordering', async t => {
@@ -1384,14 +2174,17 @@ test('request validation rejects forbidden targets, options, headers, redirects 
     [{ url: base + '/usnet/json', headers: { Cookie: 'secret' } }, /header/],
     [{ url: base + '/usnet/json', method: 'TRACE' }, /method/],
     [{ url: base + '/usnet/json', data: 'GET body' }, /GET/],
-    [{ url: base + '/usnet/json', responseType: 'stream' }, /responseType/],
+    [{ url: base + '/usnet/json', responseType: 'unknown' }, /responseType/],
+    [{ url: base + '/usnet/json', responseType: 'stream', upload: {} }, /buffered upload/],
     [{ url: base + '/usnet/json', timeout: -1 }, /timeout/]
   ]) await assert.rejects(request(details), expected);
   assert.equal(state.hits.length, 0);
   for (const name of ['Accept-Charset', 'Date', 'DNT', 'Expect', 'Set-Cookie', 'Permissions-Policy', 'X-HTTP-Method']) {
     await assert.rejects(request({ url: base + '/usnet/json', headers: { [name]: 'TRACE' } }), /header/);
   }
-  assert.throws(() => request({ url: base, fetch: true }), /option/);
+  assert.throws(() => request({ url: base, fetch: 'true' }), /boolean/);
+  assert.throws(() => request({ url: base, fetch: true, upload: {} }), /upload/);
+  assert.throws(() => request({ url: base, unknown: true }), /option/);
   await assert.rejects(request({ url: base + '/usnet/redirect', redirect: 'error' }), /Redirects are disabled/);
   assert.equal(state.hits.some(item => item.url === '/usnet/json'), false);
   await assert.rejects(request({ url: base + '/usnet/oversize' }), /size limit/);
@@ -1534,6 +2327,307 @@ test('native upload-progress XHR reserves the whole response before the transfer
     reserve({ upload: false }, LIMITS.response)();
   } finally { held(); }
   reserve({ upload: true }, LIMITS.response)();
+});
+
+async function transferRealm(h, name) {
+  const script = await h.enable(await h.save(name, '// @grant GM.xmlHttpRequest\n// @grant GM.download\n// @connect 127.0.0.1\n',
+    'globalThis.transfers = GM;'));
+  const realm = h.realm(script.id);
+  await eventually(() => realm.messages.some(message => message.type === 'ready'));
+  return { script, gm: realm.context.transfers, realm };
+}
+
+function holdCall(owner, name, when = () => true) {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(), original = owner[name];
+  owner[name] = async (...args) => {
+    if (when(...args)) {
+      entered.resolve();
+      await release.promise;
+    }
+    return original.apply(owner, args);
+  };
+  return { entered: entered.promise, release: release.resolve };
+}
+
+for (const kind of ['request', 'download']) {
+  test(kind + ' abort during authorization prevents dispatch even with the GM queue full', { timeout: 6000 }, async t => {
+    const { base, state } = await loopback(t), h = harness();
+    const { gm, realm } = await transferRealm(h, 'Early abort');
+    const probe = holdCall(h.api.scripting, 'executeScript');
+    const seen = [];
+    const details = { url: base + '/usnet/bytes.bin?cancel', onabort: () => seen.push('abort'), onloadend: () => seen.push('end') };
+    const task = kind === 'download' ? gm.download({ ...details, name: 'cancel.bin' }) : gm.xmlHttpRequest(details);
+    const cancelled = assert.rejects(task, /aborted/);
+    await probe.entered;
+    // Fill all seven remaining slots, including the other operation with
+    // the same numeric ID. Cancellation needs to work without a free slot.
+    const http = [], files = [], totalHTTP = kind === 'download' ? 4 : 3;
+    for (let i = 0; i < totalHTTP; i++) http.push(gm.xmlHttpRequest({ url: base + '/usnet/json?' + i }));
+    for (let i = 0; i < 7 - totalHTTP; i++) files.push(gm.download(base + '/usnet/bytes.bin?' + i, 'keep' + i + '.bin'));
+    const completed = Promise.all([...http, ...files]);
+    try {
+      task.abort(); task.abort();
+      await cancelled;
+      assert.equal(state.hits.length, 0);
+    } finally { probe.release(); }
+    await waitFor(() => h.state.downloads.size >= files.length && state.hits.length >= 7);
+    for (const id of h.state.downloads.keys()) completeDownload(h, id);
+    await completed;
+    assert.deepEqual(realm.errors, []);
+    assert.deepEqual(seen, ['abort', 'end']);
+    assert.equal(state.hits.length, 7);
+    assert.equal(state.hits.some(hit => hit.url.endsWith('?cancel')), false);
+    assert.equal(h.state.downloads.size, files.length);
+  });
+}
+
+test('abort of a queued transfer affects only its connection, document and kind', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const { script, gm, realm } = await transferRealm(h, 'Owner');
+  const other = await transferRealm(h, 'Neighbour');
+  const probe = holdCall(h.api.scripting, 'executeScript');
+  const first = gm.xmlHttpRequest({ url: base + '/usnet/json?keep' });
+  await probe.entered;
+  const pending = gm.xmlHttpRequest({ url: base + '/usnet/json?drop' });
+  const rejected = assert.rejects(pending, /aborted/);
+  const target = { connectionId: realm.messages.find(m => m.type === 'ready').connectionId, requestId: '1' };
+  const foreign = [
+    h.value(script.id, 'abortRequest', target, { ...realm.from, documentId: 'other' }),
+    h.value(script.id, 'abortRequest', { ...target, token: '0'.repeat(64) }, realm.from),
+    h.value(other.script.id, 'abortRequest', target, realm.from),
+    h.value(script.id, 'abortRequest', { ...target, requestId: '1:2' }, realm.from)
+  ];
+  pending.abort();
+  probe.release();
+  await rejected;
+  await first;
+  for (const result of await Promise.all(foreign)) assert.equal(result.ok, false);
+  await gm.xmlHttpRequest({ url: base + '/usnet/json?fresh' });
+  assert.deepEqual(state.hits.map(hit => hit.url), ['/usnet/json?keep', '/usnet/json?fresh']);
+});
+
+function stopCommand(type, script, base) {
+  const message = { type, id: script.id, revision: script.revision };
+  if (type === 'US_ENABLE') message.enabled = false;
+  if (type === 'US_SAVE' || type === 'US_APPLY_SOURCE') message.source = script.source + '\n// reviewed change';
+  if (type === 'US_APPLY_SOURCE') message.sourceURL = base + '/usnet/script.user.js';
+  return message;
+}
+
+for (const type of ['US_ENABLE', 'US_DELETE', 'US_SAVE', 'US_APPLY_SOURCE']) {
+  test(type + ' interrupts a pending transfer even with a manager refresh queued', { timeout: 5000 }, async t => {
+    const { base, state } = await loopback(t), h = harness();
+    const { script, gm } = await transferRealm(h, type);
+    const probe = holdCall(h.api.scripting, 'executeScript');
+    const outcome = gm.xmlHttpRequest({ url: base + '/usnet/json' }).then(() => 'loaded', e => e.message);
+    await probe.entered;
+    const refresh = h.host.state();
+    const stop = h.host.request(stopCommand(type, script, base));
+    try {
+      assert.equal(await Promise.race([stop.then(() => 'stopped'), new Promise(r => setImmediate(() => r('stalled')))]), 'stopped');
+    } finally { probe.release(); await refresh; await stop; }
+    assert.match(await outcome, /paus|closed/i);
+    assert.equal(state.hits.length, 0);
+  });
+
+  test(type + ' stops active HTTP and downloads before unregister, respecting revision and ownership', { timeout: 6000 }, async t => {
+    const { base, state } = await loopback(t), h = harness();
+    const { script, gm } = await transferRealm(h, 'Target'), other = await transferRealm(h, 'Other');
+    const request = gm.xmlHttpRequest({ url: base + '/usnet/slow?target' }).then(() => 'loaded', e => e.message);
+    const download = gm.download(base + '/usnet/slow?file', 'target.bin').then(() => 'saved', e => e.message);
+    const survivor = other.gm.download(base + '/usnet/bytes.bin', 'other.bin');
+    await waitFor(() => state.hits.length === 3 && h.state.downloads.size === 1);
+    const command = stopCommand(type, script, base);
+    await assert.rejects(h.command({ ...command, revision: script.revision - 1 }), /changed/);
+    assert.equal(state.aborted, 0);
+    const unregister = holdCall(h.api.userScripts, 'unregister');
+    const stop = h.host.request(command);
+    try {
+      await unregister.entered;
+      await waitFor(() => state.aborted === 2);
+      assert.match(await request, /connection closed/i);
+      assert.match(await download, /connection closed/i);
+      completeDownload(h, 1);
+      await survivor;
+    } finally { unregister.release(); await stop; }
+    assert.deepEqual(h.state.downloadCancels, []);
+    await other.gm.xmlHttpRequest({ url: base + '/usnet/json' });
+    assert.equal(state.hits.length, 4);
+  });
+}
+
+test('overlapping failed pauses keep a script suspended until both controls finish', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness(), { script, gm } = await transferRealm(h, 'Two pauses');
+  const first = holdCall(h.api.userScripts, 'unregister');
+  h.state.faults.save = 1;
+  const disabling = assert.rejects(h.host.request({ type: 'US_ENABLE', enabled: false, id: script.id, revision: script.revision }), /not applied/);
+  await first.entered;
+  const second = holdCall(h.api.userScripts, 'unregister');
+  const pausing = assert.rejects(h.host.setEnabled(false), /not applied/);
+  first.release();
+  await disabling;
+  try {
+    await second.entered;
+    h.state.faults.save = 1;
+    await assert.rejects(gm.xmlHttpRequest({ url: base + '/usnet/json?before' }), /paus/);
+  } finally { second.release(); await pausing; }
+  await gm.xmlHttpRequest({ url: base + '/usnet/json?after' });
+  assert.deepEqual(state.hits.map(hit => hit.url), ['/usnet/json?after']);
+});
+
+test('module pause stops a pending download without waiting for a page or submitting a file', { timeout: 5000 }, async t => {
+  const { base, state } = await loopback(t), h = harness(), { gm } = await transferRealm(h, 'Pending download');
+  const probe = holdCall(h.api.scripting, 'executeScript');
+  const outcome = gm.download(base + '/usnet/bytes.bin', 'pending.bin').then(() => 'saved', e => e.message);
+  await probe.entered;
+  const pause = h.host.setEnabled(false);
+  try {
+    assert.equal(await Promise.race([pause.then(() => 'paused'), new Promise(r => setImmediate(() => r('stalled')))]), 'paused');
+  } finally { probe.release(); await pause; }
+  assert.match(await outcome, /paus|closed/i);
+  assert.equal(state.hits.length, 0);
+  assert.equal(h.state.downloads.size, 0);
+});
+
+test('pausing cancels a download before native unregister even after a failed save', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness(), { gm } = await transferRealm(h, 'Rollback download');
+  const unregister = holdCall(h.api.userScripts, 'unregister');
+  let ends = 0;
+  const download = gm.download({ url: base + '/usnet/slow', name: 'original.bin', onloadend: () => ends++ })
+    .then(() => 'saved', e => e.message);
+  await waitFor(() => state.hits.length === 1);
+  h.state.faults.save = 1;
+  const pause = assert.rejects(h.host.setEnabled(false), /not applied/);
+  try {
+    await unregister.entered;
+    await waitFor(() => state.aborted === 1);
+    assert.match(await download, /connection closed/i);
+    assert.equal(h.state.downloads.size, 0);
+  } finally { unregister.release(); await pause; }
+  assert.equal(ends, 1);
+  const fresh = gm.download(base + '/usnet/bytes.bin', 'fresh.bin');
+  await waitFor(() => h.state.downloads.size === 1);
+  completeDownload(h, 1);
+  await fresh;
+  assert.equal(ends, 1);
+});
+
+test('module pause during the final download permission check prevents native handoff', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness(), { gm } = await transferRealm(h, 'Handoff');
+  let checks = 0;
+  const access = holdCall(h.api.permissions, 'contains', query => query.permissions.includes('downloads') && ++checks === 2);
+  const outcome = gm.download(base + '/usnet/bytes.bin', 'handoff.bin').then(() => 'saved', e => e.message);
+  await access.entered;
+  const unregister = holdCall(h.api.userScripts, 'unregister');
+  const pause = h.host.setEnabled(false);
+  try {
+    await unregister.entered;
+    access.release();
+    await new Promise(setImmediate);
+    assert.equal(state.hits.length, 1);
+    assert.equal(h.state.downloads.size, 0);
+    assert.match(await outcome, /connection closed/i);
+  } finally { unregister.release(); await pause; }
+});
+
+for (const target of ['module', 'US_ENABLE', 'US_SAVE', 'US_APPLY_SOURCE']) test(target + ' rollback never runs queued or mid-pause transfers', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness(), { script, gm } = await transferRealm(h, 'Queue rollback');
+  const access = holdCall(h.api.userScripts, 'getScripts');
+  const request = suffix => gm.xmlHttpRequest({ url: base + '/usnet/json?' + suffix }).then(() => 'loaded', e => e.message);
+  const checking = request('checking');
+  await access.entered;
+  const queued = request('queued');
+  const file = gm.download(base + '/usnet/missing?queued', 'queued.bin').then(() => 'saved', e => e.message);
+  await new Promise(setImmediate);
+  h.state.faults.save = 1;
+  const pause = assert.rejects(target === 'module' ? h.host.setEnabled(false)
+    : h.host.request(stopCommand(target, script, base)), /not applied/);
+  const during = request('during');
+  await new Promise(setImmediate);
+  access.release();
+  await pause;
+  const outcomes = await Promise.all([checking, queued, file, during]);
+  assert.deepEqual(state.hits.map(hit => hit.url), []);
+  for (const outcome of outcomes) assert.match(outcome, /paus/i);
+  assert.equal(await request('fresh'), 'loaded');
+  assert.deepEqual(state.hits.map(hit => hit.url), ['/usnet/json?fresh']);
+});
+
+test('disable interrupts an HTTP frame check without letting a late result start the transfer', { timeout: 6000 }, async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Pending HTTP', '// @grant GM.xmlHttpRequest\n', 'globalThis.request = GM.xmlHttpRequest;'));
+  const realm = h.realm(script.id), request = realm.context.request;
+  await request({ url: base + '/usnet/json' }); // Finish the real port handshake first.
+  const probe = holdCall(h.api.scripting, 'executeScript');
+  let starts = 0;
+  const result = request({ url: base + '/usnet/slow', onloadstart: () => starts++ }).then(() => 'loaded', error => error.message);
+  await probe.entered;
+  const disable = h.host.setEnabled(false);
+  try {
+    // Only the frame is stalled. All other browser operations here resolve in microtasks.
+    const first = await Promise.race([disable.then(() => 'disabled'), new Promise(resolve => setImmediate(() => resolve('blocked')))]);
+    assert.equal(first, 'disabled', 'disable must not wait for the page or its two-second scope deadline');
+    assert.match(await result, /paus|closed/i);
+    await h.host.setEnabled(true);
+    const next = h.realm(script.id);
+    await assert.rejects(next.context.request({ url: base + '/usnet/json' }), /connection closed/);
+    assert.match(next.messages.find(message => message.type === 'revoked').error, /still pending/,
+      'the outstanding browser injection retains its per-frame slot');
+  } finally {
+    probe.release();
+    await disable;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(starts, 0);
+  assert.equal(state.hits.length, 1);
+  assert.throws(() => request({ url: base + '/usnet/json' }), /inactive/);
+  await h.realm(script.id).context.request({ url: base + '/usnet/json' });
+  assert.equal(state.hits.length, 2);
+});
+
+test('pause during HTTP permission checks cancels just that start even if the pause rolls back', async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Pause rollback', '// @grant GM.xmlHttpRequest\n', 'globalThis.request = GM.xmlHttpRequest;'));
+  const { request } = h.realm(script.id).context;
+  await request({ url: base + '/usnet/json' });
+  const access = holdCall(h.api.userScripts, 'getScripts');
+  const cancelled = assert.rejects(request({ url: base + '/usnet/json?cancelled' }), /being paused/);
+  await access.entered;
+  h.state.faults.save = 1;
+  const failed = assert.rejects(h.host.setEnabled(false), /not applied/);
+  access.release();
+  await cancelled;
+  await failed;
+  assert.equal(h.state.data.userscriptManager.enabled, true);
+  await request({ url: base + '/usnet/json?after' });
+  assert.deepEqual(state.hits.map(hit => hit.url), ['/usnet/json', '/usnet/json?after']);
+});
+
+for (const rollback of [false, true]) test('active HTTP stops before native unregister completes, rollback=' + rollback, async t => {
+  const { base, state } = await loopback(t), h = harness();
+  const script = await h.enable(await h.save('Slow unregister', '// @grant GM.xmlHttpRequest\n', 'globalThis.request = GM.xmlHttpRequest;'));
+  const { request } = h.realm(script.id).context;
+  const unregister = holdCall(h.api.userScripts, 'unregister');
+  let ends = 0, confirmed = false;
+  const result = request({ url: base + '/usnet/slow', onloadend: () => ends++ }).then(() => 'loaded', error => error.message);
+  await waitFor(() => state.hits.length === 1);
+  if (rollback) h.state.faults.save = 1;
+  const disable = h.host.setEnabled(false).then(() => { confirmed = true; });
+  try {
+    await unregister.entered;
+    await waitFor(() => state.aborted === 1 && ends === 1);
+    assert.match(await result, /connection closed/i);
+    assert.equal(confirmed, false);
+    assert.equal(h.state.data.userscriptManager.enabled, true);
+  } finally {
+    unregister.release();
+    if (rollback) await assert.rejects(disable, /not applied/);
+    else await disable;
+  }
+  assert.equal(ends, 1);
+  assert.equal(state.hits.length, 1);
+  if (rollback) await request({ url: base + '/usnet/json' });
+  else assert.throws(() => request({ url: base + '/usnet/json' }), /inactive/);
 });
 
 test('abort, timeout, port loss and module disable settle network promises once and release capacity', async t => {
@@ -2141,6 +3235,70 @@ test('malformed storage messages do not take valid request capacity', async () =
   assert.ok((await Promise.all(good)).every(reply => reply.ok));
   assert.ok((await Promise.all(invalid)).every(reply => !reply.ok && /expired/.test(reply.error)));
 });
+test('Firefox shutdown resets independent worlds together after unregister and verifies them before saving', { timeout: 5000 }, async () => {
+  const h = harness(undefined, { firefox: true }), native = h.api.userScripts;
+  for (let i = 0; i < 10; i++) await h.enable(await h.save('Script ' + i, '// @grant GM.getValue\n'));
+  const other = { worldId: 'another-module', messaging: false };
+  h.state.worlds.push(other);
+  const original = h.state.worlds.map(w => w.worldId);
+  const unregister = holdCall(native, 'unregister');
+  const waiting = holdCall(native, 'resetWorldConfiguration', id => id === original[0]);
+  const stop = h.host.setEnabled(false);
+  await unregister.entered;
+  assert.deepEqual(h.state.worlds.map(w => w.worldId), original);
+  unregister.release();
+  try {
+    await waiting.entered;
+    await new Promise(setImmediate);
+    assert.deepEqual(h.state.scripts, []);
+    assert.deepEqual(h.state.worlds.map(w => w.worldId), [original[0], ...original.slice(8)], 'only the first batch may start');
+    assert.equal(h.state.data.userscriptManager.enabled, true);
+  } finally {
+    waiting.release();
+    await stop;
+  }
+  assert.equal(h.state.data.userscriptManager.enabled, false);
+  assert.deepEqual(h.state.worlds, [other]);
+});
+
+test('a rejected Firefox reset waits for the other native removals before rollback', { timeout: 5000 }, async () => {
+  const h = harness(undefined, { firefox: true }), native = h.api.userScripts;
+  for (const name of ['A', 'B', 'C']) await h.enable(await h.save(name, '// @grant GM.getValue\n'));
+  const before = clone({ scripts: h.state.scripts, worlds: h.state.worlds, data: h.state.data });
+  const waiting = holdCall(native, 'resetWorldConfiguration', id => id === before.worlds[1].worldId);
+  const reset = native.resetWorldConfiguration;
+  let calls = 0, settled = false;
+  native.resetWorldConfiguration = id => {
+    if (++calls === 1) throw new Error('First reset failed');
+    return reset(id);
+  };
+  const stop = assert.rejects(h.host.setEnabled(false), /First reset failed/).then(() => { settled = true; });
+  try {
+    await eventually(() => calls > 0);
+    await new Promise(setImmediate);
+    assert.equal(calls, 3);
+    assert.equal(settled, false);
+    assert.deepEqual(h.state.scripts, [], 'no premature re-registration');
+  } finally {
+    waiting.release();
+    await stop;
+  }
+  assert.deepEqual(h.state.scripts, before.scripts);
+  const ids = worlds => worlds.slice().sort((a, b) => a.worldId.localeCompare(b.worldId));
+  assert.deepEqual(ids(h.state.worlds), ids(before.worlds));
+  assert.deepEqual(h.state.data, before.data);
+  assert.equal((await h.host.setEnabled(false)).enabled, false);
+});
+
+test('Firefox shutdown fails and rolls back if a native reset silently leaves a world behind', async () => {
+  const h = harness(undefined, { firefox: true });
+  await h.enable(await h.save('Keep until verified', '// @grant GM.getValue\n'));
+  const before = clone({ scripts: h.state.scripts, worlds: h.state.worlds, data: h.state.data });
+  h.api.userScripts.resetWorldConfiguration = async () => {};
+  await assert.rejects(h.host.setEnabled(false), /browser did not apply/);
+  assert.deepEqual({ scripts: h.state.scripts, worlds: h.state.worlds, data: h.state.data }, before);
+});
+
 test('shutdown waits for the active write, preserves it, and rejects queued old capabilities', { timeout: 5000 }, async () => {
   const h = harness(), script = await h.enable(await h.save('In flight', '// @grant GM.setValue\n// @grant GM.getValue\n'));
   const oldToken = h.state.data.userscriptManager.scripts[0].token;
@@ -2445,6 +3603,27 @@ test('a module failure stays local and cannot invoke an unregistered adapter', a
   await assert.rejects(registry.set('userscripts', true)); assert.equal(protection, true);
   await assert.rejects(registry.set('__proto__', false), /Unknown/);
   await registry.set('blocking', false); assert.equal(protection, false);
+});
+
+test('an automatic source replacement stops old transfers only after an update is approved', { timeout: 8000 }, async t => {
+  const source = version => updateSource(version, '// @grant GM.xmlHttpRequest\n// @connect 127.0.0.1\n', 'globalThis.http = GM.xmlHttpRequest;');
+  const { h, base, state, current } = await installFixture(t, source('1.0'));
+  const script = await h.enable(current());
+  const result = h.realm(script.id).context.http({ url: base + '/usnet/slow' }).then(() => 'loaded', e => e.message);
+  await waitFor(() => state.hits.some(hit => hit.url === '/usnet/slow'));
+  assert.equal((await h.command({ type: 'US_CHECK_ALL' })).result.applied, 0);
+  assert.equal(state.aborted, 0);
+  state.sources['/usnet/script.user.js'] = { body: source('1.1') };
+  const unregister = holdCall(h.api.userScripts, 'unregister');
+  const checked = h.command({ type: 'US_CHECK_ALL' });
+  try {
+    await unregister.entered;
+    await waitFor(() => state.aborted === 1);
+    assert.match(await result, /connection closed/i);
+  } finally { unregister.release(); }
+  assert.equal((await checked).result.applied, 1);
+  assert.equal(current().enabled, true);
+  await h.realm(script.id).context.http({ url: base + '/usnet/json' });
 });
 
 test('a check stages, rather than installs, an update that would lose its last network restriction', async t => {

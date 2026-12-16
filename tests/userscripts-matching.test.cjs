@@ -24,6 +24,24 @@ function wrapper(rules, url) {
   return context.ran === true;
 }
 
+test('matching records the pending command on timeout and cleans up without replaying it', async () => {
+  const { runMatching } = require('./userscripts-matching-browser.cjs');
+  const evidence = {}, operations = [], script = { id: 'test', revision: 1, metadata: { name: 'Marker' } };
+  const send = async message => {
+    operations.push(message.type);
+    if (message.type === 'US_ENABLE') throw new Error('Timeout: Runtime.evaluate');
+    return { ok: true, selectedId: script.id, scripts: [script] };
+  };
+  await assert.rejects(runMatching({ send, port: 12345, evidence, aliasState: {}, check: (name, ok) => assert.ok(ok, name) }),
+    /US_ENABLE for Matching ready marker: Timeout: Runtime.evaluate/);
+  assert.deepEqual(operations, ['US_SAVE', 'US_ENABLE', 'US_LIST', 'US_DELETE']);
+  const failure = evidence.matchingFailure;
+  assert.equal(failure.operation, 'US_ENABLE');
+  assert.equal(failure.name, 'Matching ready marker');
+  assert.ok(Number.isFinite(failure.ms));
+  assert.doesNotMatch(JSON.stringify(evidence), /@match|@grant|UserScript==/);
+});
+
 test('suffix lookup is reproducible from the pinned, integrity-checked data', () => {
   assert.equal(require('../scripts/build-userscript-suffixes.cjs').build(), fs.readFileSync(require.resolve('../vendor/publicsuffix/suffixes.js'), 'utf8'));
   for (const [host, suffix] of [['example.com', 'com'], ['example.co.uk', 'co.uk'], ['x.a.ck', 'a.ck'], ['www.ck', 'ck'],

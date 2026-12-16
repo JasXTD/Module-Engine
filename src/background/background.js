@@ -547,7 +547,7 @@ function scriptletGroup(site) {
 // The rules for these settings, kept while the inputs stay the same: the list
 // hiding data is one object per worker, and every settings transaction ends
 // with a synchronization. The lists bring thousands of rules.
-//   rules: every rule, which frames start as they load.
+//   select: lookup over all rules, used as frames load.
 //   early: what the registration starts, the person's own rules with the lists'
 //     exceptions, so a list exception still cancels the person's rule there.
 let scriptletPlan = null;
@@ -560,7 +560,7 @@ function scriptletPlanFor(settings, data) {
   const { listed, own } = scriptletSources(settings, data);
   const rules = [...listed, ...own], early = [...listed.filter(rule => rule.exception), ...own];
   const named = rule => !rule.exception && rule.name;
-  scriptletPlan = { key, rules, early, paused, excluded, registrations: null,
+  scriptletPlan = { key, select: BlockAdsScriptlets.indexedSelector(rules), early, paused, excluded, registrations: null,
     singles: new Set(early.flatMap(rule => [...rule.include, ...rule.exclude]).filter(domain => !domain.includes("."))),
     count: rules.filter(rule => !rule.exception).length, own: own.filter(rule => !rule.exception).length,
     active: rules.some(named), earlyActive: own.some(named) };
@@ -1414,13 +1414,14 @@ async function installCommunityUpdate(bundled, converted, envelope, baseline) {
   const { lists: versions, networkRules, cosmeticSelectors } = converted.info;
   if (!Array.isArray(versions) || versions.length !== bundled.info.lists.length ||
       !versions.every((item, i) => item?.id === bundled.info.lists[i].id && item.title === bundled.info.lists[i].title &&
-        (item.id === "ublock-filters" ? typeof item.lastModified === "string" : /^\d{8,14}$/.test(item.version))) ||
+        (item.id.startsWith("ublock-") ? typeof item.lastModified === "string" && Number.isFinite(Date.parse(item.lastModified)) :
+          typeof item.version === "string" && /^\d{8}(?:\d{2}){0,3}$/.test(item.version))) ||
       !Number.isSafeInteger(cosmeticSelectors) || cosmeticSelectors < 0 || networkRules !== converted.rules?.length ||
       !validRules(converted.rules) || (converted.core && !validRules(converted.core, true)) ||
       !Array.isArray(converted.cosmetic?.generic) || !validSiteHiding(converted.cosmetic)) {
     throw new Error("The signed ad-list data has an unsupported format.");
   }
-  compareVersions(current?.lists || bundled.info.lists, versions.filter(item => item.version));
+  compareVersions(current?.lists || bundled.info.lists, versions);
   checkSize(converted.info, bundled.info);
   const change = difference(bundled.rules, converted.rules);
   if (change.disable.length && typeof api.declarativeNetRequest.updateStaticRules !== "function") {
@@ -2473,7 +2474,7 @@ async function startPicker(message) {
   try {
     // Injection must run outside the settings queue: startup asks that queue for
     // its capability. Only packaged files run, in the top frame's isolated world.
-    const results = await api.scripting.executeScript({ target: { tabId: message.tabId, frameIds: [0] }, files: ['src/blocking/cosmetic.js', 'src/blocking/picker-core.js', 'src/blocking/picker.js'] });
+    const results = await api.scripting.executeScript({ target: { tabId: message.tabId, frameIds: [0] }, files: ['src/shared/page-requests.js', 'src/blocking/cosmetic.js', 'src/blocking/picker-core.js', 'src/blocking/picker.js'] });
     if (!results.some(result => result.frameId === 0 && result.result === true)) throw new Error('The picker did not open. Reload this page and try again.');
     await api.tabs.update(message.tabId, { active: true });
     return { ok: true };
@@ -2523,6 +2524,112 @@ async function pickerRequest(message, sender) {
   if (!result.ok) { session.used = false; await savePickerSessions(sessions); }
   return { ok: result.ok, error: result.error, rule };
 }
+
+const isPickerRequest = message => ['GET_PICKER_SESSION', 'SAVE_PICKER_FILTER', 'CLOSE_PICKER'].includes(message?.type);
+function answerPicker(message, sender, sendResponse) {
+  enqueue(() => pickerRequest(message, sender)).then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
+  return true;
+}
+function answerFlags(work, sendResponse) {
+  work.then(flags => sendResponse({ ok: true, flags: Object.values(flags), reasons: BlockAdsFlags.REASONS }))
+    .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));
+  return true;
+}
+const isPageSettingsRequest = message => message?.type === 'GET_WEBSITE_THEME' || message?.type === 'GET_COSMETIC_STATE';
+function isExtensionFrame(sender) {
+  return sender?.id === api.runtime.id && Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 &&
+    sender.userScriptWorldId === undefined;
+}
+
+// A frame cannot read its cross-origin top page directly. Use the browser's
+// sender for both transports. Never accept a parent hostname from the page.
+function answerPageSettings(message, sender, sendResponse, activeRequest = () => true) {
+  if (message.type === 'GET_WEBSITE_THEME') {
+    api.storage.local.get("appearance").then(({ appearance }) => sendResponse({ ok: true, theme: websiteTheme(appearance, sender.tab.url) }),
+      () => sendResponse({ ok: false }));
+    return true;
+  }
+  loadSettings().then(async ({ settings }) => {
+    if (!activeRequest()) return;
+    const hosts = [sender.url, sender.tab.url].filter(url => /^https?:\/\//i.test(url || ""))
+      .map(url => { try { return normalizeDomain(url); } catch { return ""; } });
+    const paused = hosts.some(host => settings.whitelistedDomains.some(domain => domainMatches(host, domain)));
+    const active = settings.enabled && !paused;
+    const promptsActive = active && !hosts.some(host => settings.promptAllowedDomains.some(domain => domainMatches(host, domain)));
+    const enabled = active && settings.cosmeticFiltering &&
+      !hosts.some(host => settings.cosmeticPausedDomains.some(domain => domainMatches(host, domain)));
+    const popupGuard = message.installPopupGuard === true && await injectPopupFrame(sender, settings, active);
+    // Site rules follow this frame's own host, including a leading "www.".
+    const frameHost = /^https?:\/\//i.test(sender.url || "") ? urlParts(sender.url).host : "";
+    const data = enabled && frameHost && settings.rulesets.community_ruleset ? await loadCommunityCosmetic() : {};
+    if (!activeRequest()) return;
+    // A frame's first request starts its scriptlets, leaving out the calls the
+    // document-start registration already ran. They follow the frame's own
+    // host, and its top page's pauses as hiding does.
+    const plan = message.installScriptlets === true && enabled && frameHost &&
+      !(settings.rulesets.community_ruleset ? data.disableAll || [] : []).some(domain => domainMatches(frameHost, domain))
+      ? scriptletPlanFor(settings, data) : null;
+    let scriptletCalls = plan ? plan.select(frameHost) : [];
+    const earlyCalls = scriptletCalls.length ? BlockAdsScriptlets.select(plan.early, frameHost) : [];
+    if (earlyCalls.length && await scriptletsRegistered(frameHost, sender.frameId)) {
+      const ran = new Set(earlyCalls.map(call => JSON.stringify([call.name, ...call.args])));
+      scriptletCalls = scriptletCalls.filter(call => !ran.has(JSON.stringify([call.name, ...call.args])));
+    }
+    if (!activeRequest()) return;
+    const scriptlets = scriptletCalls.length > 0 && await injectScriptlets(sender, scriptletCalls);
+    // The frame reports whether the bundled generic stylesheets reached it once
+    // their companion script has run. Until then, judge from the registration.
+    const staticSheets = typeof message.staticGeneric === "boolean" ? message.staticGeneric
+      : genericSheetsExpected(settings, data, sender.url);
+    const cosmetic = enabled && frameHost ? BlockAdsCosmetic.resolve(data, frameHost,
+      { generic: settings.genericCosmeticFiltering, custom: customCosmeticRules(settings.customCosmeticFilters), staticSheets }
+    ) : { siteSelectors: [], genericSelectors: [], exceptions: [], proceduralRules: [], genericStatic: false };
+    // When generic hiding applies, the selectors sent depend on that judgement;
+    // the frame asks again if its stylesheets turn out otherwise.
+    const sheetsMatter = Boolean(cosmetic.genericStatic || (enabled && frameHost && BlockAdsCosmetic.staticBundle(data) &&
+      !cosmetic.disableGeneric && !cosmetic.disableAll));
+    sendResponse({ ok: true, ...cosmetic, staticAssumed: sheetsMatter ? staticSheets : null,
+      procedural: settings.proceduralFiltering, enabled: enabled && !cosmetic.disableAll, ads: active && settings.rulesets.ads_ruleset,
+      notificationPrompts: promptsActive && settings.notificationPromptBlocking, installPrompts: promptsActive && settings.deceptivePromptBlocking,
+      deceptiveButtons: promptsActive && settings.deceptiveButtonBlocking,
+      flag: active && settings.flagSuspects, ...(popupGuard ? { popupGuard: true } : {}), ...(scriptlets ? { scriptlets: true } : {}) });
+  }).catch(() => sendResponse({ ok: false, error: "Could not read cosmetic filtering settings." }));
+  return true;
+}
+
+// A Firefox navigation can disconnect the frame at any point. Each one-shot
+// port has a narrow set of operations and never calls the general dispatcher.
+if (isFirefox) api.runtime.onConnect?.addListener(port => {
+  const { name, sender } = port;
+  if (!['ME_PAGE_SETTINGS', 'ME_PICKER', 'ME_RULES_READ'].includes(name)) return;
+  if (!isExtensionFrame(sender) ||
+      (name === 'ME_PICKER' && sender.frameId !== 0) ||
+      (name === 'ME_RULES_READ' && sender.url?.split('#')[0] !== api.runtime.getURL('src/ui/lists/lists.html'))) {
+    port.disconnect();
+    return;
+  }
+  let connected = true;
+  port.onDisconnect.addListener(() => { connected = false; });
+  function reply(response) {
+    if (!connected) return;
+    try { port.postMessage(response); }
+    catch { port.disconnect(); } // The frame may have left before onDisconnect.
+  }
+  port.onMessage.addListener(function receive(message) {
+    port.onMessage.removeListener(receive);
+    if (!connected) return;
+    if (name === 'ME_PAGE_SETTINGS' && isPageSettingsRequest(message)) {
+      answerPageSettings(message, sender, reply, () => connected);
+    } else if (name === 'ME_PICKER' && isPickerRequest(message)) {
+      answerPicker(message, sender, reply);
+    } else if (name === 'ME_RULES_READ' && message?.type === 'GET_STATE') {
+      reconcile().then(reply, error => reply({ ok: false, error: error.message }));
+    } else if (name === 'ME_RULES_READ' && message?.type === 'GET_FLAGS') {
+      answerFlags(loadFlags(), reply);
+    } else port.disconnect();
+  });
+});
+
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'TRANSLATOR_READER' || message?.type === 'TRANSLATOR_ONCE') {
     snapshotRequest(message, sender).then(sendResponse, () => sendResponse({ ok:false }));
@@ -2561,6 +2668,14 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }).then(sendResponse, error => sendResponse({ ok: false, error: error.message || String(error) }));
     return true;
   }
+  if (message?.type === 'US_RUN_ONCE') {
+    if (!fromPopup(sender)) {
+      sendResponse({ ok: false, error: 'Run a manual script from the extension popup.' });
+      return false;
+    }
+    userscriptHost.request(message).then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (['MODULES_GET', 'MODULE_SET', 'US_LIST', 'US_SAVE', 'US_ENABLE', 'US_DELETE', 'US_MENU_LIST', 'US_MENU_RUN', 'US_PREPARE_ASSETS', 'US_CANCEL_ASSETS', 'US_ASSET_READ',
     'US_FETCH_SOURCE', 'US_CHECK_UPDATE', 'US_CANCEL_SOURCE', 'US_APPLY_SOURCE', 'US_TAGS', 'US_MOVE',
     'US_UPDATE_STATE', 'US_UPDATE_SETTINGS', 'US_STAGED_REVIEW', 'US_CHECK_ALL', 'US_LINK_BYPASS'].includes(message?.type)) {
@@ -2586,10 +2701,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     launched.then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
-  if (['GET_PICKER_SESSION', 'SAVE_PICKER_FILTER', 'CLOSE_PICKER'].includes(message?.type)) {
-    enqueue(() => pickerRequest(message, sender)).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
-    return true;
-  }
+  if (isPickerRequest(message)) return answerPicker(message, sender, sendResponse);
   if (message?.type === "LOG_TAB_RULES") {
     if (!tabRuleLogging || !fromPopup(sender) || sender.tab?.incognito === true || !Number.isInteger(message.tabId) || message.tabId < 0) {
       sendResponse({ ok: false }); return false;
@@ -2636,9 +2748,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     const work = message.type === "FLAG_ACTION" ? editFlag(message.site, message.action) : loadFlags();
-    work.then(flags => sendResponse({ ok: true, flags: Object.values(flags), reasons: BlockAdsFlags.REASONS }))
-      .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));
-    return true;
+    return answerFlags(work, sendResponse);
   }
   if (message?.type === "FLAG_CANDIDATES") {
     // Signals a content script saw on its page. The page can influence them, so
@@ -2656,11 +2766,12 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     return false;
   }
-  if (message?.type === "GET_WEBSITE_THEME") {
-    if (sender.id !== api.runtime.id || !Number.isInteger(sender.tab?.id)) { sendResponse({ ok: false }); return false; }
-    api.storage.local.get("appearance").then(({ appearance }) => sendResponse({ ok: true, theme: websiteTheme(appearance, sender.tab.url) }),
-      () => sendResponse({ ok: false }));
-    return true;
+  if (isPageSettingsRequest(message)) {
+    if (!isExtensionFrame(sender)) {
+      sendResponse({ ok: false, error: "A content-script context is required." });
+      return false;
+    }
+    return answerPageSettings(message, sender, sendResponse);
   }
   if (message?.type === "GET_TRANSLATOR_SETTINGS") {
     const origin = translatorSenderOrigin(sender);
@@ -2672,57 +2783,6 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         serverValid: Boolean(message.serverId && saved.translatorServer?.id === message.serverId),
         autoValid: Boolean(site?.serverAuto && site.serverId === message.serverId && site.from === message.from && site.to === message.to) });
     }, () => sendResponse({ ok: false }));
-    return true;
-  }
-  if (message?.type === "GET_COSMETIC_STATE") {
-    // A frame cannot read its cross-origin top page directly. Use browser-provided
-    // sender metadata, never a page-supplied hostname, for the parent exception.
-    if (sender.id !== api.runtime.id || !Number.isInteger(sender.tab?.id)) {
-      sendResponse({ ok: false, error: "A content-script context is required." });
-      return false;
-    }
-    loadSettings().then(async ({ settings }) => {
-      const hosts = [sender.url, sender.tab.url].filter(url => /^https?:\/\//i.test(url || ""))
-        .map(url => { try { return normalizeDomain(url); } catch { return ""; } });
-      const paused = hosts.some(host => settings.whitelistedDomains.some(domain => domainMatches(host, domain)));
-      const active = settings.enabled && !paused;
-      const promptsActive = active && !hosts.some(host => settings.promptAllowedDomains.some(domain => domainMatches(host, domain)));
-      const enabled = active && settings.cosmeticFiltering &&
-        !hosts.some(host => settings.cosmeticPausedDomains.some(domain => domainMatches(host, domain)));
-      const popupGuard = message.installPopupGuard === true && await injectPopupFrame(sender, settings, active);
-      // Site rules follow this frame's own host, including a leading "www.".
-      const frameHost = /^https?:\/\//i.test(sender.url || "") ? urlParts(sender.url).host : "";
-      const data = enabled && frameHost && settings.rulesets.community_ruleset ? await loadCommunityCosmetic() : {};
-      // A frame's first request starts its scriptlets, leaving out the calls the
-      // document-start registration already ran. They follow the frame's own
-      // host, and its top page's pauses as hiding does.
-      const plan = message.installScriptlets === true && enabled && frameHost &&
-        !(settings.rulesets.community_ruleset ? data.disableAll || [] : []).some(domain => domainMatches(frameHost, domain))
-        ? scriptletPlanFor(settings, data) : null;
-      let scriptletCalls = plan ? BlockAdsScriptlets.select(plan.rules, frameHost) : [];
-      const earlyCalls = scriptletCalls.length ? BlockAdsScriptlets.select(plan.early, frameHost) : [];
-      if (earlyCalls.length && await scriptletsRegistered(frameHost, sender.frameId)) {
-        const ran = new Set(earlyCalls.map(call => JSON.stringify([call.name, ...call.args])));
-        scriptletCalls = scriptletCalls.filter(call => !ran.has(JSON.stringify([call.name, ...call.args])));
-      }
-      const scriptlets = scriptletCalls.length > 0 && await injectScriptlets(sender, scriptletCalls);
-      // The frame reports whether the bundled generic stylesheets reached it once
-      // their companion script has run. Until then, judge from the registration.
-      const staticSheets = typeof message.staticGeneric === "boolean" ? message.staticGeneric
-        : genericSheetsExpected(settings, data, sender.url);
-      const cosmetic = enabled && frameHost ? BlockAdsCosmetic.resolve(data, frameHost,
-        { generic: settings.genericCosmeticFiltering, custom: customCosmeticRules(settings.customCosmeticFilters), staticSheets }
-      ) : { siteSelectors: [], genericSelectors: [], exceptions: [], proceduralRules: [], genericStatic: false };
-      // When generic hiding applies, the selectors sent depend on that judgement;
-      // the frame asks again if its stylesheets turn out otherwise.
-      const sheetsMatter = Boolean(cosmetic.genericStatic || (enabled && frameHost && BlockAdsCosmetic.staticBundle(data) &&
-        !cosmetic.disableGeneric && !cosmetic.disableAll));
-      sendResponse({ ok: true, ...cosmetic, staticAssumed: sheetsMatter ? staticSheets : null,
-        procedural: settings.proceduralFiltering, enabled: enabled && !cosmetic.disableAll, ads: active && settings.rulesets.ads_ruleset,
-        notificationPrompts: promptsActive && settings.notificationPromptBlocking, installPrompts: promptsActive && settings.deceptivePromptBlocking,
-        deceptiveButtons: promptsActive && settings.deceptiveButtonBlocking,
-        flag: active && settings.flagSuspects, ...(popupGuard ? { popupGuard: true } : {}), ...(scriptlets ? { scriptlets: true } : {}) });
-    }).catch(() => sendResponse({ ok: false, error: "Could not read cosmetic filtering settings." }));
     return true;
   }
   if (message?.type === "CHECK_LIST_UPDATES") {

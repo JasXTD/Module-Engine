@@ -28,14 +28,14 @@
     host?.remove();
     if (originalFocus?.isConnected) originalFocus.focus({ preventScroll: true });
     if (token) {
-      try { void api.runtime.sendMessage({ type: 'CLOSE_PICKER', token }).catch(() => {}); }
+      try { void ModuleEnginePageRequests.picker({ type: 'CLOSE_PICKER', token }).catch(() => {}); }
       catch { /* A reloaded extension cannot receive cleanup from its old context. */ }
     }
   }
   globalThis.BlockAdsPicker = Object.freeze({ close });
   try {
-    const session = await api.runtime.sendMessage({ type: 'GET_PICKER_SESSION' });
-    if (disposed) return false;
+    const session = await ModuleEnginePageRequests.picker({ type: 'GET_PICKER_SESSION' });
+    if (disposed || session?.cancelled) return false;
     if (!session?.ok) throw new Error(session?.error || 'The picker session is unavailable.');
     token = session.token;
     const startUrl = location.href;
@@ -179,8 +179,8 @@
       busy = true; status('Saving…');
       for (const control of shadow.querySelectorAll('button, textarea')) control.disabled = true;
       try {
-        const response = await api.runtime.sendMessage({ type:'SAVE_PICKER_FILTER', token, selector });
-        if (disposed) return;
+        const response = await ModuleEnginePageRequests.picker({ type:'SAVE_PICKER_FILTER', token, selector });
+        if (disposed || response?.cancelled) return;
         if (!response?.ok) throw new Error(response?.error || 'Saving failed. Your preview has not been saved.');
         close();
       } catch (error) {
@@ -197,7 +197,7 @@
     listen(window, 'scroll', paint, true);
     const changed = (message, sender) => {
       if (sender.id === api.runtime.id && message?.type === 'PAGE_SETTINGS_CHANGED' && message.cosmetic) {
-        void api.runtime.sendMessage({type:'GET_COSMETIC_STATE'}).then(state => { if (!state?.ok || !state.enabled) close(); }).catch(close);
+        void ModuleEnginePageRequests.settings({type:'GET_COSMETIC_STATE'}).then(state => { if (!state?.ok || !state.enabled) close(); }).catch(close);
       }
     };
     api.runtime.onMessage.addListener(changed); listeners.push(() => api.runtime.onMessage.removeListener(changed));

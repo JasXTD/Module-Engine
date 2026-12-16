@@ -26,6 +26,10 @@ If you choose **Always translate this site** or **Auto-translate this site with 
 
 ## Data kept in your browser
 
+With a tab data grant, an isolated userscript can store an object for each tab in browser session storage. With the separate getTabs grant, it can read its saved objects and their tab IDs across matching sites. Regular tabs, private tabs and Firefox containers stay separate. Tab data is excluded from backups and expires on tab close, script disable or replacement, module shutdown or browser session end.
+
+For a manual userscript run, the extension stores the script, tab and document identifiers and a one-way digest of the current authorization in browser session storage. This allows it to check later helper calls and prevent duplicate runs. The record excludes the page URL and text. A userscript notification can open a web link or select its sending tab when you click it. Cross-origin notification links require a matching `@connect` declaration.
+
 Settings, custom filters, userscript source, cached dependencies, script values and activity records are stored locally in the browser. Both the Log and network capture exclude private-tab observations. Optional network capture is off by default and records bounded request metadata, such as URLs, timing and errors. It does not capture request headers or bodies.
 
 In Chrome and Edge store builds, opening the toolbar popup checks the current tab’s rule matches. The Log records the current site's hostname, tab ID, time, rule ID and blocking list. Detailed logging is a separate option that starts off. If enabled, it records client-blocked URLs, request types and initiating sites from regular tabs for this browser session. Credentials, query strings and fragments are removed, but paths may contain private information. These optional URL observations are excluded from MCP activity logs. The Log holds up to 1,000 entries locally. Turn off Detailed logging to stop new observations and use Clear log to remove existing entries.
@@ -38,9 +42,15 @@ While protection and **Reported Threats** are on, the extension checks the proje
 
 Enabled userscripts can read or change matching pages and may transmit information according to their code and granted access. Some helpers permit scoped cookie access or authenticated network requests. Review scripts, dependencies, site matches and requested permissions before enabling them. Third-party scripts and services have their own privacy practices.
 
+The optional `GM_audio` or `GM.audio` grant lets an isolated script in the top frame observe whether its tab is audible or muted and change its mute state. It cannot read audio samples. The `@run-in` directive limits where a script runs. Scripts can infer that their allowed browsing context matched. Only grant private browsing access to scripts you trust. Passing a Blob or File as a local download or request target reads its bytes locally. A script with network access can still choose to upload data.
+
+With `GM_infoContext`, an isolated script can identify private browsing and its Firefox container ID. The `window.postMessage` grant shares messages with other opted-in scripts on the same origin and in the same browsing context. Private-window creation and closing or focusing the current tab need separate grants and recent user activation.
+
 ## Optional MCP sharing
 
 MCP is disconnected until you pair a local client and approve the information it may access. Depending on those scopes, shared information can include extension status, script source and metadata, diagnostic logs and captured network request metadata. Your client may forward it to its configured AI provider, whose privacy and retention practices also apply.
+
+If you enable named calls on the server, approve them in MCP and share a particular document, the client can invoke its registered handlers. They may use the script's grants and return private data, including page content. Module Engine keeps a maximum of eight recent results and reports in memory per share. Stop sharing to revoke access and clear them. Previously started actions may still finish. Private and embedded documents cannot be shared.
 
 Firefox requests optional data-sharing permission before connecting. Declining leaves MCP disconnected while the blocker and userscript manager remain available. Disconnecting, closing the connected extension page or revoking permission stops further sharing; it does not retract information already received by a client or service. See the [MCP guide](docs/MCP.md) for scopes and session controls.
 

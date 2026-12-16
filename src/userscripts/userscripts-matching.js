@@ -533,8 +533,9 @@
     // An early guard runs in its own document-start registration and keeps
     // its listener until the raw script's error arrives; otherwise the raw
     // script runs synchronously after the guard in the same injection.
-    rawGuard: (metadata, name, early) => (early ? 'const ' + name + 'AtRun=' : '') +
+    rawGuard: (metadata, name, early, manual) => (early ? 'const ' + name + 'AtRun=' : '') +
       '(()=>{"use strict";let allowed=false;try{' + prelude(metadata) +
-      'allowed=scopeMatcher.allows(' + rules(metadata) + ',location.href);}catch{}\nconst name=' + JSON.stringify(name) + ';\n' +
+      'allowed=' + (manual ? 'location.href===' + JSON.stringify(manual.url) + '&&Date.now()<' + manual.expires + '&&' : '') +
+      'scopeMatcher.allows(' + rules(metadata) + ',location.href);}catch{}\nconst name=' + JSON.stringify(name) + ';\n' +
       'return (' + guardDecision.toString() + ')(name,allowed,' + early + ');})();' });
 })();

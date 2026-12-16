@@ -211,6 +211,8 @@ function ConvertFrom-CommunityLists($Lists, [string[]]$ProtectedDomains = @()) {
     $infoLists = @()
     foreach ($list in $Lists) {
         $header = @{}
+        # Keep supplements additive. A DNR allow would affect other lists too.
+        $supplemental = $list.id -cin @('easyprivacy','ublock-privacy','ublock-badware','ublock-quick-fixes')
         # Open !#if blocks, innermost last, and why the current lines are left out
         # ($null while they are used); see convert() in community-lists.js.
         $blocks = [Collections.Generic.List[object]]::new()
@@ -242,6 +244,9 @@ function ConvertFrom-CommunityLists($Lists, [string[]]$ProtectedDomains = @()) {
                 continue
             }
             if ($leftOut) { & $skip $leftOut; continue }
+            if ($supplemental -and ($line.StartsWith('@@') -or $line.Contains('#@'))) {
+                & $skip 'supplement: cross-list exception'; continue
+            }
             $cosmetic = $CommunityCosmetic.Match($line)
             if ($cosmetic.Success) {
                 $sep = $cosmetic.Groups['sep'].Value
@@ -362,6 +367,10 @@ function ConvertFrom-CommunityLists($Lists, [string[]]$ProtectedDomains = @()) {
                 elseif ($name -ceq 'important' -and !$negated) { $important = $true }
                 elseif ($name -ceq 'popup' -and !$negated) { $null = $types.Add('main_frame'); $pageLoad = $true }
                 elseif ($name -in @('document','doc') -and !$negated -and !$exception) { $null = $types.Add('main_frame'); $pageLoad = $true }
+                elseif ($list.id -ceq 'ublock-badware' -and $option -ceq 'all' -and $options.Count -eq 1 -and $CommunityDomainOnly.IsMatch($pattern)) {
+                    $null = $types.Add('main_frame')
+                    foreach ($type in $CommunityTypeMap.Values) { $null = $types.Add($type) }
+                }
                 elseif ($CommunityTypeMap.ContainsKey($name)) { $null = ($negated ? $excludedTypes : $types).Add($CommunityTypeMap[$name]) }
                 else { $reason = "network: unsupported option $($name -replace '=.*$', '=')" }
                 if ($reason) { break }

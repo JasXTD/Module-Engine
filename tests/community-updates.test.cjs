@@ -18,7 +18,7 @@ const protectedDomains = [...json('rules/reviewed-domains.json').domains.filter(
   ...json('rules/site-ad-hosts-info.json').map(item => item.domain)];
 // As the extension converts: downloaded texts, and the packaged snapshot of lists that change only with releases.
 const convert = texts => lists.convert(fixture.catalog.lists.map(list => ({ id: list.id, title: list.title,
-  text: list.updates === 'release' ? fixture.snapshot(list.id) : texts[list.id] })),
+  text: texts[list.id] ?? fixture.snapshot(list.id) })),
 { protectedDomains, compileSelector: cosmetic.compileSelector, parseScriptlet: scriptlets.parseBody });
 
 // What a set of rules does: one fact per merged domain, one per other rule.
@@ -119,4 +119,12 @@ test('signed asset requests stay at fixed names, reject redirects, and enforce s
   await assert.rejects(updates.fetchAsset(base, name, manifest, () => new Response(stream, { headers: { 'content-length': '1' } })), /larger than/);
   assert.equal(cancelled, true);
   assert.equal(stream.locked, false);
+});
+
+test('newer signed revisions cannot roll a supplemental uBlock snapshot backwards', () => {
+  const version = day => ({ id:'ublock-privacy', title:'Privacy', lastModified:day + ' Dec 2026 08:30 UTC' });
+  assert.equal(updates.compareVersions([version(10)], [version(11)]), true);
+  assert.equal(updates.compareVersions([version(10)], [version(10)]), false);
+  assert.throws(() => updates.compareVersions([version(10)], [version(9)]), /older/);
+  assert.throws(() => updates.compareVersions([version(10)], [version('invalid')]), /Invalid/);
 });
