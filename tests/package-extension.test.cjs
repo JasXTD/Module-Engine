@@ -19,6 +19,7 @@ const run = (file, ...args) => execFileSync(process.execPath, [file, ...args], {
 const fails = (file, ...args) => { try { run(file, ...args); } catch (error) { return error.stderr; } throw new Error('expected a failure: ' + args.join(' ')); };
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const names = { chromium: `module-engine-${manifest.version}-chromium.zip`, firefox: `module-engine-${manifest.version}-firefox.zip` };
+const nextVersion = manifest.version.replace(/\d+$/, digits => String(Number(digits) + 1));
 
 let built = null;
 function buildOnce() {
@@ -158,11 +159,10 @@ test('version bumps must go up and keep the manifest otherwise unchanged', () =>
   assert.match(fails(local, 'version', manifest.version), /not higher/);
   assert.match(fails(local, 'version', '1.2.x'), /Invalid version/);
   assert.match(fails(local, 'version', '70000.0.0'), /Invalid version/);
-  const next = manifest.version.replace(/\d+$/, digits => String(Number(digits) + 1));
-  run(local, 'version', next);
+  run(local, 'version', nextVersion);
   const after = fs.readFileSync(path.join(copy, 'manifest.json'), 'utf8');
-  assert.equal(JSON.parse(after).version, next);
-  assert.equal(after, before.replace(`"version": "${manifest.version}"`, `"version": "${next}"`), 'only the version changed');
+  assert.equal(JSON.parse(after).version, nextVersion);
+  assert.equal(after, before.replace(`"version": "${manifest.version}"`, `"version": "${nextVersion}"`), 'only the version changed');
   assert.ok(packaging.compareVersions('1.10.0', '1.9.9') > 0 && packaging.compareVersions('2.0', '2.0.0') === 0);
 });
 
@@ -187,26 +187,26 @@ test('the Firefox update manifest requires the publisher hash, signature markers
   const args = (file, version) => ['firefox-update', '--xpi', file, '--link', link(version), '--manifest', updates];
   const add = (file, version) => run(script, ...args(file, version), '--amo-hash', hash(file));
   const rejected = file => fails(script, ...args(file, '1'), '--amo-hash', hash(file));
-  const markers = repack();
-  assert.match(fails(script, ...args(markers, '1')), /--amo-hash/);
-  assert.match(fails(script, ...args(markers, '1'), '--amo-hash', 'sha256:invalid'), /--amo-hash/);
-  assert.match(fails(script, ...args(markers, '1'), '--amo-hash', hash(repack({ manifest: { version: '1.10.0' } }))), /does not match/);
+  const current = repack(), later = repack({ manifest: { version: nextVersion } });
+  assert.notEqual(hash(current), hash(later), 'the two release fixtures must have different hashes');
+  assert.match(fails(script, ...args(current, manifest.version)), /--amo-hash/);
+  assert.match(fails(script, ...args(current, manifest.version), '--amo-hash', 'sha256:invalid'), /--amo-hash/);
+  assert.match(fails(script, ...args(current, manifest.version), '--amo-hash', hash(later)), /does not match/);
   assert.match(rejected(repack({}, false)), /signature files/);
   assert.match(rejected(repack({ gecko: { id: 'other@example.com' } })), /add-on ID is other@example.com/);
   assert.match(rejected(repack({ gecko: { update_url: undefined } })), /no update_url/);
   assert.match(fails(script, 'firefox-update', '--xpi', repack(), '--link', 'http://example.com/a.xpi', '--manifest', updates), /https/);
   assert.equal(fs.existsSync(updates), false, 'refused packages write nothing');
-  const later = repack({ manifest: { version: '1.10.0' } }), current = repack();
-  add(later, '1.10.0');
+  add(later, nextVersion);
   add(current, manifest.version);
   const beforeRejection = fs.readFileSync(updates);
-  assert.match(fails(script, ...args(later, '1.10.0'), '--amo-hash', hash(current)), /does not match/);
+  assert.match(fails(script, ...args(later, nextVersion), '--amo-hash', hash(current)), /does not match/);
   assert.deepEqual(fs.readFileSync(updates), beforeRejection);
   add(current, manifest.version);
   const written = JSON.parse(fs.readFileSync(updates, 'utf8'));
   const id = manifest.browser_specific_settings.gecko.id;
   assert.deepEqual(Object.keys(written), ['addons']);
-  assert.deepEqual(written.addons[id].updates.map(entry => entry.version), [manifest.version, '1.10.0'], 'sorted by version, one entry per version');
-  assert.deepEqual(written.addons[id].updates[1], { version: '1.10.0', update_link: link('1.10.0'), update_hash: 'sha256:' + sha(fs.readFileSync(later)),
+  assert.deepEqual(written.addons[id].updates.map(entry => entry.version), [manifest.version, nextVersion], 'sorted by version, one entry per version');
+  assert.deepEqual(written.addons[id].updates[1], { version: nextVersion, update_link: link(nextVersion), update_hash: 'sha256:' + sha(fs.readFileSync(later)),
     applications: { gecko: { strict_min_version: manifest.browser_specific_settings.gecko.strict_min_version } } });
 });
