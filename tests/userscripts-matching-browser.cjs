@@ -54,7 +54,7 @@ async function runMatching({ b, manager, send, check, until, port, aliasState, e
     const target = await b.open(url); pages.add(target);
     // The blocker also requests its state on startup. Wait for its applied
     // shield before closing the fixture, so its pending reply is not dropped.
-    await until('document.body.dataset.matchingSettled === "true" && Boolean(document.getElementById("blockads-cosmetic-shield"))', target);
+    await until('document.body.dataset.matchingSettled === "true" && Boolean([...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")))', target);
     return target;
   };
   const marker = 'document.body.dataset.matchingRan="true";';

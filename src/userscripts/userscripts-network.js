@@ -359,6 +359,7 @@
         try {
           const data = typeof api.runtime.getBrowserInfo === 'function'
             ? await BlockAdsXHR.request(input, signal, emit) : await offscreen.xhr(input, signal, emit);
+          if (data.finalUrl?.split('#')[0] !== details.url) fail('The upload response URL did not match the approved destination.');
           const responseHeaders = new Headers();
           for (const line of data.headers.split(/\r?\n/)) { const colon = line.indexOf(':'); if (colon > 0) responseHeaders.append(line.slice(0, colon), line.slice(colon + 1).trim()); }
           response = new Response([204, 205, 304].includes(data.status) ? null : decode(data.body, limit), { status: data.status, statusText: data.statusText, headers: responseHeaders });

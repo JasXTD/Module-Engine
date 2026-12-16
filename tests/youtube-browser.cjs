@@ -79,7 +79,7 @@ async function verify({ browser, send, state, until, check, origin }) {
       }
     };
     const act = code => evaluate(`(() => { ${code}; return true; })()`);
-    await wait('v.duration === 2 && v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 1.9 && document.getElementById("blockads-cosmetic-shield")');
+    await wait('v.duration === 2 && v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 1.9 && [...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     check(await evaluate('earlyClean && batch.parts.length === 20 && batch.parts.every(part => !part.playerResponse.adSlots && part.playerResponse.streamingData.keep)'), 'native MAIN document_start precedes the first inline script and cleans nested batches');
     check(await evaluate('getComputedStyle(document.getElementById("ad")).display === "none" && getComputedStyle(document.getElementById("normal")).display !== "none"'), 'cosmetic ad filtering and ordinary content remain intact');
     check(await evaluate(`fetch('/youtubei/v1/player').then(r => r.json()).then(data => !data.envelope.playerResponse.playerAds && data.envelope.playerResponse.videoDetails.videoId === 'owned-offline')`), 'native fetch Response.json cleans a player response');
@@ -122,7 +122,7 @@ async function verify({ browser, send, state, until, check, origin }) {
     check(!(await readScripts()).some(script => script.id === 'youtube-ads'), 'ad-layer pause removes registration and restores current media');
     const disabled = await open('/youtube-fixture?disabled'); check(await browser.evaluate('!earlyClean && Boolean(ytInitialPlayerResponse.adSlots)', disabled), 'new page stays unfiltered while the ad layer is off');
     await patch({ rulesets: { ...original.rulesets, ads_ruleset: true } }); await wait('v.muted');
-    await patch({ cosmeticFiltering: false }); await wait('!document.getElementById("blockads-cosmetic-shield")');
+    await patch({ cosmeticFiltering: false }); await wait('![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     check(await evaluate('v.muted && v.playbackRate === 16'), 'video fallback is independent of cosmetic hiding');
     await patch({ cosmeticFiltering: true, whitelistedDomains: ['127.0.0.1'] }); await wait('!v.muted');
     check((await readScripts()).find(script => script.id === 'youtube-ads').excludeMatches.some(pattern => pattern.includes('127.0.0.1')), 'native in-place update excludes a paused site');
@@ -135,7 +135,7 @@ async function verify({ browser, send, state, until, check, origin }) {
     }
     const other = await open('/not-youtube');
     await browser.evaluate('(p.classList.add("ad-showing"), v.dispatchEvent(new Event("playing")), true)', other);
-    await until(browser, 'document.getElementById("blockads-cosmetic-shield")', other);
+    await until(browser, '[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))', other);
     check(await browser.evaluate('!earlyClean && !v.muted && v.playbackRate === 1', other), 'matching-looking player markup outside YouTube is untouched');
     await act(`addEventListener('pagehide', () => sessionStorage.setItem('youtubeHide', JSON.stringify({muted:v.muted,rate:v.playbackRate})), {once:true}); location.href='/not-youtube?departed';`);
     await until(browser, 'location.pathname === "/not-youtube" && document.readyState === "complete"', page);

@@ -164,6 +164,8 @@ try {
 @@||ads-one.fixture-unit.net/allowed.js`$script,domain=partner.fixture-unit.net
 @@/ad-loader.js`$domain=video.fixture-unit.net
 @@||$protectedAd/x.js
+@@||a.b*/fixture.js
+@@||name.*/fixture.js
 ||popunder.fixture-unit.net^`$popup
 /popclick?zone=`$popup
 /^https?:\/\/regex\.fixture-unit\.net/`$script
@@ -211,6 +213,9 @@ news.fixture-unit.net#`$#abort-on-property-read ads
     $partner = & $byFilter '||ads-one.fixture-unit.net/allowed.js'
     Assert-True ($partner[0].action.type -ceq 'allow' -and $partner[0].priority -eq 2) 'exceptions become allow rules below reported threats'
     Assert-True ((& $byFilter '/ad-loader.js')[0].condition.excludedRequestDomains -contains $protectedAd) 'path exceptions exclude BlockAds-blocked domains'
+    foreach ($wild in '||a.b*/fixture.js','||name.*/fixture.js') {
+        Assert-True ((& $byFilter $wild)[0].condition.excludedRequestDomains -contains $protectedAd) 'wildcard host exceptions exclude protected destinations'
+    }
     Assert-True (!(& $byFilter "||$protectedAd/x.js").Count) 'exceptions for BlockAds-blocked domains are dropped'
     $pop = & $byHost 'popunder.fixture-unit.net'
     Assert-True ((@($pop[0].condition.resourceTypes) -join ',') -ceq 'main_frame' -and !$pop[0].condition.domainType) 'host pop-up filters block page loads to that host'

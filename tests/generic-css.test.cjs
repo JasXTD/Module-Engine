@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const { compile, scope, groupable } = require('../scripts/compile-generic-css.cjs');
 const { GENERIC_OFF_ATTRIBUTE } = globalThis.BlockAdsCosmetic;
 const root = path.resolve(__dirname, '..');
-const condition = `:not(:where([${GENERIC_OFF_ATTRIBUTE}] *))`;
+const condition = `:not(:where(:root[${GENERIC_OFF_ATTRIBUTE}] *))`;
 const DECLARATION = ' { display: none !important; }';
 
 test('the revocation condition reaches every subject, before pseudo-elements and through escapes', () => {

@@ -163,6 +163,17 @@ const eventually = async predicate => {
 const json = value => JSON.parse(JSON.stringify(value));
 const tabDataGrants = ['GM.getTab', 'GM.getTabs', 'GM.saveTab', 'GM_getTab', 'GM_getTabs', 'GM_saveTab'].map(name => '// @grant ' + name + '\n').join('');
 const tabDataBody = 'globalThis.helpers = { GM, GM_getTab, GM_getTabs, GM_saveTab };';
+test('review names public-suffix network and cookie scopes without expanding access', () => {
+  for (const entry of ['com', '*.co.uk', 'github.io']) {
+    const before = source('Scope', '// @grant GM.cookie\n// @connect self\n');
+    const after = before.replace('connect self', 'connect ' + entry);
+    assert.match(core.parse(after).warnings.join(' '), /every host under .*HttpOnly/);
+    assert.match(core.accessChange(before, after).join(' '), /every host under/);
+  }
+  assert.equal(core.connectScope('news.example.com'), 'news.example.com');
+  assert.match(core.parse(source('Local', '// @grant GM.xmlHttpRequest\n')).warnings.join(' '), /local services/);
+});
+
 test('context and disclosure changes preserve review and never auto-expand scope', () => {
   const restricted = source('Context', '// @run-in normal-tabs\n// @antifeature ads Help fund development\n');
   const meta = core.parse(restricted);
@@ -425,6 +436,9 @@ test('diagnostics require active capture, current capability, matching native wo
   assert.equal((await h.value(s.id, 'diagnostic', payload, { ...h.sender(), userScriptWorldId: 'other' })).ok, false);
   assert.equal((await h.value(s.id, 'diagnostic', payload)).ok, true); assert.equal(entries[0].scriptId, s.id);
   assert.equal((await h.value(s.id, 'diagnostic', { ...payload, message: 'x'.repeat(2049) })).ok, false);
+  for (const tab of [{ id: 7, incognito: true }, { id: 7 }])
+    assert.equal((await h.value(s.id, 'diagnostic', payload, { ...h.sender(), tab })).ok, false);
+  assert.equal(entries.length, 1);
   h.host.setDiagnosticSink(null); assert.equal((await h.value(s.id, 'diagnostic', payload)).ok, false); assert.equal(entries.length, 1);
   const noGrant = await h.enable(await h.save('No messaging', '// @grant none\n')); h.host.setDiagnosticSink(entry => entries.push(entry));
   assert.equal((await h.value(noGrant.id, 'diagnostic', payload)).ok, false);
@@ -1095,6 +1109,9 @@ test('HTTP, upload and download helpers require anonymous transport outside the 
     await assert.rejects(helpers.xmlHttpRequest({ url }), /anonymous/);
     await assert.rejects(helpers.xmlHttpRequest({ url, method: 'POST', data: 'fixture', upload: { onprogress() {} } }), /anonymous/);
     await assert.rejects(helpers.download({ url, name: 'fixture.bin' }), /anonymous/);
+    if (tab.incognito !== false)
+      await assert.rejects(helpers.download({ url, anonymous: true, name: 'private.bin' }), /non-private/);
+    assert.equal(h.state.downloads.size, 0);
     assert.equal(state.hits.length, before);
     assert.equal((await helpers.xmlHttpRequest({ url, anonymous: true })).status, 200);
     realm.event('pagehide'); await h.host.setEnabled(false);
@@ -1742,6 +1759,46 @@ test('GM_info includes translated labels and the declared run time without discl
   assert.deepEqual(info.script.description_i18n,{fr:'Exemple'});
   assert.equal(info.script['run-at'],'document-start');
   assert.equal(info.downloadMode,'browser');
+});
+
+test('native messaging and displayed menu strings resist named elements and hidden Unicode', async () => {
+  const h = harness(), script = await h.enable(await h.save('Menu', '// @grant GM_registerMenuCommand\n', 'globalThis.menu = GM_registerMenuCommand;'));
+  const realm = h.realm(script.id, 7, { globals: { browser: { runtime: { nodeType: 1 } } } });
+  realm.context.menu('Open\u202E', () => {}, { title: 'Title\u2066' });
+  let menu;
+  await eventually(async () => menu = (await h.command({ type: 'US_MENU_LIST', tabId: 7 })).commands[0]);
+  assert.equal(menu.caption, 'Open\\u202E');
+  assert.equal(menu.title, 'Title\\u2066');
+});
+
+test('upload responses must match the approved destination before any response data is published', async t => {
+  let url;
+  class FixtureXHR {
+    upload = new EventTarget();
+    open() {}
+    getResponseHeader() { return null; }
+    getAllResponseHeaders() { return ''; }
+    abort() { this.onabort(); }
+    send() {
+      this.responseURL = url;
+      this.readyState = 2; this.status = 200;
+      this.onreadystatechange();
+      this.onprogress({ loaded: 4 });
+      this.onload();
+    }
+  }
+  t.after(() => { delete globalThis.XMLHttpRequest; });
+  globalThis.XMLHttpRequest = FixtureXHR;
+  const events = [];
+  const request = () => BlockAdsXHR.request({ url: 'https://example.test/path#marker', headers: {}, limit: 16 },
+    new AbortController().signal, event => events.push(event));
+  for (url of ['', 'https://other.test/path', 'https://example.test/path?q=1']) {
+    await assert.rejects(request(), /approved destination/);
+    assert.equal(events.length, 0);
+  }
+  url = 'https://example.test/path';
+  assert.equal((await request()).status, 200);
+  assert.ok(events.some(event => event.event === 'progress'));
 });
 
 test('menu icons accept bounded raster data and ignore remote or executable content', async () => {
@@ -2730,6 +2787,41 @@ test('broker denies stale top/subframe URLs, replaced documents and failed live 
   }
   h.state.faults.frameProbe = 1;
   assert.equal((await h.value(script.id, 'get', { key: 'x' })).ok, false);
+});
+
+test('a stalled run-in launch cannot hold the manager or execute an expired script', async t => {
+  const h = harness(), from = { ...h.sender(), documentId: crypto.randomUUID() };
+  let launched;
+  h.api.userScripts.execute = details => { launched = details; return new Promise(() => {}); };
+  const script = await h.enable(await h.save('Bound launch', '// @run-in normal-tabs\n', 'globalThis.started=true;'));
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const pending = h.value(script.id, 'runIn', {}, from);
+  await eventually(() => launched);
+  const disable = h.command({ type: 'US_ENABLE', id: script.id, revision: script.revision, enabled: false });
+  t.mock.timers.tick(2001);
+  assert.match((await pending).error, /timed out/);
+  assert.equal((await disable).scripts[0].enabled, false);
+  const context = vm.createContext({ Date, location: { href: from.url } });
+  for (const item of launched.js) vm.runInContext(item.code, context);
+  assert.equal(context.started, undefined);
+});
+
+test('stalled frame probes stay bounded per tab and preserve capacity for another tab', async t => {
+  let calls = 0;
+  const h = harness(undefined, { frameProbe: target => {
+    if (target.tabId === 7) { calls++; return new Promise(() => {}); }
+    return [{ frameId: 0, result: h.sender().url }];
+  } });
+  const script = await h.enable(await h.save('Frames', '// @grant GM.getValue\n'));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (let frameId = 0; frameId < 16; frameId++) {
+    const pending = h.value(script.id, 'get', { key: 'x' }, { ...h.sender(), frameId });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(2001);
+    assert.equal((await pending).ok, false);
+  }
+  assert.equal(calls, 4);
+  assert.equal((await h.value(script.id, 'get', { key: 'x' }, { ...h.sender(), tab: { id: 8, incognito: false } })).ok, true);
 });
 
 test('a stalled frame probe releases manager controls, never authorizes later and does not accumulate probes', { timeout: 6000 }, async () => {

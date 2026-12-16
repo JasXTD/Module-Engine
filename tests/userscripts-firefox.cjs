@@ -131,7 +131,7 @@ const root = path.resolve(__dirname, '..');
         check('All twelve short-lived frames ran and unloaded', true);
         await until(`(() => {
           const frame = document.querySelector('#survivor').contentDocument;
-          return frame?.readyState === 'complete' && frame.getElementById('blockads-cosmetic-shield') &&
+          return frame?.readyState === 'complete' && [...frame.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")) &&
             frame.documentElement.getAttribute('data-module-engine-dark') === 'off';
         })()`, target);
         check('Surviving frame receives the theme and filtering decisions and still blocks ads',

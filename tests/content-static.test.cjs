@@ -58,13 +58,13 @@ test('Firefox page reads release their ports on reply, trusted navigation, disco
   assert.equal(timers.size, 0);
 });
 
-function load({ readyState = 'loading', compatMode = 'CSS1Compat' } = {}) {
+function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering = false } = {}) {
   const attributes = new Map(), nodes = [], listeners = {}, requests = [];
   const element = () => ({ id: '', ownerDocument:document, textContent: '', isConnected: false,
     append(text) { this.textContent += text; },
     remove() { this.isConnected = false; nodes.splice(nodes.indexOf(this), 1); } });
   const document = {
-    readyState, head: null, compatMode, contentType:'text/html',
+    readyState, prerendering, head: null, compatMode, contentType:'text/html',
     documentElement: {
       hasAttribute: name => attributes.has(name), setAttribute: (name, value) => attributes.set(name, String(value)),
       removeAttribute: name => attributes.delete(name), appendChild: node => { node.isConnected = true; nodes.push(node); }
@@ -84,8 +84,8 @@ function load({ readyState = 'loading', compatMode = 'CSS1Compat' } = {}) {
   let watching = null;
   context.MutationObserver = class {
     constructor(callback) { this.callback = callback; }
-    observe() { watching = this.callback; }
-    disconnect() { watching = null; }
+    observe(target) { if (target === document) watching = this.callback; else listeners.root = this.callback; }
+    disconnect() { if (watching === this.callback) watching = null; }
   };
   context.window = context;
   context.addEventListener = (type, listener) => { listeners['window-' + type] = listener; };
@@ -93,14 +93,14 @@ function load({ readyState = 'loading', compatMode = 'CSS1Compat' } = {}) {
   for (const file of ['src/shared/page-requests.js', 'src/blocking/cosmetic.js', 'src/blocking/content.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
-    requests, attributes, listeners, watcher: () => watching,
+    document, requests, attributes, listeners, watcher: () => watching,
     insert(id) { nodes.push({ id }); watching?.(); },
     revoked: () => attributes.has(ATTRIBUTE),
-    style: () => nodes.find(node => node.id === 'blockads-cosmetic-shield')?.textContent || '',
+    style: () => nodes.find(node => node.ownerDocument === document && !node.id)?.textContent || '',
     // The registered companion script, run by the browser after the manifest scripts.
     companion: () => vm.runInContext(fs.readFileSync(path.join(root, 'src/blocking/generic-static.js'), 'utf8'), context),
     async reply(state, index = requests.length - 1) {
-      requests[index].resolve({ ok: true, enabled: true, genericStatic: true, staticAssumed: true, siteSelectors: [], genericSelectors: [], exceptions: [], proceduralRules: [], ...state });
+      requests[index].resolve({ ok: true, scriptletsDecided: !!requests[index].message.installScriptlets, enabled: true, genericStatic: true, staticAssumed: true, siteSelectors: [], genericSelectors: [], exceptions: [], proceduralRules: [], ...state });
       await settle();
     },
     async fail(index = requests.length - 1) { requests[index].reject(new Error('Receiving end does not exist.')); await settle(); },
@@ -273,6 +273,22 @@ test('an open page replaces its CSS on a community list revision and ignores rou
   await reply('.bundled');
   await page.reply({ genericStatic: false, staticAssumed: false, siteSelectors: ['.stale'] }, page.requests.length - 2);
   assert.ok(page.style().includes('.bundled') && !page.style().includes('.stale'), 'a late update reply cannot undo rollback');
+});
+
+test('prerendering waits for activation and a deferred decision leaves scriptlets eligible', async () => {
+  const page = load({ prerendering: true });
+  await page.loaded();
+  assert.equal(page.requests.length, 0);
+  page.document.prerendering = false;
+  page.listeners.prerenderingchange({ isTrusted: true });
+  await page.reply({ deferred: true });
+  await page.changed();
+  assert.equal(page.requests[1].message.installScriptlets, true);
+  await page.reply({});
+  page.companion();
+  page.attributes.set(ATTRIBUTE, '');
+  page.listeners.root();
+  assert.equal(page.revoked(), false);
 });
 
 test('a document asks for its scriptlets in its first answered request only, and again only after a failure', async () => {

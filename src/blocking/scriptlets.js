@@ -345,7 +345,7 @@
     };
     // Aborted scripts end with an uncaught ReferenceError; keep those out of the
     // page's error handlers and console.
-    const magic = 'ModuleEngine' + win.Math.random().toString(36).slice(2);
+    const magic = win.Math.random().toString(36).slice(2) + win.Math.random().toString(36).slice(2);
     if (calls.some(call => ['abort-on-property-read', 'abort-on-property-write', 'abort-current-script', 'abort-on-stack-trace'].includes(call?.name))) {
       try {
         apply(listen, win, ['error', event => {
@@ -766,10 +766,7 @@
       wrapGlobal('eval', (target, self, args) => matches(args[0]) ? undefined : apply(target, self, args));
     }
     function alertBuster() {
-      wrapGlobal('alert', (_target, _self, args) => {
-        try { win.console.info('[Module Engine] Stopped an alert:', text(args[0])); } catch { /* No console. */ }
-        return undefined;
-      });
+      wrapGlobal('alert', () => undefined);
     }
     function setStorageItem(kind, key, raw) {
       let store;

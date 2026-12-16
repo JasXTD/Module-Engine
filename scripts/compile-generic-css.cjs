@@ -154,7 +154,7 @@ function compile(cosmetic, { attribute = GENERIC_OFF_ATTRIBUTE } = {}) {
   if (!cosmetic || !Array.isArray(cosmetic.generic) || !cosmetic.allow || typeof cosmetic.allow !== 'object' || !Array.isArray(cosmetic.exceptions)) {
     throw new Error('Invalid generic stylesheet input.');
   }
-  const condition = `:not(:where([${attribute}] *))`;
+  const condition = `:not(:where(:root[${attribute}] *))`;
   const never = new Set(cosmetic.allow['*'] || []), perFrameOnly = new Set(), sitesBySelector = new Map();
   const except = (selector, sites) => {
     if (!sitesBySelector.has(selector)) sitesBySelector.set(selector, new Set());

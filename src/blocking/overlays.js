@@ -17,6 +17,9 @@
 
   function create({ document: doc, isAlive = () => true, onProblem = () => {} }) {
     const win = doc.defaultView;
+    // Keep named form controls from replacing methods used by the scanner.
+    const nativeMatches = win.Element.prototype.matches;
+    const query = win.Element.prototype.querySelector;
     const marker = 'data-module-engine-overlay-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
     const hidden = new Map(), styles = new Map(), inert = new Map(), sheets = new Map();
     // Root styles seen while no prompt was hidden and no override was ours.
@@ -53,7 +56,7 @@
       return null;
     };
     const safe = element => element !== doc.documentElement && element !== doc.body && element !== doc.head &&
-      !element.matches(protectedContent) && !element.querySelector(protectedContent) && !element.shadowRoot?.querySelector(protectedContent);
+      !nativeMatches.call(element, protectedContent) && !query.call(element, protectedContent) && !element.shadowRoot?.querySelector(protectedContent);
 
     // The policies select controls by tag, role or type and read their labels.
     // Re-index just new subtrees and the ancestors whose text could have changed.
@@ -76,20 +79,20 @@
     }
 
     function indexElement(node, selector) {
-      if (!node.matches(selector)) { index.delete(node); return; }
+      if (!nativeMatches.call(node, selector)) { index.delete(node); return; }
       // With one action group a match outside the structural selectors
       // already identifies a control. A dialog or main may itself be one.
-      const structural = node.matches(structure);
+      const structural = nativeMatches.call(node, structure);
       const policies = [];
       for (const [actions, group] of groups) {
-        if ((structural || groups.size > 1) && !node.matches(actions)) continue;
+        if ((structural || groups.size > 1) && !nativeMatches.call(node, actions)) continue;
         // The live value of an input can change without any DOM mutation.
         if (node.localName === 'input') { policies.push(...group); continue; }
         // Share the normalized text only for this element in this pass.
         const label = group[0].label, value = label?.(node);
         for (const rule of group) if (rule.anchor(node, rule.label === label ? value : undefined)) policies.push(rule);
       }
-      const modal = structural && node.matches(overlaySelector), main = structural && node.matches(mainSelector);
+      const modal = structural && nativeMatches.call(node, overlaySelector), main = structural && nativeMatches.call(node, mainSelector);
       if (policies.length || modal || main) index.set(node, { policies, modal, main });
       else index.delete(node);
     }
@@ -167,7 +170,7 @@
       for (let node = anchor, depth = 0; node && depth < 10; node = parentOf(node), depth++) {
         if (node === doc.documentElement || node === doc.body) return false;
         let overlay = cache.get(node);
-        if (overlay === undefined) cache.set(node, overlay = node.matches(overlaySelector) || win.getComputedStyle(node).position === 'fixed');
+        if (overlay === undefined) cache.set(node, overlay = nativeMatches.call(node, overlaySelector) || win.getComputedStyle(node).position === 'fixed');
         if (overlay) return true;
       }
       return false;
@@ -180,7 +183,7 @@
         const scope = node.shadowRoot || node;
         if (!rule.matches(scope)) continue;
         const style = win.getComputedStyle(node), box = node.getBoundingClientRect();
-        const overlay = node.matches(overlaySelector) || style.position === 'fixed' &&
+        const overlay = nativeMatches.call(node, overlaySelector) || style.position === 'fixed' &&
           box.width >= (rule.small ? 200 : win.innerWidth * 0.4) && box.height >= (rule.small ? 60 : Math.min(200, win.innerHeight * 0.25));
         if (overlay && (visible(node) || hidden.has(node))) result = node;
       }
@@ -192,12 +195,12 @@
       // Ancillary scrims and nested dialogs share the same ownership budget.
       // Leave excess elements alone and retry when a slot is freed.
       if (!record && hidden.size >= maxHidden) return;
-      if (!record) record = { modal: element.matches('dialog:modal'), open: element.localName === 'dialog' && element.open,
-        popover: element.matches(':popover-open'), owner, rule };
+      if (!record) record = { modal: nativeMatches.call(element, 'dialog:modal'), open: element.localName === 'dialog' && element.open,
+        popover: nativeMatches.call(element, ':popover-open'), owner, rule };
       if (rule) { record.rule = rule; record.owner = null; }
       // display:none alone leaves a modal dialog's native inertness active.
       if (element.localName === 'dialog' && element.open) element.close();
-      if (element.matches(':popover-open')) element.hidePopover();
+      if (nativeMatches.call(element, ':popover-open')) element.hidePopover();
       const root = element.getRootNode();
       let sheet = sheets.get(root);
       if (!sheet?.isConnected) {
@@ -217,7 +220,7 @@
         if (record.modal) element.showModal();
         else element.show();
       }
-      if (record.popover && element.hasAttribute('popover') && !element.matches(':popover-open')) element.showPopover();
+      if (record.popover && element.hasAttribute('popover') && !nativeMatches.call(element, ':popover-open')) element.showPopover();
     }
 
     function setStyle(element, property, value) {
@@ -299,7 +302,7 @@
       // inert widgets. Some layouts have no semantic main element.
       const contentRoots = new Set([doc.documentElement, doc.body].filter(Boolean));
       for (const main of mains) {
-        if (!main.isConnected || !main.matches(mainSelector)) continue;
+        if (!main.isConnected || !nativeMatches.call(main, mainSelector)) continue;
         for (let node = main; node; node = parentOf(node)) contentRoots.add(node);
       }
       for (const node of contentRoots) if (node.hasAttribute('inert')) { inert.set(node, node.getAttribute('inert')); node.removeAttribute('inert'); }
@@ -342,12 +345,12 @@
         for (const [popup, { rule, anchor }] of matches) {
           if (desired.size >= maxHidden) break;
           if (desired.has(popup) || !popup.isConnected || !anchor.isConnected || popup.ownerDocument !== doc) continue;
-          if (yielded && (!anchor.matches(rule.selector) || !rule.anchor(anchor) || popupFor(anchor, rule) !== popup)) continue;
+          if (yielded && (!nativeMatches.call(anchor, rule.selector) || !rule.anchor(anchor) || popupFor(anchor, rule) !== popup)) continue;
           desired.set(popup, rule);
         }
-        const isOtherModal = element => element.isConnected && element.matches(modalSelector) &&
+        const isOtherModal = element => element.isConnected && nativeMatches.call(element, modalSelector) &&
           !promptOwner(element, desired) && visible(element) &&
-          (element.matches(':modal,:popover-open,[role="dialog"]') || element.getAttribute('aria-modal') === 'true');
+          (nativeMatches.call(element, ':modal,:popover-open,[role="dialog"]') || element.getAttribute('aria-modal') === 'true');
         // A login or other legitimate dialog can open behind the cursor.
         // Check direct changes now. Leave page locks alone until the queued
         // pass can check any newly inserted subtrees and oversized bursts.
@@ -380,7 +383,7 @@
         // Reserve space for confirmed prompts before closing nested native
         // modals or hiding decorative siblings.
         for (const [popup, rule] of desired) hide(popup, null, rule);
-        for (const dialog of modals) if (!hidden.has(dialog) && dialog.isConnected && dialog.matches('dialog[open],[popover]')) {
+        for (const dialog of modals) if (!hidden.has(dialog) && dialog.isConnected && nativeMatches.call(dialog, 'dialog[open],[popover]')) {
           const owner = promptOwner(parentOf(dialog), desired);
           if (owner) hide(dialog, owner);
         }

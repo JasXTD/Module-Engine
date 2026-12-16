@@ -32,7 +32,7 @@ function pageFixture(request, response) {
     'new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.localName==="script")s.texts.push(node.textContent);}).observe(document,{childList:true,subtree:true});' +
     'document.addEventListener("DOMNodeInserted",event=>{s.mutationEvents++;if(event.target.localName==="script")s.texts.push(event.target.textContent);});})();</script>';
   response.end('<!doctype html><html><head>' + spy + '<script>window.pageObject={count:7,add(n){return this.count+=n;}};const pageLexical=11;' +
-    'window.startObserved=document.documentElement.dataset.pageStart;</script></head><body><h1>Owned page fixture</h1>' +
+    'window.startObserved=document.documentElement.dataset.pageStart;</script></head><body><form id="browser"><input name="runtime"></form><h1>Owned page fixture</h1>' +
     (port ? '<script src="http://localhost:' + port + '/ad.js"></script>' : '') +
     (request.url.endsWith('/frames') ? '<iframe src="child"></iframe>' : '') + '</body></html>');
   return true;

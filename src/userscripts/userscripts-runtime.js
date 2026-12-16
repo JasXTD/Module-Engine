@@ -135,6 +135,7 @@
         checkStart(transfer);
       }
       if (message.operation === 'diagnostic') {
+        if (sender.tab?.incognito !== false) return { ok: false };
         if (!sink) return Promise.resolve({ ok: false, error: 'Diagnostic capture is off.' });
         if (typeof message.message !== 'string' || message.message.length > 2048 || typeof message.stack !== 'string' || message.stack.length > 8192)
           throw new Error('Invalid userscript diagnostic.');
@@ -839,15 +840,22 @@
       return frameTask(sender, transfer, () => api.scripting.executeScript({
         target: { tabId: sender.tab.id, frameIds: [sender.frameId] }, world: 'ISOLATED', injectImmediately: true, func: () => location.href }));
     }
+    let activeProbes = 0;
     async function frameTask(sender, transfer, run) {
       transfer?.throwIfAborted();
-      const key = sender.tab.id + ':' + sender.frameId;
-      if (frameProbes.has(key) || frameProbes.size >= 16) throw new Error('The page scope check is still pending. Try again when the page responds.');
+      const { tab: { id }, frameId } = sender;
+      const frames = frameProbes.get(id) || new Set();
+      if (frames.has(frameId) || frames.size >= 4 || activeProbes >= 16) throw new Error('The page scope check is still pending. Try again when the page responds.');
       const pending = Promise.resolve().then(run);
-      frameProbes.set(key, pending);
-      // Native execution cannot be cancelled. Retain its slot until it settles
-      // so an unresponsive renderer cannot accumulate abandoned injections.
-      const release = () => frameProbes.delete(key);
+      activeProbes++;
+      frames.add(frameId);
+      frameProbes.set(id, frames);
+      // A deadline frees global capacity. Native execution cannot be cancelled,
+      // so keep the frame reserved against this tab until it settles or closes.
+      const release = () => {
+        frames.delete(frameId);
+        if (!frames.size && frameProbes.get(id) === frames) frameProbes.delete(id);
+      };
       pending.then(release, release);
       let timer, cancel;
       try {
@@ -859,6 +867,7 @@
           timer = setTimeout(() => reject(new Error('The page scope check timed out. Reload a responsive matching page.')), FRAME_TIMEOUT);
         })]);
       } finally {
+        activeProbes--;
         clearTimeout(timer);
         if (cancel) transfer.removeEventListener('abort', cancel);
       }
@@ -1068,22 +1077,23 @@
       const container = /^firefox-container-([1-9]\d*)$/.exec(tab.cookieStoreId || '');
       return !!container && typeof api.runtime.getBrowserInfo === 'function' && metadata.runIn.includes('container-id-' + container[1]);
     }
-    async function launch(script, metadata, sender) {
+    async function launch(script, metadata, sender, pageURL) {
       if (!sender.documentId) throw new Error('The browser cannot verify this document for @run-in.');
-      const { js, worldId } = core.registration(script, undefined, script.sourceURL ? await updates.policy() : {});
+      const { js, worldId } = core.registration(script, undefined, script.sourceURL ? await updates.policy() : {},
+        { url: pageURL, expires: Date.now() + FRAME_TIMEOUT });
       // The loader already claimed the isolated world. The second lexical
       // guard limits the actual script to one invocation in this document.
       const last = js.at(-1), footer = core.isolatedFooter(metadata);
       // Ignore an author's final expression, including an unresolved Promise.
       last.code = last.code.slice(0, -footer.length) + '\n;void 0;' + footer.replace('__moduleEngineIsolatedWorld', '__moduleEngineContextRun');
-      await api.userScripts.execute({ target: { tabId: sender.tab.id, documentIds: [sender.documentId] },
-        world: 'USER_SCRIPT', worldId, js, injectImmediately: true });
+      await frameTask(sender, null, () => api.userScripts.execute({ target: { tabId: sender.tab.id, documentIds: [sender.documentId] },
+        world: 'USER_SCRIPT', worldId, js, injectImmediately: true }));
     }
     async function valueRequest(message, sender, transfer) {
       checkStart(transfer);
       const { library, script, metadata, pageURL, skipped } = await authorize(message, sender, transfer);
       if (message.operation === 'runIn') {
-        if (!skipped) await launch(script, metadata, sender);
+        if (!skipped) await launch(script, metadata, sender, pageURL);
         return { ok: true };
       }
       // A single abort leaves the native frame check to finish normally so
@@ -1341,6 +1351,10 @@
           return { ok: true };
         }
         if (active) commands.push(...menuGroups(message.tabId));
+        // Only display strings are escaped. Native command IDs and grouping stay intact.
+        for (const command of commands) {
+          for (const key of ['caption', 'title', 'scriptName']) if (command[key]) command[key] = core.escapeBidi(command[key]);
+        }
         return { ok: true, active, commands };
       }
       const menu = menuGroups(message.tabId).find(item => item.connectionId === message.connectionId && item.id === message.menuId);
@@ -1377,6 +1391,7 @@
     api.permissions?.onAdded?.addListener(() => { void start(); });
     api.permissions?.onRemoved?.addListener(() => { void start(); });
     api.tabs?.onRemoved?.addListener(tabId => {
+      frameProbes.delete(tabId);
       queueTabCleanup(tabId);
       for (const job of tabs.values()) if (job.tabId === tabId) tabEvent(job, 'closed');
       for (const connection of connections.values()) if (connection.sender.tab.id === tabId) closeConnection(connection);

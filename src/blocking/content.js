@@ -6,7 +6,6 @@
 
 (() => {
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const STYLE_ID = "blockads-cosmetic-shield";
   let evaluation = 0;
   let pageSuspended = false;
   let popupGuardRequested = false;
@@ -156,18 +155,31 @@
   // DOMContentLoaded, whose request states it. The sheets cannot be removed from
   // a loaded page, so a root attribute revokes them when a pause, switch or
   // exception now excludes this frame, and the reply then carries the generic
-  // selectors that still apply. As with the style element, page code can undo
-  // this until the next refresh.
+  // selectors that still apply. Only the document root controls this switch.
   const GENERIC_OFF = BlockAdsCosmetic.GENERIC_OFF_ATTRIBUTE;
   let staticSheets = globalThis.BlockAdsGenericStatic === true;
   let domReady = document.readyState !== "loading";
   let staticKnown = staticSheets || domReady;
   let staticAllowed = true;
   let staticAssumed = null;
-  function syncStaticSheets() {
+  let watchedRoot;
+  const rootObserver = new MutationObserver(syncRoot);
+  function syncRoot() {
     const root = document.documentElement;
-    if (root && staticSheets && !staticAllowed) { if (!root.hasAttribute(GENERIC_OFF)) root.setAttribute(GENERIC_OFF, ""); }
-    else root?.removeAttribute(GENERIC_OFF);
+    if (pageSuspended || !root) return;
+    if (staticSheets && root !== watchedRoot) {
+      rootObserver.disconnect();
+      rootObserver.observe(root, { attributes: true, attributeFilter: [GENERIC_OFF] });
+      watchedRoot = root;
+    }
+    const revoked = staticSheets && !staticAllowed;
+    if (revoked !== root.hasAttribute(GENERIC_OFF)) {
+      if (revoked) root.setAttribute(GENERIC_OFF, "");
+      else root.removeAttribute(GENERIC_OFF);
+    }
+  }
+  function syncStaticSheets() {
+    syncRoot();
     // A reply judged for the other case lacks, or repeats, the sheets' selectors.
     // Before DOMContentLoaded, its request corrects that; afterwards, ask once.
     if (domReady && staticKnown && staticAssumed !== null && staticAssumed !== staticSheets) {
@@ -205,7 +217,7 @@
 
   function applyCosmeticShield(state) {
     stopSiblingWatch();
-    // Only update our own style. A page may already use this ID on a control.
+    // Only update the element created in this isolated world.
     const existing = shieldStyle?.isConnected && shieldStyle.ownerDocument === document ? shieldStyle : null;
     if (!state.enabled) {
       existing?.remove();
@@ -235,7 +247,6 @@
     const style = existing || document.createElement("style");
     if (style.textContent !== css) style.textContent = css;
     if (!existing) {
-      style.id = STYLE_ID;
       (document.head || document.documentElement)?.appendChild(style);
       shieldStyle = style;
     }
@@ -248,7 +259,7 @@
   } }) : null;
 
   async function evaluateAndApply() {
-    if (pageSuspended) return;
+    if (pageSuspended || document.prerendering) return;
     const version = ++evaluation;
     const installPopupGuard = !popupGuardRequested && !popupGuardRequesting;
     if (installPopupGuard) popupGuardRequesting = true;
@@ -259,9 +270,9 @@
         type: "GET_COSMETIC_STATE", installPopupGuard, ...(installScriptlets ? { installScriptlets: true } : {}),
         staticGeneric: staticSheets || (staticKnown ? false : null)
       });
-      if (state?.cancelled || pageSuspended) return;
+      if (state?.cancelled || state?.deferred || pageSuspended) return;
       if (state?.popupGuard) popupGuardRequested = true;
-      if (installScriptlets && state?.ok) scriptletsAsked = true;
+      if (installScriptlets && state?.scriptletsDecided === true) scriptletsAsked = true;
       if (version !== evaluation) return;
       if (!state?.ok) throw new Error(state?.error || "No cosmetic filtering state returned.");
       youtubeFallback?.setEnabled(Boolean(state.ads));
@@ -350,6 +361,9 @@
     else cancelAdSignScan();
   }
 
+  if (document.prerendering) document.addEventListener("prerenderingchange", event => {
+    if (event.isTrusted && !document.prerendering) void evaluateAndApply();
+  });
   evaluateAndApply();
   // Ask again once the document has parsed. A frame's document-start request can
   // see stale tab details (Firefox may still report the tab's blank or previous
@@ -360,7 +374,7 @@
     void evaluateAndApply();
   }, { once: true });
   window.addEventListener('pagehide', event => {
-    if (event.isTrusted) { pageSuspended = true; evaluation++; stopSiblingWatch(); youtubeFallback?.setEnabled(false); proceduralShield.clear(); overlayShield.clear(); buttonShield.clear(); }
+    if (event.isTrusted) { pageSuspended = true; evaluation++; rootObserver.disconnect(); watchedRoot = null; stopSiblingWatch(); youtubeFallback?.setEnabled(false); proceduralShield.clear(); overlayShield.clear(); buttonShield.clear(); }
   });
   window.addEventListener('pageshow', event => { if (event.isTrusted) { pageSuspended = false; void evaluateAndApply(); } });
 

@@ -160,7 +160,7 @@ const NAMES = ['threat-evidence.json', 'threat-evidence.sig', 'threat-policy.jso
     const point = await page("(() => { const node = document.getElementById('checkThreatUpdate'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled, hidden: node.closest('[hidden]') !== null }; })()");
     check(!point.disabled && !point.hidden, 'the Check for updates button is available');
     await browser.clickAt(point.x, point.y, lists);
-    await until('the check to finish', async () => (await text('threatUpdateStatus')).includes(': up to date.'));
+    await until('the check to finish', async () => (await text('threatUpdateStatus')).includes('returned no newer signed revision.'));
     check(requests.length === 8, 'Check for updates downloads the folder again and finds the list current');
 
     folder.files = tamper(signed(nextReview, 22), 'threats.json');

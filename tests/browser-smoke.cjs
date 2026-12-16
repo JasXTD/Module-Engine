@@ -466,7 +466,7 @@ async function firefox(extension, profile, denyPort, { ruleFeedback = true, down
         const opened = `${popupBrowser}?.closest('panel').state === 'open' && ${popupBrowser}.currentURI.spec === ${JSON.stringify(expectedURI)} && !${popupBrowser}.webProgress.isLoadingDocument && ${popupBrowser}.getBoundingClientRect().height > 300`;
         for (let i = 0; i < 300 && !(await chromeEvaluate(opened)); i++) await pause(50);
         const panel = JSON.parse(await chromeEvaluate(`(() => { const node = ${popupBrowser}, box = node?.getBoundingClientRect();
-          return JSON.stringify({ state: node?.closest('panel').state, width: box?.width, height: box?.height, uri: node?.currentURI.spec }); })()`));
+          return JSON.stringify({ state: node?.closest('panel').state, width: node?.clientWidth, height: node?.clientHeight, bounds: [box?.width, box?.height], uri: node?.currentURI.spec }); })()`));
         if (panel.state === 'open') {
           const image = await chromeEvaluate(`(async () => { const node = ${popupBrowser}, { width, height } = node.getBoundingClientRect();
             const bitmap = await node.browsingContext.currentWindowGlobal.drawSnapshot(new DOMRect(0, 0, width, height), 1, 'rgb(255, 0, 255)');
@@ -555,7 +555,16 @@ function userScriptsToggle(browser) {
   return '(' + locate.toString() + ')(' + (browser === 'edge') + ')';
 }
 
-module.exports = { chromium, firefox, navigationContextError, userScriptsToggle };
+async function prepareNativeRules(extension, target) {
+  const file = path.join(extension, 'manifest.json');
+  const manifest = JSON.parse(await fs.readFile(file));
+  const extra = require('../scripts/package-extension.cjs').nativeResources(target, manifest,
+    name => require('node:fs').readFileSync(path.join(extension, name)));
+  for (const { name, data } of extra) await fs.writeFile(path.join(extension, name), data);
+  await fs.writeFile(file, JSON.stringify(manifest));
+}
+
+module.exports = { chromium, firefox, navigationContextError, userScriptsToggle, prepareNativeRules };
 
 if (require.main === module) (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-verify-${browserName}-`));
@@ -565,12 +574,14 @@ if (require.main === module) (async () => {
     for (const file of extensionFiles) {
       await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
     }
+    await prepareNativeRules(extension, 'firefox');
   } else {
     // Exercise the same manifest a developer loads, including rule feedback.
     execFileSync(process.execPath, [path.join(root, 'scripts/package-extension.cjs'), 'unpacked', '--out', extension]);
   }
   const sourceHashes = {};
-  for (const file of extensionFiles) {
+  const manifest = JSON.parse(await fs.readFile(path.join(extension, 'manifest.json')));
+  for (const file of new Set([...extensionFiles, ...manifest.declarative_net_request.rule_resources.map(rule => rule.path)])) {
     sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
   }
   const strictGuardOnly = process.argv.includes('--strict-guard-only');
@@ -685,6 +696,41 @@ if (require.main === module) (async () => {
       `api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type, initiator })})`);
     check((await state()).ok, 'extension loads and reports verified state');
     check(!(await browser.evaluate('errorPanel.hidden === false')), 'popup has no startup error');
+    if (browserName === 'firefox' && !strictGuardOnly && (process.argv.includes('--dns-only') || process.argv.length === 3)) {
+      const domain = 'probe.example.test';
+      const change = async message => { const reply = await send(message); assert.ok(reply.ok, reply.error); };
+      const results = {};
+      for (const [key, host] of [['static', 'google-analytics.com'], ['grouped', '0.myikas.com'], ['domain', domain], ['pattern', domain]]) {
+        if (key === 'domain') await change({ type: 'ADD_CUSTOM_DOMAIN', domain });
+        if (key === 'pattern') await change({ type: 'SAVE_NETWORK_FILTERS', previous: '', text: '||' + domain + '^$script' });
+        for (const dot of ['', '.']) results[key + dot] = (await match('https://' + host + dot + '/probe.js')).matchedRules;
+        if (key === 'domain') await change({ type: 'REMOVE_CUSTOM_DOMAIN', domain });
+        if (key === 'pattern') await change({ type: 'SAVE_NETWORK_FILTERS', previous: '||' + domain + '^$script', text: '' });
+      }
+      const page = await browser.open(fixtureUrl);
+      const load = async name => {
+        const probe = '/blocked-probe.network?dot=' + name;
+        const url = 'http://localhost.:' + server.address().port + probe;
+        const loaded = await browser.evaluate(`new Promise(resolve=>{const el=document.createElement('script');el.src=${JSON.stringify(url)};el.onload=()=>resolve(true);el.onerror=()=>resolve(false);document.body.append(el);})`, page);
+        return { loaded, received: requests.includes(probe) };
+      };
+      results.before = await load('before');
+      await change({ type: 'ADD_CUSTOM_DOMAIN', domain: 'localhost' });
+      results.block = await load('blocked');
+      await change({ type: 'REMOVE_CUSTOM_DOMAIN', domain: 'localhost' });
+      await browser.closePage(page);
+      results.normalPath = (await match('https://amazonaws.com/campaigns-ad/probe')).matchedRules;
+      results.path = (await match('https://amazonaws.com./campaigns-ad/probe')).matchedRules;
+      results.neighbor = (await match('https://amazonaws.com./ordinary')).matchedRules;
+      evidence.dns = results;
+      check(results.before.loaded && results.before.received && !results.block.loaded && !results.block.received, 'Firefox blocks the root-dot loopback request before it reaches the server');
+      check(results.path.some(rule => rule.rulesetId === 'community_ruleset' && rule.ruleId > 500000 &&
+        results.normalPath.some(normal => normal.rulesetId === rule.rulesetId && normal.ruleId === rule.ruleId)) &&
+        !results.neighbor.some(rule => results.path.some(other => other.rulesetId === rule.rulesetId && other.ruleId === rule.ruleId && rule.ruleId > 500000)),
+        'Firefox dotted path groups preserve the path boundary');
+      for (const key of ['static','grouped','domain','pattern']) check(results[key].length && results[key + '.'].length, 'Firefox matches both DNS spellings for ' + key);
+      if (process.argv.includes('--dns-only')) { evidence.success = true; return; }
+    }
     if (strictGuardOnly) {
       await require('./strict-guard-browser.cjs').verify({ browser, until, check, send, origin: new URL(fixtureUrl).origin, requests, downloadDirectory, temporary });
       evidence.success = true; return;
@@ -987,7 +1033,7 @@ if (require.main === module) (async () => {
       covers(sheet('community-generic-excepted').excludeMatches, site)) &&
       bundleCosmetic.genericStatic.exceptedSites.every(site => covers(sheet('community-generic-excepted').excludeMatches, site)),
       'generichide and elemhide sites skip both stylesheets; sites exempting a selector skip the excepted one');
-    check(!(await browser.evaluate(`document.getElementById("blockads-cosmetic-shield").textContent.includes(${JSON.stringify(genericSelector)})`, page)),
+    check(!(await browser.evaluate(`[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")).textContent.includes(${JSON.stringify(genericSelector)})`, page)),
       'the frame state no longer carries the bundled generic selectors');
     // The last plain selector sat past Blink's per-rule limit in the old single rule.
     const exempted = new Set(Object.values(bundleCosmetic.allow).flat());
@@ -1002,13 +1048,16 @@ if (require.main === module) (async () => {
     await addGeneric(page, [['lateGeneric', lateSelector.slice(1)], ['exceptedGeneric', exceptedSelector.slice(1)]]);
     await until(browser, 'getComputedStyle(document.getElementById("lateGeneric")).display === "none" && getComputedStyle(document.getElementById("exceptedGeneric")).display === "none"', page);
     check(true, 'the last generic selector and a selector other sites exempt both hide here');
+    await browser.evaluate('(document.body.setAttribute("data-me-generic-off",""), document.documentElement.setAttribute("data-me-generic-off",""), true)', page);
+    await until(browser, '!document.documentElement.hasAttribute("data-me-generic-off") && getComputedStyle(document.getElementById("lateGeneric")).display === "none"', page);
+    check(await browser.evaluate('document.body.hasAttribute("data-me-generic-off") && !document.getElementById("blockads-cosmetic-shield")', page), 'page attributes cannot revoke generic hiding and the style has no branded ID');
     // Each grouped rule must parse whole in this browser; a rejected rule would drop its neighbours.
     evidence.genericSheets = await browser.evaluate(`Promise.all(['rules/community-generic.css', 'rules/community-generic-excepted.css'].map(async file => {
       const text = await (await fetch(api.runtime.getURL(file))).text();
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(text);
       const nested = sheet.cssRules[0], end = text.indexOf('\\n}\\n');
-      if (end < 0 || !nested?.cssRules?.length || nested.selectorText !== ':not(:where([data-me-generic-off] *))') throw Error('Missing generic revocation condition in ' + file);
+      if (end < 0 || !nested?.cssRules?.length || nested.selectorText !== ':not(:where(:root[data-me-generic-off] *))') throw Error('Missing generic revocation condition in ' + file);
       const expected = text.slice(text.indexOf(' {\\n') + 3, end).split(' { display: none !important; }').map(rule => rule.trim()).filter(Boolean);
       const parsedChildren = [...nested.cssRules];
       if (parsedChildren.length !== expected.length || parsedChildren.some((rule, i) =>
@@ -1029,7 +1078,7 @@ if (require.main === module) (async () => {
         fixture.id = 'siblingFixture';
         for (let i = 0; i < 3; i++) fixture.append(document.createElement('div'));
         document.body.append(fixture);
-        return !document.getElementById('blockads-cosmetic-shield').textContent.includes(${JSON.stringify(siblingSelector)}) &&
+        return ![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")).textContent.includes(${JSON.stringify(siblingSelector)}) &&
           getComputedStyle(fixture.lastElementChild).display !== 'none';
       })()`, page), 'the broad sibling selector waits for its anchor ID');
       await browser.evaluate(`document.getElementById('siblingFixture').children[1].id = ${JSON.stringify(trigger)}`, page);
@@ -1055,7 +1104,7 @@ if (require.main === module) (async () => {
       await browser.evaluate('document.getElementById("siblingFixture").remove()', page);
     }
     evidence.cosmetic = { genericSelectors: bundleCosmetic.generic.length, toggleRoundTripMs: Date.now() - toggleStarted,
-      styleCharacters: await browser.evaluate('document.getElementById("blockads-cosmetic-shield").textContent.length', page) };
+      styleCharacters: await browser.evaluate('[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")).textContent.length', page) };
 
     const listsPage = await browser.open(await browser.evaluate('api.runtime.getURL("src/ui/lists/lists.html")'));
     await until(browser, 'typeof settings !== "undefined" && settings !== null && !busy', listsPage);

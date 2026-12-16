@@ -469,6 +469,8 @@
         // Reject before transferring: Firefox has not implemented this native value.
         if (file.conflictAction === 'prompt' && typeof api.runtime.getBrowserInfo === 'function') throw Object.assign(new Error('Firefox does not support conflictAction "prompt". Use saveAs: true to choose the destination.'), { downloadCode: 'not_supported' });
         details = BlockAdsUserScriptNetwork.validateForSender(networkDetails, metadata, connection.sender, true);
+        // A background save has no reliable private destination across browsers.
+        if (connection.sender.tab?.incognito !== false) throw Object.assign(new Error('Downloads require a verified non-private tab.'), { downloadCode: 'not_permitted' });
         if (details.method !== 'GET' || details.responseType !== 'blob' || details.body !== undefined || details.formData || details.upload) throw new Error('Downloads require a GET request for binary data.');
       } else details = normalize(kind, message.details);
       if (kind === 'notification' && details.url) {

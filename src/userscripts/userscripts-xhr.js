@@ -5,8 +5,16 @@
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest(); let ended = false, loading = false;
       const headers = () => xhr.getAllResponseHeaders().split(/\r?\n/).filter(line => !/^set-cookie2?:/i.test(line)).join('\r\n');
+      const expected = details.url.split('#')[0];
+      function verified() {
+        if (ended) return false;
+        if (xhr.responseURL?.split('#')[0] === expected) return true;
+        finish(new Error('The upload response URL did not match the approved destination.'));
+        xhr.abort();
+        return false;
+      }
       const state = readyState => ({ readyState, status: xhr.status, statusText: xhr.statusText,
-        finalUrl: details.url.split('#')[0], responseHeaders: headers() });
+        finalUrl: expected, responseHeaders: headers() });
       const finish = (error, result) => {
         if (ended) return; ended = true; signal.removeEventListener('abort', abort);
         error ? reject(error) : resolve(result);
@@ -21,12 +29,13 @@
         xhr.open(details.method, details.url); xhr.responseType = 'arraybuffer'; xhr.withCredentials = !details.anonymous;
         for (const [name, value] of Object.entries(details.headers)) xhr.setRequestHeader(name, value);
         xhr.onreadystatechange = () => {
-          if (xhr.readyState === 2) {
+          if (xhr.readyState === 2 && verified()) {
             if (Number(xhr.getResponseHeader('content-length')) > details.limit) { tooLarge(); return; }
             if (![301,302,303,307,308].includes(xhr.status)) emit({ event: 'readystatechange', ...state(2) });
           }
         };
         xhr.onprogress = event => {
+          if (!verified()) return;
           if (event.loaded > details.limit) { tooLarge(); return; }
           if ([301,302,303,307,308].includes(xhr.status)) return;
           if (!loading) { loading = true; emit({ event: 'readystatechange', ...state(3) }); }
@@ -36,6 +45,7 @@
           if (!ended) emit({ event: name, upload: true, loaded: event.loaded, total: event.total, lengthComputable: event.lengthComputable });
         });
         xhr.onload = () => {
+          if (!verified()) return;
           const bytes = new Uint8Array(xhr.response || new ArrayBuffer(0));
           if (bytes.length > details.limit) { tooLarge(); return; }
           finish(null, { status: xhr.status, statusText: xhr.statusText, finalUrl: xhr.responseURL,

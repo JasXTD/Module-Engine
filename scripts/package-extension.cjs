@@ -157,6 +157,29 @@ function manifestFor(target, manifest, firefoxUpdateUrl) {
   return copy;
 }
 
+// Keep the original signed inputs byte-for-byte for feed verification and
+// computing deltas. Firefox DNR reads its own derived files at install time.
+function nativeResources(target, manifest, read) {
+  require('../src/blocking/network.js');
+  const entries = [];
+  const firefox = target === 'firefox';
+  let total = 0;
+  for (const resource of manifest.declarative_net_request.rule_resources) {
+    if (!['rules/ads.json', 'rules/community.json', 'rules/trackers.json'].includes(resource.path)) continue;
+    if (!firefox && resource.id !== 'community_ruleset') continue;
+    const rules = JSON.parse(read(resource.path));
+    const hardened = resource.id === 'community_ruleset' && BlockAdsNetwork.protectExceptions(rules,
+      JSON.parse(read('rules/reviewed-domains.json')), JSON.parse(read('rules/site-ad-hosts-info.json')));
+    if (!firefox && !hardened) continue;
+    const expanded = firefox ? BlockAdsNetwork.firefoxStatic(rules).rules : rules;
+    total += expanded.length;
+    if (total > 29000) throw new Error('Static rule budget exceeded for ' + resource.path);
+    resource.path = resource.path.replace('rules/', firefox ? 'rules/firefox-' : 'rules/guarded-');
+    entries.push({ name: resource.path, data: Buffer.from(JSON.stringify(expanded)) });
+  }
+  return entries;
+}
+
 function build(args, unpacked) {
   const updateUrl = option(args, '--firefox-update-url');
   const manifest = readManifest();
@@ -168,9 +191,10 @@ function build(args, unpacked) {
   if (!files.includes('manifest.json')) throw new Error('The inventory has no manifest.json.');
   function entriesFor(target) {
     const targetManifest = manifestFor(target, manifest, updateUrl);
-    checkReferences(targetManifest, files);
+    const extra = nativeResources(target, targetManifest, file => fs.readFileSync(path.join(root, file)));
+    checkReferences(targetManifest, [...files, ...extra.map(entry => entry.name)]);
     return files.map(file => ({ name: file, data: file === 'manifest.json'
-      ? Buffer.from(JSON.stringify(targetManifest, null, 2) + '\n') : fs.readFileSync(path.join(root, file)) }));
+      ? Buffer.from(JSON.stringify(targetManifest, null, 2) + '\n') : fs.readFileSync(path.join(root, file)) })).concat(extra);
   }
   if (unpacked) {
     if (updateUrl) throw new Error('--firefox-update-url cannot be used with unpacked Chromium.');
@@ -241,7 +265,7 @@ function firefoxUpdate(args) {
   return entry;
 }
 
-module.exports = { zip, unzip, crc32, compareVersions, manifestFor, checkReferences };
+module.exports = { zip, unzip, crc32, compareVersions, manifestFor, checkReferences, nativeResources };
 
 if (require.main === module) {
   try {

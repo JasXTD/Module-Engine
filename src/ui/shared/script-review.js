@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   const core = globalThis.BlockAdsUserScriptCore, updates = globalThis.BlockAdsUserScriptUpdates;
-  const cookieScope = meta => 'Current host' + (meta.connects.some(host => host !== 'self') ? ' and @connect: ' + meta.connects.filter(host => host !== 'self').join(', ') : '') + '; includes HttpOnly cookies in the calling tab’s store';
+  const cookieScope = meta => 'Current host' + (meta.connects.some(host => host !== 'self') ? ' and @connect: ' + meta.connects.filter(host => host !== 'self').map(core.connectScope).join(', ') : '') + '; includes HttpOnly cookies in the calling tab’s store';
   const worldDescription = meta => meta.injection === 'auto' && !meta.unwrap ? 'Page first; isolated fallback if page startup is blocked'
     : meta.world === 'MAIN' ? 'Page world (shared with the site)' : 'Isolated script world';
   // The destinations a check would use for this source, as shown in a review.
@@ -21,7 +21,7 @@
     ['Execution', meta => meta.unwrap ? 'Unwrapped global code; grants ignored' : meta.topLevelAwait ? 'Async wrapper; top-level await enabled' : 'Function wrapper'],
     ['Cookie access', meta => meta.grants.some(grant => /^GM[._]cookie$/.test(grant)) ? cookieScope(meta) : 'No cookie helper requested'],
     ['Network access', meta => meta.grants.some(grant => /xmlhttprequest|[._]download$/i.test(grant))
-      ? meta.connects.join('\n') || 'Any HTTP(S) destination (no @connect restriction)' : 'No network helper requested'],
+      ? meta.connects.map(core.connectScope).join('\n') || 'Any HTTP(S) destination (no @connect restriction)' : 'No network helper requested'],
     ['Timing', meta => meta.runAt.replace('_', '-')], ['Frames', meta => meta.allFrames ? 'Matching frames' : 'Top frame only'],
     ['World', worldDescription],
     ['Dependencies', meta => core.assetSpecs(meta).map(spec => (spec.name || '@require') + ': ' + spec.url).join('\n') || 'None']

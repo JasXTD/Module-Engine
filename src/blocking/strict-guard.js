@@ -42,7 +42,6 @@
   });
 
   if (window !== window.top) return;
-  const api = typeof browser !== "undefined" ? browser : chrome;
   // A controller can also forward a network response. These signals justify
   // a warning, never proof that a sandbox was applied or a reason to skip checks.
   function workerInvolved() {
@@ -51,9 +50,6 @@
       navigation?.workerCacheLookupStart || navigator.serviceWorker?.controller);
   }
   const workerAtStart = workerInvolved();
-  api.runtime.onMessage.addListener((message, sender, reply) => {
-    if (message?.type === "GET_STRICT_COVERAGE" && sender.id === api.runtime.id) {
-      reply({ host: location.hostname.replace(/\.$/, ""), limited: workerAtStart || workerInvolved() });
-    }
-  });
+  // Queried only within this extension's isolated top-frame world.
+  globalThis.moduleEngineStrictCoverage = () => ({ host: location.hostname, limited: workerAtStart || workerInvolved() });
 })();

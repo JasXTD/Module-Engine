@@ -5,6 +5,8 @@ const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'lists/community-lists.json'), 'utf8'));
 const bundledRules = JSON.parse(fs.readFileSync(path.join(root, 'rules/community.json'), 'utf8'));
+require('../src/blocking/network.js');
+const legacyExceptions = BlockAdsNetwork.protectExceptions(bundledRules, require('../rules/reviewed-domains.json'), require('../rules/site-ad-hosts-info.json'));
 const snapshot = id => fs.readFileSync(path.join(root, 'lists', catalog.lists.find(list => list.id === id).file), 'utf8');
 
 // A line only EasyList has, so removing it there removes its rule. The other
@@ -75,4 +77,4 @@ function feed(key, options = {}) {
   return signFiles(key, { ...files, ...options.assets }, options.revision);
 }
 
-module.exports = { asset, baseline, manifestName, signFiles, feed, catalog, bundledRules, snapshot, upstream, easyListVersion, ublockModified, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };
+module.exports = { asset, legacyExceptions, baseline, manifestName, signFiles, feed, catalog, bundledRules, snapshot, upstream, easyListVersion, ublockModified, removedSingle, REMOVED_HOST, ADDED_HOST, ADDED_PATTERN, ADDED_SITE_RULE, ADDED_SCRIPTLET_RULE };

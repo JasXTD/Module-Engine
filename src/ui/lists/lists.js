@@ -94,9 +94,9 @@ function renderFilterLists() {
   const last=checkingLists ? 'Checking now…' : !updates.checkedAt ? 'Not checked yet.'
     : updates.result === 'error' ? `The last check, ${when}, failed: ${updates.error}`
     : updates.result === 'installed' ? `The last check, ${when}, installed newer lists.`
-    : `Last checked ${when}: up to date.`;
+    : `The last check on ${when} returned no newer signed revision.`;
   const off=!updates.enabled ? ' Automatic updates are off.' : !settings?.enabled || !(settings.rulesets.community_ruleset || settings.rulesets.ads_ruleset) ? ' Automatic checks need protection and either Ads or Community lists on at launch.' : '';
-  byId('filterListsCheck').textContent=`${last}${off}${updates.notice && status.lists.length ? ' '+updates.notice : ''}`;
+  byId('filterListsCheck').textContent=`${last}${off}${updates.freshness ? ' '+updates.freshness : ''}${updates.notice && status.lists.length ? ' '+updates.notice : ''}`;
 }
 
 // Automatic updates: where they come from, the last check and the Check button.
@@ -113,8 +113,9 @@ function renderThreatUpdates() {
   const last=checkingThreats ? 'Checking now…' : !updates.checkedAt ? 'Not checked yet.'
     : updates.result === 'error' ? `The last check, ${when}, failed: ${updates.error}`
     : updates.result === 'installed' ? `The last check, ${when}, installed a newer list.`
-    : `Last checked ${when}: up to date.`;
-  text.textContent=`Signed updates from ${updates.host}, checked on browser launch or extension reload while Reported Threats is on. ${last}${updates.notice ? ' '+updates.notice : ''}`;
+    : `The last check on ${when} returned no newer signed revision.`;
+  const stale = Date.parse(threatStatus.expiresAt) <= Date.now() ? ' The signed threat review has expired.' : '';
+  text.textContent=`Signed updates from ${updates.host}, checked on browser launch or extension reload while Reported Threats is on. ${last}${stale}${updates.notice ? ' '+updates.notice : ''}`;
 }
 
 function renderThreatEvidence(filter) {

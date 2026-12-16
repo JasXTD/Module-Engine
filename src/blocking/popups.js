@@ -32,9 +32,10 @@
 
   function blockOpen(win) {
     try {
-      if (!win || patched.has(win) || typeof win.open !== "function") return;
+      // A frame's WindowProxy persists across navigations, its document does not.
+      if (!win || !win.document || patched.has(win.document) || typeof win.open !== "function") return;
       win.open = new Proxy(win.open, { apply: () => null });
-      patched.add(win);
+      patched.add(win.document);
     } catch {
       // Inaccessible window-like objects are ignored. Cross-origin frames receive
       // their own copy from the extension background.
@@ -45,16 +46,26 @@
   // Ad scripts often take a fresh window.open from a new same-origin frame.
   for (const [proto, name, toWindow] of [
     [HTMLIFrameElement.prototype, "contentWindow", value => value],
-    [HTMLIFrameElement.prototype, "contentDocument", value => value?.defaultView]
+    [HTMLIFrameElement.prototype, "contentDocument", value => value?.defaultView],
+    [globalThis.HTMLObjectElement?.prototype, "contentWindow", value => value],
+    [globalThis.HTMLObjectElement?.prototype, "contentDocument", value => value?.defaultView],
+    [globalThis.HTMLFrameElement?.prototype, "contentWindow", value => value]
   ]) {
-    const descriptor = Object.getOwnPropertyDescriptor(proto, name);
-    if (!descriptor?.get) continue;
+    const descriptor = proto && Object.getOwnPropertyDescriptor(proto, name);
+    if (!descriptor?.get || !descriptor.configurable) continue;
     Object.defineProperty(proto, name, { ...descriptor, get() {
       const value = descriptor.get.call(this);
       blockOpen(toWindow(value));
       return value;
     } });
   }
+
+  // Also cover a child reached by window.frames without using either getter.
+  window.addEventListener("load", event => {
+    if (!event.isTrusted) return;
+    const node = event.target;
+    if (node?.localName === "iframe" || node?.localName === "frame" || node?.localName === "object") blockOpen(node.contentWindow);
+  }, true);
 
   // Script-made clicks on links to another site (link.click() or dispatchEvent).
   HTMLElement.prototype.click = new Proxy(HTMLElement.prototype.click, { apply(target, self, args) {

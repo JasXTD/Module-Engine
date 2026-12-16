@@ -56,9 +56,11 @@
       rejectCalls('Page bridge closed');
       for (const port of [...ports.values()]) port.lost();
     }
+    let accepted = false;
     function receive(event) {
       if (closed || event.target !== node || typeof event.detail !== 'string' || event.detail.length > MAX) return;
       let packet; try { packet = parse(event.detail); } catch { return; }
+      if (packet?.kind === 'accepted') { accepted = true; return; }
       if (packet?.kind === 'closed') { close(); return; }
       if (packet?.kind === 'suspend') {
         suspended = true; rejectCalls('Page bridge suspended for navigation', true);
@@ -102,12 +104,14 @@
       }
     };
     emit({ kind: 'claim' });
-    run(runtime);
+    // The isolated host must have ruled out fallback before author code runs.
+    if (accepted && !closed) run(runtime);
+    else close();
   }
   // Runs in the per-script USER_SCRIPT world. Never stringify options/fallback:
   // they contain the native capability and must not cross the page boundary.
   function host(options, pageRun, clientSource, fallback) {
-    const native = (globalThis.browser || globalThis.chrome)?.runtime, MAX = 24 * 1024 * 1024;
+    const native = typeof globalThis.browser?.runtime?.sendMessage === 'function' ? globalThis.browser.runtime : globalThis.chrome?.runtime, MAX = 24 * 1024 * 1024;
     const node = document.createElement('script'), uuid = crypto.randomUUID();
     const outgoing = 'me-out-' + uuid, incoming = 'me-in-' + uuid;
     const calls = new Set(), ports = new Map(); let claimed = false, started = false, closed = false, suspended = false, generation = 0, rate = 0, rateStart = Date.now(), observer;
@@ -146,7 +150,7 @@
       const now = Date.now(); if (now - rateStart >= 1000) { rate = 0; rateStart = now; }
       if (++rate > 128) return;
       let packet; try { packet = JSON.parse(event.detail); } catch { return; }
-      if (packet?.kind === 'claim') { claimed = true; return; }
+      if (packet?.kind === 'claim' && !claimed) { claimed = true; emit({ kind: 'accepted' }); return; }
       if (!claimed || !Number.isSafeInteger(packet?.n) || packet.n < 1) return;
       const n = packet.n;
       if (packet.kind === 'disconnect') { disconnect(n); return; }

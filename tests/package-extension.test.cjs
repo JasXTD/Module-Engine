@@ -33,7 +33,9 @@ test('packages hold exactly the files the browser tests load, byte for byte exce
   const { read } = buildOnce();
   for (const target of ['chromium', 'firefox']) {
     const entries = packaging.unzip(read(names[target]));
-    assert.deepEqual([...entries.keys()].sort(), [...files].sort(), target);
+    const derived = packaging.nativeResources(target, structuredClone(manifest), file => fs.readFileSync(path.join(root, file)));
+    assert.deepEqual([...entries.keys()].sort(), [...files, ...derived.map(entry => entry.name)].sort(), target);
+    for (const entry of derived) assert.ok(entries.get(entry.name)().equals(entry.data));
     for (const file of files) if (file !== 'manifest.json') assert.ok(entries.get(file)().equals(fs.readFileSync(path.join(root, file))), `${target}: ${file}`);
   }
 });
@@ -55,9 +57,12 @@ test('each manifest keeps only its browser\'s keys and permissions, and Firefox 
   assert.deepEqual(firefox.optional_permissions, manifest.optional_permissions.filter(permission => permission !== 'offscreen'));
   assert.deepEqual(firefox.browser_specific_settings.gecko, { ...manifest.browser_specific_settings.gecko, update_url: UPDATE_URL });
   const { background, browser_specific_settings, minimum_chrome_version, permissions, optional_permissions, ...shared } = manifest;
-  for (const copy of [chromium, firefox]) {
+  for (const [target, copy] of Object.entries({ chromium, firefox })) {
+    const expected = structuredClone(manifest);
+    packaging.nativeResources(target, expected, file => fs.readFileSync(path.join(root, file)));
+    assert.deepEqual(copy.declarative_net_request, expected.declarative_net_request);
     const { background: b, browser_specific_settings: s, minimum_chrome_version: m, permissions: p, optional_permissions: o, ...rest } = copy;
-    assert.deepEqual(rest, shared, 'every other key is unchanged');
+    assert.deepEqual(rest, { ...shared, declarative_net_request: expected.declarative_net_request }, 'every other key is unchanged');
   }
   void background; void browser_specific_settings; void minimum_chrome_version; void permissions; void optional_permissions;
   assert.throws(() => packaging.manifestFor('firefox', manifest, 'http://example.com/updates.json'), /https/);
@@ -76,6 +81,34 @@ test('unpacked Chromium keeps rule feedback without Firefox keys or changes to t
   fs.writeFileSync(path.join(out, 'manifest.json'), 'local edits');
   assert.match(fails(script, 'unpacked', '--out', out), /already exists/);
   assert.equal(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'), 'local edits');
+});
+
+test('both browser manifests activate protected exceptions and retain the signed baseline', () => {
+  const { read } = buildOnce();
+  const reviewed = require('../rules/reviewed-domains.json').domains.filter(item => item.category !== 'unverified');
+  const sites = require('../rules/site-ad-hosts-info.json');
+  const original = require('../rules/community.json');
+  const exceptions = original.filter(rule => rule.action.type === 'allow' && /^\|\|[^/^:?|]*\*/.test(rule.condition.urlFilter));
+  assert.ok(exceptions.length);
+  for (const target of ['chromium', 'firefox']) {
+    const entries = packaging.unzip(read(names[target]));
+    const resources = JSON.parse(entries.get('manifest.json')()).declarative_net_request.rule_resources;
+    const rules = JSON.parse(entries.get(resources.find(item => item.id === 'community_ruleset').path)());
+    const byId = new Map(rules.map(rule => [rule.id, rule]));
+    assert.equal(byId.size, rules.length);
+    assert.equal(sha(entries.get('rules/community.json')()), require('../rules/ad-list-update.json').payload.files['community.json']);
+    for (const { id } of exceptions) {
+      const excluded = new Set(byId.get(id).condition.excludedRequestDomains);
+      for (const { domain } of [...reviewed, ...sites]) {
+        assert.ok(excluded.has(domain), target + ' ' + id + ' ' + domain);
+        if (target === 'firefox' && !/^[0-9.]+$/.test(domain)) assert.ok(excluded.has(domain + '.'));
+      }
+    }
+    if (target === 'firefox') {
+      assert.ok(resources.filter(item => item.id !== 'threats_ruleset').every(item => item.path.startsWith('rules/firefox-')));
+      assert.ok(rules.some(rule => rule.condition.requestDomains?.some(host => host.endsWith('.'))));
+    }
+  }
 });
 
 test('archives are reproducible and SHA256SUMS lists them', () => {

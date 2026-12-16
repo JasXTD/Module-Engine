@@ -40,7 +40,7 @@ module.exports = async function verifyPicker({browser,page,send,state,until,chec
   await evaluate(`(() => {
     const fixture=document.createElement('section');fixture.id='ba-picker-fixture';
     fixture.style.cssText='margin:16px 0;width:280px;min-height:180px';
-    fixture.innerHTML='<div id="ba-pick-first" class="ba-pick-card" style="padding:12px;background:#ddeeff"><a id="ba-pick-link" href="/picker-link-trap" style="display:inline-block;padding:8px">Local offer fixture</a><p>First card</p></div><div id="ba-pick-second" class="ba-pick-card" style="padding:12px;background:#eeeeee">Second card</div>';
+    fixture.innerHTML='<div id="BlockAdsPicker"></div><div id="ba-pick-first" class="ba-pick-card" style="padding:12px;background:#ddeeff"><a id="ba-pick-link" href="/picker-link-trap" style="display:inline-block;padding:8px">Local offer fixture</a><p>First card</p></div><div id="ba-pick-second" class="ba-pick-card" style="padding:12px;background:#eeeeee">Second card</div>';
     document.body.prepend(fixture);window.baPickedClicks=0;
     document.getElementById('ba-pick-link').addEventListener('click',()=>window.baPickedClicks++);
     document.getElementById('ba-pick-link').focus();window.baPickStyle=document.getElementById('ba-pick-link').getAttribute('style');return true;
@@ -62,6 +62,8 @@ module.exports = async function verifyPicker({browser,page,send,state,until,chec
     try {
       const nodes=[box.children[0].children[1],box.children[1].firstElementChild,box.children[3],box.children[4]];
       const unique=nodes.every(node=>{const selector=core.selectorFor(node),matches=document.querySelectorAll(selector);return matches.length===1 && matches[0]===node && !selector.includes('@');});
+      box.setAttribute('data-blockads-picker', '');
+      const selectable = core.selectable(box) && core.selectable(nodes[0]) && !core.selectable(document.querySelector('[data-blockads-picker]:not(#ba-core-checks)'));
       let roots=false,detached=false,shadow=false,deep=false;
       try {core.selectorFor(document.body);}catch{roots=true;}
       try {core.selectorFor(document.createElement('div'));}catch{detached=true;}
@@ -70,9 +72,10 @@ module.exports = async function verifyPicker({browser,page,send,state,until,chec
       let last;
       for(let copy=0;copy<2;copy++){let parent=box;for(let i=0;i<20;i++){const node=document.createElement('section');parent.append(node);parent=node;}last=parent;}
       try {core.selectorFor(last);}catch{deep=true;}
-      return {unique,roots,detached,shadow,deep};
+      return {unique,roots,detached,shadow,deep,selectable};
     } finally {box.remove();}
   }}).then(results=>results[0].result)`);
+  check(selectorChecks.selectable,'page names and copied picker attributes do not exempt page content from selection');
   check(selectorChecks.unique,'generated selectors remain unique with duplicate IDs, repeated classes and unusual identifiers');
   check(selectorChecks.roots && selectorChecks.detached && selectorChecks.shadow && selectorChecks.deep,'selector generation refuses roots, detached nodes, shadow internals and excessive depth');
   await chooseLink();

@@ -120,6 +120,19 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
   async function tryLinks(mode, topOrigin = origin) {
     const page = await browser.open(`${topOrigin}/guard/page/${mode}`);
     try {
+      if (mode === 'standard' || mode === 'paused') {
+        const blocked = await browser.evaluate(`(async () => {
+          const child = document.createElement('iframe');
+          child.srcdoc = '<p>Nested content</p>';
+          const loaded = new Promise(resolve => child.addEventListener('load', resolve, { once: true }));
+          const index = frames.length;
+          document.body.append(child);
+          await loaded;
+          try { return frames[index].open('', '_self') === null; }
+          finally { child.remove(); }
+        })()`, page);
+        check(blocked === (mode === 'standard'), mode + ': the frame collection respects the popup switch for a srcdoc child');
+      }
       await clickFrameLinks(page, mode);
       // Allow the positive download control to finish before unloading its frame.
       if (mode !== 'strict' && mode !== 'dotted') {
@@ -155,20 +168,13 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
   // This already-open document has no Strict receiver. Hold the channel
   // open like a slow page, then deliver its answer after the setting changes.
   await browser.evaluate(`api.scripting.executeScript({ target: { tabId: activeTabId }, func: () => {
-    const runtime = (globalThis.browser || chrome).runtime;
     const held = [];
-    function delay(message, sender, reply) {
-      if (message.type === 'GET_STRICT_COVERAGE') {
-        held.push(reply);
-        return true;
-      }
-      if (message.type === 'RELEASE_STRICT_TEST') {
-        runtime.onMessage.removeListener(delay);
-        for (const respond of held) respond({host:location.hostname, limited:true});
-        reply(held.length);
-      }
-    }
-    runtime.onMessage.addListener(delay);
+    globalThis.moduleEngineStrictCoverage = () => new Promise(resolve => held.push(resolve));
+    globalThis.releaseStrictTest = () => {
+      for (const respond of held) respond({ host: location.hostname, limited: true });
+      delete globalThis.moduleEngineStrictCoverage;
+      return held.length;
+    };
   }}).then(() => true)`);
   await click('#toggleStrictGuard');
   await wait('toggleStrictGuard.checked && !toggleStrictGuard.disabled && currentSettings.strictGuardDomains.includes("127.0.0.1")');
@@ -177,7 +183,7 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
   await browser.screenshot(path.join(temporary, 'strict-popup.png'));
   await click('#toggleStrictGuard');
   await wait('!toggleStrictGuard.checked && !toggleStrictGuard.disabled');
-  check(await browser.evaluate("api.tabs.sendMessage(activeTabId, {type:'RELEASE_STRICT_TEST'}, {frameId:0}).then(count => count > 0)"),
+  check(await browser.evaluate("api.scripting.executeScript({target:{tabId:activeTabId},func:()=>globalThis.releaseStrictTest()}).then(rows=>rows[0]?.result>0)"),
     'a slow page did not prevent turning Strict mode off');
   check(await browser.evaluate("!strictGuardScope.classList.contains('warning')"),
     'late coverage results cannot restore an obsolete warning');
@@ -222,6 +228,22 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
       await browser.reload(popup);
       await wait("!busy && toggleStrictGuard.checked && strictGuardScope.textContent.includes('Also blocks')");
       check(true, mode + ': the worker warning clears on a network document');
+      if (mode === 'generated') {
+        // Substitute only the reported hostname in an isolated loopback tab.
+        // Keep the actual popup query and its document-selection checks.
+        check(await browser.evaluate(`(async () => {
+          const hostname = activeHostname;
+          try {
+            activeHostname = 'example.test';
+            await api.scripting.executeScript({ target: { tabId: activeTabId }, func: () => {
+              globalThis.moduleEngineStrictCoverage = () => ({ host: 'www.example.test', limited: true });
+            } });
+            strictStatusFor = null;
+            await showStrictCoverage(currentSettings, activeHostname, false);
+            return strictGuardScope.textContent.includes('Limited protection');
+          } finally { activeHostname = hostname; strictStatusFor = null; }
+        })()`), 'a www hostname shows the limited-coverage warning for its normalized site');
+      }
     } finally { await browser.closePage(page); }
   }
 

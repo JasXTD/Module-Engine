@@ -10,7 +10,7 @@ const tick = () => new Promise(setImmediate);
 const startEvent = records => JSON.parse(/\)\(("me-page-start-[^"]*")\);$/.exec(records[0].js[0].code)[1]);
 // A small two-realm transport fixture, not a browser/CSP emulation. The native
 // suites separately verify actual MAIN/USER_SCRIPT realms, policy and messaging.
-function transport({ mode = 'page', launch = true, appendError = false, textError = false, parentReady = true, sendMessage, compiled, event = 'me-page-start-fixture', run = 'function(runtime){globalThis.rpc=runtime;}' } = {}) {
+function transport({ mode = 'page', dropClaim = false, launch = true, appendError = false, textError = false, parentReady = true, sendMessage, compiled, event = 'me-page-start-fixture', run = 'function(runtime){globalThis.rpc=runtime;}' } = {}) {
   const nodes = [], messages = [], connections = [], payloads = [], packets = [], errors = [], lifecycle = new Map();
   let mutation;
   class Element extends EventTarget {
@@ -23,7 +23,7 @@ function transport({ mode = 'page', launch = true, appendError = false, textErro
     // Site code can read every bridge packet in both directions. The host adds
     // its listener and sends replies through these methods; the page client
     // uses the captured base methods, so its packets reach the extra listener.
-    addEventListener(type, listener) { super.addEventListener(type, item => packets.push(item.detail)); super.addEventListener(type, listener); }
+    addEventListener(type, listener) { super.addEventListener(type, item => packets.push(item.detail)); if (!dropClaim || !type.startsWith('me-out-')) super.addEventListener(type, listener); }
     dispatchEvent(item) { packets.push(item.detail); return super.dispatchEvent(item); }
   }
   const parent = { appendChild(node) { if (appendError) throw new Error('Owned append refusal'); node.attached = true; } };
@@ -45,7 +45,7 @@ function transport({ mode = 'page', launch = true, appendError = false, textErro
     MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} disconnect() {} },
     addEventListener(name, callback) { if (!lifecycle.has(name)) lifecycle.set(name, new Set()); lifecycle.get(name).add(callback); },
     removeEventListener(name, callback) { lifecycle.get(name)?.delete(callback); } };
-  const shared = vm.createContext({ ...globals }), isolated = vm.createContext({ ...globals, crypto, chrome: { runtime } });
+  const shared = vm.createContext({ ...globals }), isolated = vm.createContext({ ...globals, crypto, browser: { runtime: { nodeType: 1 } }, chrome: { runtime } });
   // Stands in for the MAIN bootstrap, which listens for exactly this name.
   document.addEventListener(event, start => {
     const node = document.getElementById(start.detail); payloads.push(node.textContent);
@@ -59,6 +59,13 @@ function transport({ mode = 'page', launch = true, appendError = false, textErro
   return { shared, isolated, nodes, messages, connections, payloads, packets, errors, fire,
     mount: () => { document.head = parent; mutation?.(); }, mutate: () => mutation?.(), close: () => fire('pagehide') };
 }
+test('auto fallback runs once when the host never receives a claim', () => {
+  const h = transport({ mode: 'auto', dropClaim: true });
+  assert.equal(h.shared.rpc, undefined);
+  assert.equal(h.isolated.fallbacks, 1);
+  assert.equal(h.messages.length, 0);
+  h.close();
+});
 test('compiled page GM code never exports native capability bytes into the page or DOM', async () => {
   const source = '// ==UserScript==\n// @name Owned\n// @match https://example.test/*\n// @inject-into page\n// @grant GM.getValue\n// ==/UserScript==\nglobalThis.readOwned=()=>GM.getValue("key");';
   const records = core.registrations({ id, token, source });

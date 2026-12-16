@@ -69,7 +69,7 @@ Check ($json.procedural[0].procedure.ops[0].type -ceq 'text' -and $json.procedur
 Check ($json.procedural[1].procedure.ops[0].plan.ops[0].value -ceq '广告') 'Nested Unicode text survives the Node bridge and JSON serialization.'
 # Generic selectors also become the registered stylesheets. example.test exempts
 # .generic-ad, so it moves to the excepted sheet, which is not injected there.
-$revocable = '.generic-ad:not(:where([data-me-generic-off] *))'
+$revocable = '.generic-ad:not(:where(:root[data-me-generic-off] *))'
 Check ($result.Cosmetic.genericStatic.excepted -contains '.generic-ad' -and $result.Cosmetic.genericStatic.exceptedSites -contains 'example.test') 'A generic selector with a site exception moves to the excepted stylesheet, which skips that site.'
 Check ($result.Stylesheets.excepted.Contains($revocable) -and !$result.Stylesheets.base.Contains('.generic-ad')) 'Excepted selectors stay out of the main stylesheet and remain revocable.'
 Check ($result.Stylesheets.base.StartsWith('@charset "UTF-8";') -and $result.Stylesheets.excepted.StartsWith('@charset "UTF-8";')) 'The stylesheets declare their encoding first.'

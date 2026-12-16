@@ -84,10 +84,11 @@ class Element extends Node {
   removeAttribute(name) { this.attributes.delete(name); }
   hasAttribute(name) { return this.attributes.has(name); }
   get id() { return this.getAttribute('id') || ''; }
+  get isContentEditable() { return this.hasAttribute('contenteditable'); }
   attachShadow() { return this.shadowRoot = { append() {} }; }
   get classList() { const list = (this.getAttribute('class') || '').split(/\s+/).filter(Boolean); return { contains: name => list.includes(name) }; }
   matches(selector) { return compile(selector).some(part => matchesCompound(this, part)); }
-  closest(selector) { for (let node = this; node?.nodeType === 1; node = node.parentNode) if (node.matches(selector)) return node; return null; }
+  closest(selector) { for (let node = this; node?.nodeType === 1; node = node.parentNode) if (Element.prototype.matches.call(node, selector)) return node; return null; }
   get value() { return this.getAttribute('value') || ''; }
   getBoundingClientRect() { const { x, y, width, height } = this.rect; return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height }; }
   getClientRects() { return this.rect.width || this.rect.height ? [this.rect] : []; }
@@ -104,6 +105,7 @@ class Document extends Node {
     this.location = { hostname: 'page.example', href: 'https://page.example/' }; this.baseURI = this.location.href;
     this.hits = []; // elementsFromPoint result, topmost first
     this.defaultView = {
+      Element, HTMLElement: Element,
       innerWidth: 1280, innerHeight: 800, scrollX: 0, scrollY: 0, scrollTo() {}, setTimeout: () => 0, clearTimeout() {},
       // Listeners by type, for tests that dispatch synthetic events themselves.
       listeners: new Map(), addEventListener(type, listener) { this.listeners.set(type, [...this.listeners.get(type) || [], listener]); },

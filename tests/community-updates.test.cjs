@@ -36,6 +36,14 @@ function facts(rules) {
 }
 const applied = (bundled, change) => [...bundled.filter(rule => !change.disable.includes(rule.id)), ...change.add];
 
+test('matching signed revisions do not reset the age of individual snapshots', () => {
+  const now = Date.parse('2026-12-16T12:00:00Z');
+  const daysAgo = days => ({ downloadedAtUtc: new Date(now - days * 86400000).toISOString() });
+  assert.equal(updates.freshness([daysAgo(1), daysAgo(89)], now), '');
+  assert.match(updates.freshness([daysAgo(0), daysAgo(90)], now), /90 days/);
+  for (const rows of [[], [{}], [daysAgo(-1)], [{ downloadedAtUtc: 'invalid' }]]) assert.match(updates.freshness(rows, now), /could not be verified/);
+});
+
 test('unchanged lists need no change, and real edits change only what they touch', () => {
   const same = convert({ easylist: fixture.upstream('easylist', { changes: false }), 'easylist-china': fixture.upstream('easylist-china') });
   assert.deepEqual(updates.difference(fixture.bundledRules, same.rules), { disable: [], add: [] });

@@ -43,7 +43,7 @@ const snapshotExpression = `(() => {
   return {
     title: document.title, url: location.href, ready: document.readyState,
     text: text.replace(/^IP address:.*$/gm, 'IP address: [redacted]').slice(0, 1500),
-    cosmeticStyle: !!document.getElementById('blockads-cosmetic-shield'),
+    cosmeticStyle: !![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")),
     // Which ad-schedule fields reached the page's player data (names only).
     youtube: (() => {
       const player = document.getElementById('movie_player');

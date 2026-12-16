@@ -91,6 +91,8 @@ For **Log → Blocked servers**, run `node scripts/package-extension.cjs unpacke
 
 ### Firefox
 
+Use the extracted **firefox** ZIP. Packaging generates the Firefox rules for hostnames with a final DNS dot and applies protected-domain exclusions to older signed filter lists. Loading the repository root skips these steps.
+
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Select **Load Temporary Add-on**.
 3. Choose the folder's `manifest.json`.

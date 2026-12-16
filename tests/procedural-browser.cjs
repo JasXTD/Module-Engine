@@ -50,7 +50,7 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await visible('ba-insert'); await hidden('ba-neighbor');
   check(true, 'moving a matching label restores its former parent and hides its new parent');
   await evaluate("(window.baDetached = document.getElementById('ba-neighbor'), window.baDetached.remove(), true)");
-  await wait("!window.baDetached.getAttributeNames().some(name => name.startsWith('data-blockads-procedural-'))");
+  await wait("!window.baDetached.getAttributeNames().some(name => /^data-[0-9]+-[0-9]+$/.test(name))");
   check(true, 'detached containers lose owned markers and are released');
   await evaluate("(document.querySelector('#ba-match .ba-label').textContent = 'Sponsored', true)");
   await hidden('ba-match');
@@ -114,7 +114,7 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await save(filters); await hidden('ba-match'); await visible('ba-deeper');
   check(true, 'changing the rule set recovers from a procedural scan limit');
   await save(''); await visible('ba-match'); await visible('ba-nested'); await visible('ba-ancestor');
-  check(await evaluate("!document.getElementById('blockads-procedural-shield') && document.getElementById('ba-match').getAttribute('style') === window.baInline"),
+  check(await evaluate("![...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent)) && document.getElementById('ba-match').getAttribute('style') === window.baInline"),
     'clearing custom procedures removes their style and restores original display');
 
   // The same source runs against a real browser DOM here, with smaller limits
@@ -127,7 +127,7 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
       limits: {...BlockAdsProcedural.DEFAULT_LIMITS, ...${JSON.stringify(limits)}}, onProblem: reason => window.baProblems.push(reason)});
       window.baEngine.setRules(${JSON.stringify(simple)}); return true; })()`);
     await wait("window.baProblems.length === 1");
-    check(await evaluate("window.baProblems[0] === 'limit' && !document.querySelector('[id=blockads-procedural-shield]')"),
+    check(await evaluate("window.baProblems[0] === 'limit' && ![...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))"),
       `real-DOM ${Object.keys(limits)[0]} budget stops without applying partial results`);
     await evaluate('(window.baEngine.clear(), true)');
   }
@@ -136,7 +136,7 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
     isAlive: () => window.baAlive, onProblem: reason => window.baProblems.push(reason)});
     window.baEngine.setRules(${JSON.stringify(one)}); window.baEngine.clear(); return true; })()`);
   await evaluate('new Promise(resolve => setTimeout(() => resolve(true), 150))');
-  check(await evaluate(`${display('ba-match')} !== 'none' && !document.getElementById('blockads-procedural-shield')`),
+  check(await evaluate(`${display('ba-match')} !== 'none' && ![...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))`),
     'cleanup cancels a pending initial scan');
   await evaluate(`(window.baEngine.setRules(${JSON.stringify(one)}), true)`); await hidden('ba-match');
   await evaluate("(window.baAlive = false, document.getElementById('ba-match').dataset.wake = '1', true)");
@@ -146,22 +146,22 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await hidden('ba-match');
   check(await evaluate("window.baProblems.includes('invalid')"), 'an invalid browser CSS selector is reported without suppressing valid procedures');
   await evaluate(`(() => { window.baWrites = 0; window.baObserver = new MutationObserver(records => {
-    window.baWrites += records.filter(record => record.attributeName?.startsWith('data-blockads-procedural-')).length; });
+    window.baWrites += records.filter(record => /^data-[0-9]+-[0-9]+$/.test(record.attributeName)).length; });
     window.baObserver.observe(document.getElementById('ba-fixture'), {subtree:true, attributes:true});
     document.getElementById('ba-match').dataset.wake = '2'; return true; })()`);
   await evaluate('new Promise(resolve => setTimeout(() => resolve(true), 350))');
   check(await evaluate('window.baWrites === 0'), 'unchanged matches do not repeatedly rewrite markers or trigger a feedback loop');
-  await evaluate("(() => { const element = document.getElementById('ba-match'); element.removeAttribute(element.getAttributeNames().find(name => name.startsWith('data-blockads-procedural-'))); return true; })()");
+  await evaluate("(() => { const element = document.getElementById('ba-match'); element.removeAttribute(element.getAttributeNames().find(name => /^data-[0-9]+-[0-9]+$/.test(name))); return true; })()");
   await hidden('ba-match');
   check(true, 'removing an owned marker triggers a bounded repair');
-  await evaluate('(document.getElementById("blockads-procedural-shield").remove(), true)');
+  await evaluate("([...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent)).remove(), true)");
   await hidden('ba-match');
   check(true, 'removing the owned style triggers a bounded repair');
   await evaluate(`(() => { window.baEngine.clear(); window.baProblems = [];
     window.baQuery = document.querySelectorAll; document.querySelectorAll = () => { throw new Error('Injected DOM failure'); };
     window.baEngine.setRules(${JSON.stringify(one)}); return true; })()`);
   await wait("window.baProblems.length === 1");
-  check(await evaluate("window.baProblems[0] === 'error' && !document.getElementById('blockads-procedural-shield')"),
+  check(await evaluate("window.baProblems[0] === 'error' && ![...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))"),
     'unexpected DOM failures restore changes and are reported as errors rather than scan limits');
   await evaluate('(document.querySelectorAll = window.baQuery, true)');
   await evaluate("(window.baObserver.disconnect(), window.baEngine.clear(), document.getElementById('ba-fixture').remove(), window.baDetached = null, true)");
@@ -172,8 +172,8 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await evaluate(`(() => { sessionStorage.setItem('ba-navigation-result', JSON.stringify({stage:'registered'}));
     window.addEventListener('pagehide', event => {
     const result = {stage:'pagehide', trusted:event.isTrusted, persisted:event.persisted};
-    try { result.markerLeft = document.getElementById('normal')?.getAttributeNames().some(name => name.startsWith('data-blockads-procedural-'));
-      result.styleLeft = Boolean(document.getElementById('blockads-procedural-shield')); }
+    try { result.markerLeft = document.getElementById('normal')?.getAttributeNames().some(name => /^data-[0-9]+-[0-9]+$/.test(name));
+      result.styleLeft = Boolean([...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))); }
     catch (error) { result.error = error.message; }
     sessionStorage.setItem('ba-navigation-result', JSON.stringify(result));
     }, {once:true}); return true; })()`);

@@ -1,8 +1,9 @@
 /* On-demand picker in the extension's isolated world. All page input is data. */
 (async () => {
   'use strict';
-  globalThis.BlockAdsPicker?.close();
-  const api = typeof browser !== 'undefined' ? browser : chrome;
+  const previous = globalThis.BlockAdsPicker;
+  if (previous && Object.hasOwn(previous, 'close') && typeof previous.close === 'function') previous.close();
+  const api = globalThis.browser?.runtime?.onMessage ? browser : chrome;
   const core = BlockAdsPickerCore;
   let disposed = false, host, dialog, observer, timer, expiryTimer, token;
   let selected = null, editing = false, previewing = false, busy = false, matching = [];
@@ -40,6 +41,7 @@
     token = session.token;
     const startUrl = location.href;
     host = document.createElement('div');
+    core.markControl(host);
     host.setAttribute('data-blockads-picker', '');
     host.style.setProperty('all', 'initial', 'important');
     // Keep controls out of the page's DOM API. The page is untrusted even

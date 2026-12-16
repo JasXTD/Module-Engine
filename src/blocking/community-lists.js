@@ -1,5 +1,5 @@
-/* EasyList-format conversion for the community layer, shared by the extension's
-   list updates and the offline checks. It mirrors ConvertFrom-CommunityLists in
+/* Maintainer-side EasyList conversion and offline verification. Installed
+   extensions consume signed compiled lists. This mirrors ConvertFrom-CommunityLists in
    scripts/community-list-tools.ps1, which builds the bundled rules, and
    tests/community-convert.test.cjs requires both to produce the same rules and
    site hiding data from the bundled snapshots.
@@ -328,7 +328,7 @@
         const key = conditionKey(action, priority, condition);
 
         const domainOnly = DOMAIN_ONLY.exec(pattern);
-        const anchored = /^\|\|([a-z0-9.-]+)/i.exec(pattern);
+        const anchored = /^\|\|([a-z0-9.-]+)(?=[\^/:?|]|$)/i.exec(pattern);
         const anchoredHost = anchored ? communityHost(anchored[1]) : null;
         if (exception && anchoredHost && isProtected(anchoredHost)) {
           limitedExceptions++; skip('network: exception for a BlockAds-blocked domain'); continue;

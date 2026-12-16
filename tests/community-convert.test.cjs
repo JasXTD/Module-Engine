@@ -1,6 +1,6 @@
 /* The shared JavaScript converter (src/blocking/community-lists.js) must give
    exactly what the PowerShell build committed from the bundled snapshots:
-   rules/community.json byte for byte, the same site hiding data, the same
+   native community rules byte for byte, the same site hiding data, the same
    generic stylesheets and the same counts. List updates in the extension rely
    on this, because they compare a converted download with the bundled rules. */
 'use strict';
@@ -27,8 +27,15 @@ const protectedDomains = [...json('rules/reviewed-domains.json').domains.filter(
   ...json('rules/site-ad-hosts-info.json').map(item => item.domain)];
 const converted = lists.convert(snapshots, { protectedDomains, compileSelector: cosmetic.compileSelector, parseScriptlet: scriptlets.parseBody });
 
-test('network rules match rules/community.json byte for byte', () => {
-  const committed = read('rules/community.json').toString('utf8');
+const fixture = require('./community-update-fixture.cjs');
+test('network rules match the packaged community rules byte for byte, including legacy exceptions', () => {
+  const signed = read('rules/community.json');
+  const digest = crypto.createHash('sha256').update(signed).digest('hex');
+  assert.equal(digest, fixture.baseline.files['community.json']);
+  // Revision 25 is the original signed snapshot. No other changes to its
+  // filters or counts are permitted while the next signed refresh is pending.
+  assert.equal(fixture.legacyExceptions, fixture.baseline.revision === 25 ? 6 : 0);
+  const committed = fixture.legacyExceptions ? '[\n' + fixture.bundledRules.map(rule => JSON.stringify(rule)).join(',\n') + '\n]\n' : signed.toString('utf8');
   const text = '[\n' + converted.rules.map(rule => JSON.stringify(rule)).join(',\n') + '\n]\n';
   if (text !== committed) {
     const ours = text.split('\n'), theirs = committed.split('\n');
@@ -57,6 +64,7 @@ test('the generic stylesheets compiled from converted data match the committed s
 
 test('counts, skipped filters and list headers match rules/community-info.json', () => {
   const info = json('rules/community-info.json');
+  info.exceptionsLimitedForBlockAdsRules += fixture.legacyExceptions;
   for (const key of ['networkRules', 'groupedDomains', 'cosmeticSites', 'cosmeticSelectors', 'exceptionsLimitedForBlockAdsRules',
     'genericCosmeticSelectors', 'scopedCosmeticRules', 'proceduralCosmeticRules', 'scriptletRules', 'cosmeticSiteExceptions', 'skipped']) {
     assert.deepEqual(converted.info[key], info[key], key);
@@ -82,6 +90,15 @@ const SCRIPTLET_JSON = '[{"include":["example.test"],"exclude":[],"exception":fa
   '{"include":["news.example.test"],"exclude":[],"exception":true,"name":"set-constant","args":["adsBlocked","false"]},' +
   '{"include":["quiet.example.test"],"exclude":[],"exception":true,"name":"","args":[]},' +
   '{"include":["keep.test"],"exclude":[],"exception":false,"name":"no-window-open-if","args":[]}]';
+test('a prefix before a host wildcard does not exempt a protected destination', () => {
+  const protectedDomains = ['a.bad.test', 'name.test'];
+  const result = lists.convert([{ id: 'fixture', title: 'Fixture', text: '@@||a.b*/fixture.js\n@@||name.*/fixture.js\n@@||other.test/path*' }],
+    { protectedDomains, compileSelector: cosmetic.compileSelector, parseScriptlet: scriptlets.parseBody });
+  assert.equal(result.rules.length, 3);
+  for (const { condition } of result.rules)
+    assert.deepEqual(condition.excludedRequestDomains, condition.urlFilter.startsWith('||other.test/') ? undefined : protectedDomains);
+});
+
 test('list scriptlet filters become scriptlet rules; generic, wildcard-only, unknown and unnamed ones are counted', () => {
   const result = lists.convert([{ id: 'fixture', title: 'Fixture', text: SCRIPTLET_LINES.join('\n') }],
     { compileSelector: cosmetic.compileSelector, parseScriptlet: scriptlets.parseBody });

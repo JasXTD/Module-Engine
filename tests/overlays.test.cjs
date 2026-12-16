@@ -43,6 +43,16 @@ const inline = (element, property) => [element.style.getPropertyValue(property),
 const notification = doc => h(doc, 'div', { role: 'dialog', rect: { x: 400, y: 100, width: 420, height: 180 }, stylesheet: { position: 'fixed' } },
   h(doc, 'p', {}, 'Turn on notifications to receive breaking news'), h(doc, 'button', {}, 'Allow'), h(doc, 'button', {}, 'No thanks'));
 
+test('a form with a named matches control does not stop prompt protection', () => {
+  const { doc, engine, prompts, drain, problems, isHidden } = setup();
+  const form = h(doc, 'form', {}), popup = notification(doc);
+  form.matches = h(doc, 'input', { name: 'matches' });
+  doc.body.append(form, popup);
+  engine.setRules([prompts.notification]); drain();
+  assert.deepEqual(problems, []);
+  assert.ok(isHidden(popup));
+});
+
 test('the two prompt policies read an ordinary action label once per reindex', () => {
   const { doc, engine, prompts, rescan, problems } = setup();
   const link = h(doc, 'a', {});

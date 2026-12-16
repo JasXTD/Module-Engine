@@ -88,12 +88,17 @@ async function showStrictCoverage(settings, strictScope, paused) {
   if (activeTabId === null) return;
   let result;
   try {
-    result = await api.tabs.sendMessage(activeTabId, { type: "GET_STRICT_COVERAGE" }, { frameId: 0 });
+    const [frame] = await api.scripting.executeScript({
+      target: { tabId: activeTabId, frameIds: [0] }, world: "ISOLATED", injectImmediately: true,
+      func: () => typeof globalThis.moduleEngineStrictCoverage === "function" ? globalThis.moduleEngineStrictCoverage() : null
+    });
+    result = frame?.result;
+    if (!result || typeof result.host !== "string" || normalizeDomain(result.host) !== activeHostname) return;
   } catch {
     // Already-open pages, restricted tabs and a navigation can leave no receiver.
     return;
   }
-  if (settings !== currentSettings || result?.host !== activeHostname || typeof result.limited !== "boolean") return;
+  if (settings !== currentSettings || typeof result.limited !== "boolean") return;
   show(result.limited ? "Limited protection. A service worker may bypass the sandbox. Some tabs or downloads may still open." : "");
 }
 

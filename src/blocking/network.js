@@ -169,5 +169,81 @@
     return {count:rules.length + cells.size, dynamic:[...cells.values()]};
   }
   const labels = Object.freeze(Object.fromEntries(Object.entries(categories).map(([key,[label]]) => [key,label])));
-  globalThis.BlockAdsNetwork = Object.freeze({parse, summary, setDynamic, labels, LIMITS, TYPES, PRIORITY});
+  // Older signed snapshots predate the host-boundary check in both list
+  // converters. Tighten these exceptions without rewriting their signed bytes.
+  function protectExceptions(rules, reviewed, sites) {
+    const protectedHosts = [...new Set([...reviewed.domains.filter(item => item.category !== 'unverified'), ...sites]
+      .map(item => item.domain))].sort();
+    let changed = 0;
+    for (const { action, condition } of rules) {
+      if (action.type !== 'allow' || !condition.urlFilter?.startsWith('||') ||
+          /^\|\|[a-z0-9.-]+(?=[\^/:?|]|$)/i.test(condition.urlFilter)) continue;
+      const existing = new Set(condition.excludedRequestDomains || []);
+      if (protectedHosts.every(host => existing.has(host))) continue;
+      condition.excludedRequestDomains = [...new Set([...existing, ...protectedHosts])].sort();
+      changed++;
+    }
+    return changed;
+  }
+
+  // Firefox treats the final DNS root dot as part of the hostname. Expand
+  // parsed host fields, never path text, wildcards or numeric IP addresses.
+  const dnsNames = host => /^[0-9.]+$/.test(host) || host.endsWith('.') ? [host] : [host, host + '.'];
+  const DNS_OFFSET = 500000;
+  function firefoxRules(rule) {
+    const condition = { ...rule.condition };
+    for (const field of ['requestDomains','excludedRequestDomains','initiatorDomains','excludedInitiatorDomains']) {
+      if (condition[field]) condition[field] = condition[field].flatMap(dnsNames);
+    }
+    const result = [{ ...rule, condition }];
+    const match = /^(\|\||\|(?:https?|wss?):\/\/)([a-z0-9.-]+)(?=[/^:?|]|$)/i.exec(condition.urlFilter || '');
+    if (match && dnsNames(match[2]).length === 2) {
+      const urlFilter = match[0] + '.' + condition.urlFilter.slice(match[0].length);
+      result.push({ ...rule, ...(rule.id && { id: rule.id + DNS_OFFSET }), condition: { ...condition, urlFilter } });
+    }
+    return result;
+  }
+  // Group both DNS spellings of simple literal block prefixes to avoid
+  // thousands of extra per-request checks. All other conditions stay intact.
+  // Rebuild a group under a dynamic ID when a signed change removes a member.
+  function firefoxStatic(rules, disabled = null) {
+    const output = [], disable = new Set(disabled);
+    const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let batch = [];
+    function flush() {
+      if (!batch.length) return;
+      const id = DNS_OFFSET + batch[0].id;
+      if (disabled) {
+        const keep = batch.filter(row => !disable.has(row.id));
+        if (keep.length === batch.length) { batch = []; return; }
+        // Only the shared rule has a native ID. Replace it with the survivors.
+        for (const row of batch) disable.delete(row.id);
+        disable.add(id);
+        batch = keep;
+      }
+      if (batch.length) {
+        const requestDomains = [...new Set(batch.flatMap(row => dnsNames(row.host)))];
+        const regexFilter = '^[a-z][a-z0-9+.-]*://(?:[^/?#@]*@)?(?:[^./:@?#]+\\.)*(?:' +
+          batch.map(row => escape(row.host) + '\\.?/' + escape(row.path)).join('|') + ')';
+        output.push({ id, priority: 1, action: { type: 'block' }, condition: { requestDomains, regexFilter } });
+      }
+      batch = [];
+    }
+    for (const rule of rules) {
+      if (rule.id >= DNS_OFFSET) throw new Error('DNS rule ID range exhausted.');
+      const [base, dotted] = firefoxRules(rule);
+      const match = dotted && rule.priority === 1 && rule.action.type === 'block' && Object.keys(rule.condition).length === 1 &&
+        /^\|\|([a-z0-9.-]+)\/([^*^|]{0,100})$/i.exec(base.condition.urlFilter);
+      if (match) {
+        batch.push({ id: rule.id, host: match[1], path: match[2] });
+        if (batch.length === 16) flush();
+      } else if (!disabled) {
+        output.push(base);
+        if (dotted) output.push(dotted);
+      } else if (dotted && disable.has(rule.id)) disable.add(dotted.id);
+    }
+    flush();
+    return { rules: output, disable: [...disable] };
+  }
+  globalThis.BlockAdsNetwork = Object.freeze({parse, summary, protectExceptions, dnsNames, firefoxRules, firefoxStatic, DNS_OFFSET, setDynamic, labels, LIMITS, TYPES, PRIORITY});
 })();

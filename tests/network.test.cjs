@@ -7,6 +7,46 @@ const context = vm.createContext({URL});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/blocking/network.js'),'utf8'),context);
 const parse = text => JSON.parse(JSON.stringify(context.BlockAdsNetwork.parse(text)));
 
+test('Firefox expands DNS names on both sides without changing the author’s filter or IP addresses', () => {
+  const { firefoxRules, DNS_OFFSET } = context.BlockAdsNetwork;
+  const original = { id: 41, condition: { urlFilter: '||cdn.test/images/a.b', requestDomains: ['cdn.test', '127.0.0.1'],
+    excludedRequestDomains: ['static.cdn.test'], initiatorDomains: ['news.test'], excludedInitiatorDomains: ['shop.news.test'] } };
+  const [base, dotted] = firefoxRules(original);
+  assert.equal(base.condition.requestDomains.join(), 'cdn.test,cdn.test.,127.0.0.1');
+  assert.equal(dotted.condition.excludedRequestDomains.join(), 'static.cdn.test,static.cdn.test.');
+  assert.equal(dotted.condition.initiatorDomains.join(), 'news.test,news.test.');
+  assert.equal(dotted.condition.excludedInitiatorDomains.join(), 'shop.news.test,shop.news.test.');
+  assert.equal(dotted.condition.urlFilter, '||cdn.test./images/a.b');
+  assert.equal(dotted.id, 41 + DNS_OFFSET);
+  assert.equal(original.condition.requestDomains.length, 2);
+  for (const urlFilter of ['||127.0.0.1/foo', '||name.*/foo', '||name.test./foo', '/foo.com/']) {
+    assert.equal(firefoxRules({ condition: { urlFilter } }).length, 1);
+  }
+});
+
+test('Firefox dotted groups match only literal host/path prefixes and retain neighbors after a signed removal', () => {
+  const { firefoxStatic, DNS_OFFSET } = context.BlockAdsNetwork;
+  const rows = ['||first.test/ad.js?', '||example.test/a+b', '||cdn.test/ad*'].map((urlFilter, i) =>
+    ({ id: i + 1, priority: 1, action: { type: 'block' }, condition: { urlFilter } }));
+  const { rules } = firefoxStatic(rows);
+  assert.equal(rules.length, 3);
+  const group = rules.find(rule => rule.id === DNS_OFFSET + 1);
+  const pattern = new RegExp(group.condition.regexFilter, 'i');
+  assert.equal(group.condition.requestDomains.join(), 'first.test,first.test.,example.test,example.test.');
+  assert.ok(pattern.test('https://sub.first.test./ad.js?1'));
+  assert.ok(pattern.test('https://example.test./a+b'));
+  assert.ok(pattern.test('https://first.test/ad.js?'));
+  for (const url of ['https://otherfirst.test./ad.js?', 'https://first.test./adXjs?', 'https://example.test./aaab']) {
+    assert.equal(pattern.test(url), false, url);
+  }
+  const projected = firefoxStatic(rows, [1, 3]);
+  assert.deepEqual(Array.from(projected.disable).sort(), [3, DNS_OFFSET + 1, DNS_OFFSET + 3]);
+  assert.equal(projected.rules.length, 1);
+  assert.equal(projected.rules[0].condition.requestDomains.join(), 'example.test,example.test.');
+  assert.equal(firefoxStatic(rows, [1, 2]).rules.length, 0);
+  assert.throws(() => firefoxStatic([{ ...rows[0], id: DNS_OFFSET }]), /ID range/);
+});
+
 test('dynamic resets are exclusions for matching blocks only and never allow requests', () => {
   const [global, nested, images] = parse(['dynamic * * 3p-script block', 'dynamic news.test * 3p-script noop',
     'dynamic video.news.test * 3p-script block', 'dynamic * static.test image block'].join('\n'));

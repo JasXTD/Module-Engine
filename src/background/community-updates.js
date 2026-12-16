@@ -24,6 +24,18 @@
     return payload;
   }
 
+  // The signed manifest authenticates community-info.json by hash. Its
+  // per-source snapshot dates survive unchanged revisions and older clients.
+  // A local check time is never evidence that a feed is fresh.
+  function freshness(lists, now = Date.now()) {
+    const times = lists.map(list => Date.parse(list.downloadedAtUtc));
+    if (!times.length || times.some(value => !Number.isFinite(value) || value > now))
+      return 'The age of these signed list snapshots could not be verified.';
+    if (now - Math.min(...times) >= 90 * 86400000)
+      return 'At least one signed list snapshot is 90 days old or older. Check the project for a newer release.';
+    return '';
+  }
+
   function newer(incoming, current) {
     if (incoming.revision < current.revision) throw new Error('The signed ad-list revision is older than the one in use.');
     if (incoming.revision > current.revision) return true;
@@ -151,5 +163,5 @@
   const isListRule = rule => rule.id > RULE_ID_BASE && rule.id <= RULE_ID_LIMIT;
 
   globalThis.ModuleEngineCommunityUpdates = Object.freeze({ RULE_ID_BASE, RULE_ID_LIMIT, CORE_BASE, MANIFEST, FILES,
-    verifyManifest, newer, fetchManifest, fetchAsset, validRules, compareVersions, difference, checkSize, isListRule });
+    verifyManifest, freshness, newer, fetchManifest, fetchAsset, validRules, compareVersions, difference, checkSize, isListRule });
 })();

@@ -57,7 +57,7 @@ const snapshotExpression = `(() => {
     frames, shownFrames: frames.filter(frame => frame.shown).length,
     adLike: adLike.slice(0, 60), adLikeCount: adLike.length,
     overlays: overlays.slice(0, 30), overlayCount: overlays.length,
-    cosmeticStyle: !!document.getElementById('blockads-cosmetic-shield'),
+    cosmeticStyle: !![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle")),
     height: document.documentElement.scrollHeight
   };
 })()`;

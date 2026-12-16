@@ -441,6 +441,13 @@ const communityBaseline = info => info.lists.map(list => `${list.id}:${list.sha2
 // The installed filter-list change, while it fits this release: a new release
 // brings newer bundled lists, and browsers re-enable bundled rules on update.
 let verifiedAdManifest;
+let protectedLists;
+async function restrictListExceptions(...groups) {
+  protectedLists ??= Promise.all([readBundledAdFile("reviewed-domains.json"), readBundledAdFile("site-ad-hosts-info.json")])
+    .catch(error => { protectedLists = null; throw error; });
+  const [reviewed, sites] = await protectedLists;
+  for (const rules of groups) BlockAdsNetwork.protectExceptions(rules, reviewed, sites);
+}
 async function loadCommunityUpdate() {
   const saved = (await api.storage.local.get([COMMUNITY_UPDATE_KEY]))[COMMUNITY_UPDATE_KEY];
   if (!saved) return null;
@@ -461,7 +468,10 @@ async function loadCommunityUpdate() {
     } catch { return null; }
   }
   const manifest = checked.payload;
-  return manifest.revision > saved.baselineRevision && saved.id === "ads-" + manifest.revision ? { ...saved, manifest } : null;
+  if (manifest.revision <= saved.baselineRevision || saved.id !== "ads-" + manifest.revision) return null;
+  // A profile upgraded in place can still have a delta made by the old converter.
+  if (saved.add.some(rule => rule.action.type === "allow")) await restrictListExceptions(saved.add);
+  return { ...saved, manifest };
 }
 
 function urlParts(value) {
@@ -473,19 +483,24 @@ function urlParts(value) {
   }
 }
 
+const outermost = sender => sender.frameId === 0 || sender.frameType === "outermost_frame";
+const topPageURL = sender => outermost(sender) ? sender.url : sender.tab?.url;
+
 async function injectPopupFrame(sender, settings, active) {
-  const topHost = urlParts(sender.tab?.url).host;
+  // The top document already gets the registered guard at document_start.
+  if (outermost(sender)) return false;
+  const topHost = urlParts(topPageURL(sender)).host;
   if (!active || !topHost || !Number.isInteger(sender.frameId) || typeof sender.documentId !== "string" || !sender.documentId ||
       !settings.popupBlockedDomains.some(domain => domainMatches(topHost, domain))) return false;
   try {
     // Registered scripts cover matching frames at document_start. Targeting the
     // sending document also covers cross-origin children without following a navigation.
     const target = { tabId: sender.tab.id, documentIds: [sender.documentId] };
-    const injections = [api.scripting.executeScript({ target, files: ["src/blocking/popups.js"], world: "MAIN" })];
+    const injections = [api.scripting.executeScript({ target, files: ["src/blocking/popups.js"], world: "MAIN", injectImmediately: true })];
     // Only the top document's selection applies to its children. Registering
     // Strict in all matching frames would also affect unrelated embedding sites.
     if (sender.frameId > 0 && settings.strictGuardDomains.some(domain => domainMatches(topHost, domain))) {
-      injections.push(api.scripting.executeScript({ target, files: ["src/blocking/strict-guard.js"], world: "ISOLATED" }));
+      injections.push(api.scripting.executeScript({ target, files: ["src/blocking/strict-guard.js"], world: "ISOLATED", injectImmediately: true }));
     }
     await Promise.all(injections);
     return true;
@@ -599,7 +614,7 @@ function scriptletRegistrations(plan) {
   // Rules and pauses on a one-label name such as localhost also cover its
   // subdomains, which the shared site patterns cover only exactly.
   const patterns = domains => [...new Set([...sitesPatterns(domains),
-    ...domains.filter(domain => !domain.includes(".")).map(domain => `*://*.${domain}/*`)])].sort();
+    ...domains.filter(domain => !domain.includes(".")).flatMap(siteHostnames).map(domain => `*://*.${domain}/*`)])].sort();
   const excludeMatches = patterns(plan.excluded);
   plan.registrations = [];
   for (const [index, grouped] of [...groups].sort((a, b) => a[0] - b[0])) {
@@ -681,12 +696,22 @@ async function syncScriptlets(settings, loaded = null) {
 // Whether the document-start registration for a frame's host is in place. The
 // browser is asked each time: Allow User Scripts can be switched off without
 // telling the worker. Only the frame's own group is read, not every group's code.
-async function scriptletsRegistered(hostname, frameId) {
+async function scriptletsRegistered(sender) {
   const native = await scriptletAccess();
   if (!native) return false;
-  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  const hostname = new URL(sender.url).hostname;
+  const host = hostname.replace(/\.$/, "");
+  // Registration groups are hash buckets. Only the frame's actual match
+  // patterns establish coverage, including its original DNS spelling.
+  const matches = pattern => {
+    const domain = pattern.slice(4, -2);
+    return domain.startsWith("*.") ? domainMatches(hostname, domain.slice(2)) : hostname === domain;
+  };
   const ids = scriptletPlan && host ? [`${SCRIPTLET_SCRIPT_ID}-${scriptletGroup(scriptletSite(host, scriptletPlan.singles))}`] : SCRIPTLET_SCRIPT_IDS;
-  try { return (await native.getScripts({ ids })).some(script => frameId === 0 || script.allFrames); } catch { return false; }
+  try {
+    return (await native.getScripts({ ids })).some(script => (outermost(sender) || script.allFrames) &&
+      script.matches.some(matches) && !script.excludeMatches?.some(matches));
+  } catch { return false; }
 }
 
 // Starts a frame's scriptlets without the registration, in the frame's own
@@ -1336,6 +1361,17 @@ async function installThreatUpdate(files, source) {
   throw new Error(`The new list could not be used. ${applied.ok ? applied.threatStatus.error : applied.error}`.trim());
 }
 
+// Keep the signed delta browser-independent. Rebuild only the dotted groups
+// touched by a new delta. A disabled member must never remove its neighbors.
+let firefoxDelta;
+async function firefoxReplacements(disabled) {
+  const key = disabled.join(",");
+  if (firefoxDelta?.key === key) return firefoxDelta;
+  const bundled = await readBundledAdFile("community.json");
+  const { rules, disable } = BlockAdsNetwork.firefoxStatic(bundled, disabled);
+  return firefoxDelta = { key, disable, rules: rules.map(rule => ({ ...rule, id: rule.id + ModuleEngineCommunityUpdates.RULE_ID_BASE + 250000 })) };
+}
+
 // The installed filter-list change for this request, and what the interface
 // shows: the lists in use and how the last check went. If the bundled list
 // description cannot be read, the bundled rules stay as they are.
@@ -1347,6 +1383,7 @@ async function loadCommunity(settings) {
   try {
     const info = await loadBundledCommunityInfo();
     const update = await loadCommunityUpdate();
+    updates.freshness = ModuleEngineCommunityUpdates.freshness(update?.lists || info.lists);
     const lists = (update?.lists || info.lists).map(({ id, title, version, lastModified }) => ({ id, title, version: version ?? null, lastModified: lastModified ?? null,
       updates: info.lists.find(list => list.id === id)?.updates ?? "download" }));
     return { update, status: { source: update ? "update" : "bundled", id: update?.id ?? null, lists,
@@ -1423,13 +1460,17 @@ async function installCommunityUpdate(bundled, converted, envelope, baseline) {
   }
   compareVersions(current?.lists || bundled.info.lists, versions);
   checkSize(converted.info, bundled.info);
+  // Compare the same restricted rules the package actually activates. The
+  // incoming files have already passed signature and hash verification.
+  await restrictListExceptions(bundled.rules, converted.rules);
   const change = difference(bundled.rules, converted.rules);
   if (change.disable.length && typeof api.declarativeNetRequest.updateStaticRules !== "function") {
     throw new Error("This browser cannot switch off single bundled rules, so filter-list updates need a newer browser version.");
   }
   const maxDisabled = api.declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES ?? 5000;
-  if (change.disable.length > maxDisabled) {
-    throw new Error(`The lists changed too much since this release: ${change.disable.length.toLocaleString("en")} bundled rules would be switched off, ` +
+  const disabledCount = isFirefox && change.disable.length ? (await firefoxReplacements(change.disable)).disable.length : change.disable.length;
+  if (disabledCount > maxDisabled) {
+    throw new Error(`The lists changed too much since this release: ${disabledCount.toLocaleString("en")} bundled rules would be switched off, ` +
       `and this browser allows ${maxDisabled.toLocaleString("en")}. The bundled lists stay in use until a new release.`);
   }
   const previous = await api.storage.local.get([COMMUNITY_UPDATE_KEY, COMMUNITY_COSMETIC_KEY]);
@@ -1437,7 +1478,8 @@ async function installCommunityUpdate(bundled, converted, envelope, baseline) {
   const genericChanged = !same(bundled.cosmetic.generic, converted.cosmetic.generic);
   const core = converted.core?.map((rule, i) => ({ ...rule, id: CORE_BASE + i + 1 })) || null;
   const { hide, allow, scoped, procedural, scriptlets, disableGeneric, disableAll } = converted.cosmetic;
-  const lists = versions.map(({ id, title, version, lastModified }) => ({ id, title, version, lastModified }));
+  const lists = versions.map(({ id, title, version, lastModified, downloadedAtUtc }) =>
+    ({ id, title, version, lastModified, ...(typeof downloadedAtUtc === "string" ? { downloadedAtUtc } : {}) }));
   await api.storage.local.set({
     [COMMUNITY_UPDATE_KEY]: { schemaVersion: 2, id, baseline: communityBaseline(bundled.info), baselineRevision: baseline.revision,
       signedManifest: JSON.stringify(envelope), core, lists, disable: change.disable, add: change.add,
@@ -1541,7 +1583,7 @@ const dynamicRuleLimit = () => api.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_R
 
 // Firefox keeps a DNS root dot when matching network rules and scripts.
 // Register both spellings inside the same rule, including for site pauses.
-const siteHostnames = domain => isFirefox && !/^[0-9.]+$/.test(domain) ? [domain, domain + "."] : [domain];
+const siteHostnames = domain => isFirefox ? BlockAdsNetwork.dnsNames(domain) : [domain];
 
 // `reserved` counts dynamic rules added beside these: an installed threat update.
 function makeDynamicRules(settings, reserved = 0) {
@@ -1564,16 +1606,19 @@ function makeDynamicRules(settings, reserved = 0) {
   for (const domain of settings.customBlockedDomains) {
     add({
       priority: 50, action: { type: "block" },
-      condition: { requestDomains: [domain], resourceTypes: ALL_RESOURCE_TYPES }
+      condition: { requestDomains: siteHostnames(domain), resourceTypes: ALL_RESOURCE_TYPES }
     });
   }
   for (const domain of settings.allowedDomains) {
     add({
       priority: ALLOWED_DOMAIN_PRIORITY, action: { type: "allow" },
-      condition: { requestDomains: [domain], resourceTypes: ALL_RESOURCE_TYPES }
+      condition: { requestDomains: siteHostnames(domain), resourceTypes: ALL_RESOURCE_TYPES }
     });
   }
-  for (const rule of customNetworkRules(settings.customNetworkFilters)) add(rule);
+  for (const rule of customNetworkRules(settings.customNetworkFilters)) {
+    if (isFirefox) BlockAdsNetwork.firefoxRules(rule).forEach(add);
+    else add(rule);
+  }
   const addGuard = (domains, policy, excluded) => {
     if (!domains.length) return;
     add({
@@ -1612,7 +1657,7 @@ const sitesPatterns = domains => {
     const parent = labels.slice(i).join(".");
     return i > 0 && listed.has(parent) && coversSubdomains(parent);
   });
-  return [...listed].filter(domain => !covered(domain)).map(sitePattern).sort();
+  return [...listed].filter(domain => !covered(domain)).flatMap(guardPatterns).sort();
 };
 
 // Sites where the bundled generic stylesheets are not injected, or null when they
@@ -1668,7 +1713,7 @@ function makePageScripts(settings, data) {
     });
   };
   addGuardScript(settings.popupBlockedDomains, {
-    id: POPUP_SCRIPT_ID, js: ["src/blocking/popups.js"], world: "MAIN", allFrames: true
+    id: POPUP_SCRIPT_ID, js: ["src/blocking/popups.js"], world: "MAIN", allFrames: true, matchOriginAsFallback: true
   });
   // Service workers can supply a document without passing through the
   // response-header rule. Start the independent guard before page scripts.
@@ -1715,7 +1760,8 @@ function normalizeScript(script) {
     css: files(script.css),
     runAt: script.runAt || "document_idle",
     world: script.world || "ISOLATED",
-    allFrames: Boolean(script.allFrames)
+    allFrames: Boolean(script.allFrames),
+    ...(script.matchOriginAsFallback ? { matchOriginAsFallback: true } : {})
   };
 }
 
@@ -1921,9 +1967,12 @@ async function processRequest(message, transaction) {
     // beside the person's own, the bundled network rules are used instead.
     const community = await loadCommunity(desired);
     let listChange = community.update;
+    const browserRules = rules => isFirefox ? rules.flatMap(BlockAdsNetwork.firefoxRules) : rules;
+    const replacements = isFirefox && listChange?.disable.length ? await firefoxReplacements(listChange.disable) : { disable: listChange?.disable, rules: [] };
     const listRules = [
-      ...(listChange && desired.enabled && desired.rulesets.community_ruleset ? listChange.add : []),
-      ...(listChange?.core && desired.enabled && desired.rulesets.ads_ruleset ? listChange.core : [])
+      ...(desired.enabled && desired.rulesets.community_ruleset ? replacements.rules : []),
+      ...(listChange && desired.enabled && desired.rulesets.community_ruleset ? browserRules(listChange.add) : []),
+      ...(listChange?.core && desired.enabled && desired.rulesets.ads_ruleset ? browserRules(listChange.core) : [])
     ];
     if (listChange && own.length + updatedThreats.length + listRules.length > dynamicRuleLimit()) {
       community.status.networkApplied = false;
@@ -1935,7 +1984,7 @@ async function processRequest(message, transaction) {
       enabled: RULESET_IDS.filter(id => desired.enabled && desired.rulesets[id] && !(id === "threats_ruleset" && threats.rules) && !(id === "ads_ruleset" && listChange?.core)),
       dynamic: [...own, ...updatedThreats, ...(listChange ? listRules : [])],
       scripts: makePageScripts(desired, cosmetic),
-      disabled: listChange ? [...listChange.disable].sort((a, b) => a - b) : []
+      disabled: listChange ? [...replacements.disable].sort((a, b) => a - b) : []
     };
     beforeRules = await readRules();
     await applyRules(target, threatStatus);
@@ -2545,13 +2594,17 @@ function isExtensionFrame(sender) {
 // sender for both transports. Never accept a parent hostname from the page.
 function answerPageSettings(message, sender, sendResponse, activeRequest = () => true) {
   if (message.type === 'GET_WEBSITE_THEME') {
-    api.storage.local.get("appearance").then(({ appearance }) => sendResponse({ ok: true, theme: websiteTheme(appearance, sender.tab.url) }),
+    api.storage.local.get("appearance").then(({ appearance }) => sendResponse({ ok: true, theme: websiteTheme(appearance, topPageURL(sender)) }),
       () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (sender.documentLifecycle === "prerender") {
+    sendResponse({ ok: true, deferred: true });
     return true;
   }
   loadSettings().then(async ({ settings }) => {
     if (!activeRequest()) return;
-    const hosts = [sender.url, sender.tab.url].filter(url => /^https?:\/\//i.test(url || ""))
+    const hosts = (outermost(sender) ? [sender.url] : [sender.url, topPageURL(sender)]).filter(url => /^https?:\/\//i.test(url || ""))
       .map(url => { try { return normalizeDomain(url); } catch { return ""; } });
     const paused = hosts.some(host => settings.whitelistedDomains.some(domain => domainMatches(host, domain)));
     const active = settings.enabled && !paused;
@@ -2571,7 +2624,7 @@ function answerPageSettings(message, sender, sendResponse, activeRequest = () =>
       ? scriptletPlanFor(settings, data) : null;
     let scriptletCalls = plan ? plan.select(frameHost) : [];
     const earlyCalls = scriptletCalls.length ? BlockAdsScriptlets.select(plan.early, frameHost) : [];
-    if (earlyCalls.length && await scriptletsRegistered(frameHost, sender.frameId)) {
+    if (earlyCalls.length && await scriptletsRegistered(sender)) {
       const ran = new Set(earlyCalls.map(call => JSON.stringify([call.name, ...call.args])));
       scriptletCalls = scriptletCalls.filter(call => !ran.has(JSON.stringify([call.name, ...call.args])));
     }
@@ -2588,7 +2641,7 @@ function answerPageSettings(message, sender, sendResponse, activeRequest = () =>
     // the frame asks again if its stylesheets turn out otherwise.
     const sheetsMatter = Boolean(cosmetic.genericStatic || (enabled && frameHost && BlockAdsCosmetic.staticBundle(data) &&
       !cosmetic.disableGeneric && !cosmetic.disableAll));
-    sendResponse({ ok: true, ...cosmetic, staticAssumed: sheetsMatter ? staticSheets : null,
+    sendResponse({ ok: true, ...cosmetic, ...(message.installScriptlets === true ? { scriptletsDecided: !scriptletCalls.length || scriptlets } : {}), staticAssumed: sheetsMatter ? staticSheets : null,
       procedural: settings.proceduralFiltering, enabled: enabled && !cosmetic.disableAll, ads: active && settings.rulesets.ads_ruleset,
       notificationPrompts: promptsActive && settings.notificationPromptBlocking, installPrompts: promptsActive && settings.deceptivePromptBlocking,
       deceptiveButtons: promptsActive && settings.deceptiveButtonBlocking,

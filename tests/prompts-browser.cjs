@@ -198,7 +198,7 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
 
     await setup(`<section id="prompt" class="promotion">${install}</section>`); await enable(); await wait(hidden('prompt'));
     await patch({ cosmeticFiltering: false });
-    await wait('!document.getElementById("blockads-cosmetic-shield")');
+    await wait('![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     check(await evaluate(hidden('prompt')), 'prompt protection is independent of cosmetic ad hiding');
     await command({ type: 'SET_SITE_PAUSED', domain: '127.0.0.1', paused: true }); await wait('!' + hidden('prompt'));
     const pausedPage = await b.open(origin + '/prompt-fixture?passive=1');

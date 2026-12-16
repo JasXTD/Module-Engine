@@ -10,7 +10,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const browserName = (process.argv[2] || 'chrome').toLowerCase();
-const { chromium, firefox } = require('./browser-smoke.cjs');
+const { chromium, firefox, prepareNativeRules } = require('./browser-smoke.cjs');
 const { files: extensionFiles } = require('../scripts/extension-files.cjs');
 const fixture = require('./community-update-fixture.cjs');
 const root = path.resolve(__dirname, '..');
@@ -21,9 +21,22 @@ const NEWER = fixture.easyListVersion(1);
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-list-updates-${browserName}-`));
   const extension = path.join(temporary, 'extension');
   for (const file of extensionFiles) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
+  await prepareNativeRules(extension, browserName);
   const key = require('./threat-update-fixture.cjs').keyPair();
   const easylist = fixture.upstream('easylist', { version: NEWER }) + '\n127.0.0.1##.fresh-ad-slot\n127.0.0.1#@#.ADBAR\n';
-  const served = fixture.feed(key, { texts: { easylist } });
+  let served = fixture.feed(key, { texts: { easylist } });
+  const grouped = browserName === 'firefox';
+  if (grouped) {
+    // Remove a single path while keeping its neighbor in the same native rule.
+    const rules = JSON.parse(served['community.json']);
+    const info = JSON.parse(served['community-info.json']);
+    const index = rules.findIndex(rule => rule.condition.urlFilter === '||amazonaws.com/campaigns-ad/');
+    assert.ok(index >= 0);
+    rules.splice(index, 1);
+    info.networkRules = rules.length;
+    served = fixture.signFiles(key, { 'community.json': Buffer.from(JSON.stringify(rules)),
+      'community-info.json': Buffer.from(JSON.stringify(info)), 'community-cosmetic.json': served['community-cosmetic.json'] });
+  }
   const requests = [];
   let releaseLists;
   const pageReady = new Promise(resolve => { releaseLists = resolve; });
@@ -78,18 +91,40 @@ const NEWER = fixture.easyListVersion(1);
     const display = (page, selector) => browser.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).display`, page);
     await until('bundled generic CSS before the download', async () => (await display(openPage, '.ADBAR')) === 'none');
     check((await display(openPage, '.fresh-ad-slot')) !== 'none', 'the new site rule starts inactive');
+    const switchedOff = [1, fixture.removedSingle.id];
+    const added = [1000001, 1000002, 1000003];
+    const paths = ['campaigns-ad', 'mailcache.appinthestore.com'].flatMap(file => ['', '.'].map(dot => 'https://amazonaws.com' + dot + '/' + file + '/probe'));
+    if (grouped) {
+      const groups = await Promise.all(paths.map(matched));
+      const ordinary = await matched('https://amazonaws.com/ordinary');
+      evidence.groupedPathMatches = { groups, ordinary };
+      const row = groups[0].find(id => id.startsWith('community_ruleset:') && !ordinary.includes(id) && groups.every(group => group.includes(id)));
+      check(row, 'two paths and both DNS spellings share a native rule before the update');
+      const id = Number(row.split(':')[1]);
+      switchedOff.push(id);
+      added.push(1250000 + id);
+    }
     releaseLists();
     const installed = await until('the new profile to update its lists', async () => { const current = await state(); return current.communityStatus?.source === 'update' && current; });
     check(installed.settings.communityListUpdates === true, 'automatic filter-list updates are on in a new profile');
     check(JSON.stringify(requests.map(request => request.list).sort()) === JSON.stringify(Object.keys(served).sort()), 'only the signed manifest and changed project assets were downloaded');
     check(requests.every(request => request.cookie === null && request.referer === null), 'list downloads carry no cookies or referrer');
     check(installed.communityStatus.lists[0].version === NEWER && installed.communityStatus.updates.result === 'installed', 'the newer EasyList is installed');
-    check(JSON.stringify(installed.communityStatus.changed) === JSON.stringify({ disabled: 2, added: 3 }), 'the change switches off 2 bundled rules and adds 3');
-    check(JSON.stringify(await disabled()) === JSON.stringify([1, fixture.removedSingle.id]), 'the browser switched off exactly the bundled rules the new list dropped');
-    check(JSON.stringify(await listIds()) === JSON.stringify([1000001, 1000002, 1000003]), 'the browser holds the added rules in their own ID range');
+    check(JSON.stringify(installed.communityStatus.changed) === JSON.stringify({ disabled: switchedOff.length, added: 3 }), 'the UI counts source changes independently of native groups');
+    evidence.switchedOff = await disabled();
+    check(JSON.stringify(evidence.switchedOff) === JSON.stringify(switchedOff), 'the browser switched off exactly the bundled rules the new list dropped');
+    check(JSON.stringify((await listIds()).sort((a, b) => a - b)) === JSON.stringify(added), 'the browser holds the added rules in their own ID range');
     check((await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).includes('community_ruleset'), 'the bundled community ruleset stays on');
     const neighbour = fixture.bundledRules[0].condition.requestDomains.find(host => host !== fixture.REMOVED_HOST), elsewhere = fixture.bundledRules[1].condition.requestDomains[0];
     check((await matched(`https://${fixture.ADDED_HOST}/ad.js`)).includes('_dynamic:1000002'), 'a domain added upstream is blocked');
+    if (browserName === 'firefox') {
+      const groups = await Promise.all(paths.map(matched));
+      check(groups.every((matches, i) => matches.includes('_dynamic:' + added.at(-1)) === (i >= 2) &&
+        !matches.includes('community_ruleset:' + switchedOff.at(-1))), 'both spellings of the removed path disappear and its neighbor stays blocked');
+      check((await matched(`https://${fixture.ADDED_HOST}./ad.js`)).includes('_dynamic:1000002'), 'a signed addition also blocks the dotted hostname');
+      check(!(await matched(`https://${fixture.REMOVED_HOST}./ad.js`)).some(id => id.startsWith('community_ruleset:') || id.startsWith('_dynamic:100000')),
+        'the removed dotted hostname is no longer blocked');
+    }
     check(!(await matched(`https://${fixture.REMOVED_HOST}/ad.js`)).some(rule => rule.startsWith('community_ruleset:') || rule.startsWith('_dynamic:100000')), 'a domain removed upstream is no longer blocked by the lists');
     check((await matched(`https://${neighbour}/ad.js`)).includes('_dynamic:1000001'), 'the rest of its bundled chunk stays blocked through the re-added rule');
     check((await matched(`https://${elsewhere}/ad.js`)).includes('community_ruleset:2'), 'untouched bundled rules still block');
@@ -105,18 +140,20 @@ const NEWER = fixture.easyListVersion(1);
 
     const lists = await browser.open(await browser.evaluate("api.runtime.getURL('src/ui/lists/lists.html')"));
     const text = id => browser.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`, lists);
-    await until('the Rules page to show the updated lists', async () => (await text('filterListsStatus')).includes('updated: 2 bundled rules switched off, 3 added'));
+    await until('the Rules page to show the updated lists', async () => (await text('filterListsStatus')).includes(`updated: ${switchedOff.length} bundled rules switched off, 3 added`));
     check((await text('filterListsStatus')).startsWith(`EasyList ${NEWER}, EasyList China`), 'The Rules page names the versions in use');
     const ublockDate = fixture.ublockModified.split(' ').slice(0, 3).join(' ');
     const details = await text('filterListsStatus');
     check(details.includes('EasyPrivacy') && fixture.catalog.lists.filter(list => list.id.startsWith('ublock-'))
       .every(list => details.includes(list.title + ' of ' + ublockDate)), 'The Rules page names EasyPrivacy and dates all four uBlock snapshots');
     check((await text('filterListsCheck')).includes('installed newer lists'), 'The Rules page reports the installed update');
+    check((await text('filterListsCheck')).includes('age of these signed list snapshots could not be verified'),
+      'successful verification does not imply freshness when source dates are missing');
     check(await browser.evaluate("document.getElementById('communityListUpdates').checked", lists), 'The Rules page shows automatic updates on');
     const point = await browser.evaluate("(() => { const node = document.getElementById('checkFilterLists'); node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, disabled: node.disabled }; })()", lists);
     check(!point.disabled, 'Check for updates is available');
     await browser.clickAt(point.x, point.y, lists);
-    await until('the check to finish', async () => (await text('filterListsCheck')).includes(': up to date.'));
+    await until('the check to finish', async () => (await text('filterListsCheck')).includes('returned no newer signed revision.'));
     check(requests.length === 5 && requests.at(-1).list === fixture.manifestName, 'Check for updates fetches only the current manifest');
     await until('the popup line', () => browser.evaluate("document.getElementById('communityStatus').textContent.includes('· updated')"));
     check(await browser.evaluate("/^EasyList \\+ 6 more · [\\d,]+ rules · .+ · updated$/.test(document.getElementById('communityStatus').textContent)"), 'the popup says the lists were updated');
@@ -124,7 +161,7 @@ const NEWER = fixture.easyListVersion(1);
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: false } } });
     check((await listIds()).length === 0 && !(await matched(`https://${fixture.ADDED_HOST}/ad.js`)).length, 'switching Community lists off removes the added rules');
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: true } } });
-    check((await listIds()).length === 3 && (await matched(`https://${fixture.ADDED_HOST}/ad.js`)).includes('_dynamic:1000002'), 'switching it back on restores them without a download');
+    check((await listIds()).length === added.length && (await matched(`https://${fixture.ADDED_HOST}/ad.js`)).includes('_dynamic:1000002'), 'switching it back on restores them without a download');
     check(requests.length === 5, 'no download while switching or opening pages');
     const popupUrl = await browser.evaluate("api.runtime.getURL('src/ui/popup/popup.html')");
     const reloaded = await browser.open('data:text/html,<title>Reload fixture</title>');

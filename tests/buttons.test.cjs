@@ -58,7 +58,9 @@ test('only links that cover the player, or empty click traps, count as player ov
     doc.location = { hostname: pageHost, href: 'https://' + pageHost + '/embed/x' }; doc.baseURI = doc.location.href;
     const video = h(doc, 'video', { rect: { x: 0, y: 0, width: 640, height: 360 } });
     const player = h(doc, 'div', { class: 'player', rect: { x: 0, y: 0, width: 640, height: 360 } }, video, ...extra, link(doc));
-    doc.body.append(player);
+    const form = h(doc, 'form', {}, player);
+    form.matches = form.isContentEditable = h(doc, 'input', { name: 'matches' });
+    doc.body.append(form);
     const anchor = player.querySelector('a');
     doc.hits = [anchor, player, video, doc.body, doc.documentElement];
     page.BlockAdsButtons.create({ document: doc }).setEnabled(true);

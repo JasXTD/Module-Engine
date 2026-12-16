@@ -64,7 +64,11 @@ async function run({ b, manager, send, check, until, browse, scriptSource, fixtu
   }
   await install('Normal scope', '// @grant none\n// @run-in normal-tabs\n// @antifeature ads Offline sample\n// @noframes\n',
     'document.body.dataset.normal=String(GM_info.script.noframes && GM_info.script.antifeature[0]);');
-  await install('Private scope', '// @grant GM_infoContext\n// @run-in incognito-tabs\n', 'document.body.dataset.private=GM_info.isIncognito?"ran":"missing";');
+  await install('Private scope', '// @grant GM_infoContext\n// @grant GM.download\n// @connect self\n// @run-in incognito-tabs\n', `
+    GM.download({url:'/usnet/bytes.bin',name:'fixture.bin',anonymous:true}).then(
+      () => document.body.dataset.private='unexpected save',
+      error => document.body.dataset.private=GM_info.isIncognito && error.error==='not_permitted' && /non-private/.test(error.details) ? 'ran' : 'unexpected denial'
+    );`);
   if (!process.argv.includes('--no-private')) {
     const url = JSON.stringify('http://127.0.0.1:' + port + '/api-test-private');
     const id = await b.evaluate('chrome.windows.create({url:' + url + ',incognito:true}).then(w=>w.id)', manager);
@@ -72,7 +76,7 @@ async function run({ b, manager, send, check, until, browse, scriptSource, fixtu
       const tab = await until('chrome.tabs.query({windowId:' + id + '}).then(tabs=>tabs.find(t=>t.incognito&&t.status==="complete"&&t.url===' + url + ')?.id)');
       const markers = await until('chrome.scripting.executeScript({target:{tabId:' + tab +
         '},func:()=>document.body.dataset.private&&[document.body.dataset.private,!!document.body.dataset.normal]}).then(r=>r[0].result)');
-      check('Private tab runs only the private script', markers[0] === 'ran' && !markers[1]);
+      check('Private tab runs only the private script and refuses anonymous downloads', markers[0] === 'ran' && !markers[1]);
     } finally { await b.evaluate('chrome.windows.remove(' + id + ')', manager); }
   }
   const link = 'http://127.0.0.1:' + port + '/usnet/linked.user.js';

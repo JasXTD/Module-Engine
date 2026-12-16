@@ -399,7 +399,7 @@ function ConvertFrom-CommunityLists($Lists, [string[]]$ProtectedDomains = @()) {
             $key = "$action|$priority|" + (($condition.Keys | Sort-Object | ForEach-Object { "$_=$(@($condition[$_]) -join ',')" }) -join ';')
 
             $domainOnly = $CommunityDomainOnly.Match($pattern)
-            $anchoredHost = $pattern -match '^\|\|(?<host>[a-z0-9.-]+)' ? (ConvertTo-CommunityHost $Matches['host']) : $null
+            $anchoredHost = $pattern -match '^\|\|(?<host>[a-z0-9.-]+)(?=[\^/:?|]|$)' ? (ConvertTo-CommunityHost $Matches['host']) : $null
             if ($exception -and $anchoredHost -and (& $isProtected $anchoredHost)) { $limitedExceptions++; & $skip 'network: exception for a BlockAds-blocked domain'; continue }
             if ($domainOnly.Success) {
                 $hostName = ConvertTo-CommunityHost $domainOnly.Groups['host'].Value

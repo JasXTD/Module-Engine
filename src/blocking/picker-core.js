@@ -3,10 +3,11 @@
   'use strict';
   const MAX_MATCHES = 100;
   const safeToken = value => /^[a-zA-Z_][a-zA-Z0-9_-]{0,79}$/.test(value);
+  const controls = new WeakSet();
   function selectable(element, doc = document) {
     return Boolean(element?.nodeType === 1 && element.isConnected && element.getRootNode() === doc &&
       ![doc.documentElement, doc.head, doc.body].includes(element) && !doc.head?.contains(element) &&
-      !element.hasAttribute('data-blockads-picker') && !['script', 'style', 'link', 'meta', 'title'].includes(element.localName));
+      !controls.has(element) && !['script', 'style', 'link', 'meta', 'title'].includes(element.localName));
   }
   function selectorFor(element, doc = document) {
     if (!selectable(element, doc)) throw new Error('Choose a page element below the document body.');
@@ -43,5 +44,5 @@
     if ([...nodes].some(node => !selectable(node, doc))) throw new Error('This selector includes the document root or picker controls. Narrow it first.');
     return { selector: plan.css, nodes: [...nodes] };
   }
-  globalThis.BlockAdsPickerCore = Object.freeze({ selectable, selectorFor, inspect, MAX_MATCHES });
+  globalThis.BlockAdsPickerCore = Object.freeze({ selectable, selectorFor, inspect, MAX_MATCHES, markControl: node => controls.add(node) });
 })();

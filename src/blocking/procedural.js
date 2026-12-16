@@ -4,7 +4,7 @@
   const DEFAULT_LIMITS = Object.freeze({ rules: 64, candidates: 5000, operations: 20000, characters: 1048576, milliseconds: 32 });
   class ScanLimit extends Error {}
   function create({ document: doc, onProblem = () => {}, isAlive = () => true, limits = DEFAULT_LIMITS }) {
-    const marker = 'data-blockads-procedural-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
+    const marker = 'data-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
     const css = `[${marker}="1"] { display: none !important; }`;
     let key = null, plans = [], hidden = new Set(), timer = null, style = null;
     let suspended = false;
@@ -101,7 +101,7 @@
         for (const element of hidden) if (!desired.has(element) && element.getAttribute(marker) === '1') element.removeAttribute(marker);
         hidden = desired;
         for (const element of hidden) if (element.getAttribute(marker) !== '1') element.setAttribute(marker, '1');
-        if (!style) { style = doc.createElement('style'); style.id = 'blockads-procedural-shield'; }
+        if (!style) style = doc.createElement('style');
         if (style.textContent !== css) style.textContent = css;
         if (!style.isConnected) (doc.head || doc.documentElement).append(style);
       } catch (error) {

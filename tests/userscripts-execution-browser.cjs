@@ -155,7 +155,7 @@ async function runExecution({ b, manager, send, check, until, browse, scriptSour
       // messages are ready. Closing then can interrupt Firefox's reply.
       await until(opened + '.then(tabs=>["inherit","explicit"].every(tag=>tabs.some(tab=>tab.status==="complete"&&tab.url.endsWith("/execution/target-"+tag))))');
       for (const id of await b.evaluate(opened + '.then(tabs=>tabs.filter(tab=>/target-/.test(tab.url)).map(tab=>tab.id))', manager))
-        await until(api + '.scripting.executeScript({target:{tabId:' + id + '},func:()=>!!document.getElementById("blockads-cosmetic-shield")}).then(rows=>rows[0]?.result)');
+        await until(api + '.scripting.executeScript({target:{tabId:' + id + '},func:()=>!![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))}).then(rows=>rows[0]?.result)');
       const stores = await b.evaluate(opened + '.then(tabs=>Object.fromEntries(tabs.map(tab=>[tab.url.replace(/^.*\\/execution\\//,""),tab.cookieStoreId])))', manager);
       evidence.firefoxContainers = stores;
       check('Firefox GM.openInTab keeps the source tab’s container', stores['container-inherit'] === 'firefox-container-1' && stores['target-inherit'] === 'firefox-container-1');

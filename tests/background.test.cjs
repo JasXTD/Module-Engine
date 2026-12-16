@@ -2268,7 +2268,7 @@ test('cross-origin frames receive the pop-up guard from browser sender metadata'
   const result = await h.send({ type: 'GET_COSMETIC_STATE', installPopupGuard: true }, frame);
   assert.deepEqual([result.ok, result.popupGuard], [true, true]);
   assert.deepEqual(h.state.executions, [{
-    target: { tabId: 9, documentIds: ['popup-document'] }, files: ['src/blocking/popups.js'], world: 'MAIN'
+    target: { tabId: 9, documentIds: ['popup-document'] }, files: ['src/blocking/popups.js'], world: 'MAIN', injectImmediately: true
   }]);
   const unidentified = await h.send({ type: 'GET_COSMETIC_STATE', installPopupGuard: true }, { ...frame, documentId: undefined });
   assert.equal(unidentified.popupGuard, undefined);
@@ -2347,7 +2347,7 @@ test('strict frame backup follows the selected top site and targets only the req
     });
   assert.equal((await ask('www.video.test')).popupGuard, true);
   const strict = () => h.state.executions.filter(call => call.files.includes('src/blocking/strict-guard.js'));
-  assert.deepEqual(strict(), [{ target: { tabId: 9, documentIds: ['frame'] }, files: ['src/blocking/strict-guard.js'], world: 'ISOLATED' }]);
+  assert.deepEqual(strict(), [{ target: { tabId: 9, documentIds: ['frame'] }, files: ['src/blocking/strict-guard.js'], world: 'ISOLATED', injectImmediately: true }]);
   await ask('paused.video.test');
   await ask('other.test');
   await ask('video.test', 0);
@@ -3340,6 +3340,29 @@ test('a new worker rechecks the installed ad signature and drops an update signe
   }
 });
 
+test('older signed wildcard exceptions are narrowed on installation and when reopening an existing profile', async () => {
+  const feed = defaultListFeed ??= listFixture.feed(listKey);
+  const rules = JSON.parse(feed['community.json']);
+  const oldException = { id: Math.max(...rules.map(rule => rule.id)) + 1, priority: 2, action: { type: 'allow' },
+    condition: { urlFilter: '||cdn.*/resource', excludedRequestDomains: ['preserved.test'] } };
+  rules.push(oldException);
+  const info = JSON.parse(feed['community-info.json']);
+  info.networkRules++;
+  const files = listFixture.signFiles(listKey, { 'community.json': Buffer.from(JSON.stringify(rules)),
+    'community-info.json': Buffer.from(JSON.stringify(info)), 'community-cosmetic.json': feed['community-cosmetic.json'] });
+  const h = listHarness({ files });
+  await listsSettled(h);
+  const exception = rows => rows.find(rule => rule.condition.urlFilter === oldException.condition.urlFilter);
+  const exclusions = exception(listRules(h)).condition.excludedRequestDomains;
+  assert.ok(exclusions.includes('preserved.test') && exclusions.includes(require('../rules/site-ad-hosts-info.json')[0].domain));
+  const initial = { ...clone(h.state.storage), communityListUpdates: false };
+  exception(initial.communityUpdate.add).condition = oldException.condition;
+  const next = listHarness({ initial });
+  await listsSettled(next);
+  assert.deepEqual(exception(listRules(next)).condition.excludedRequestDomains, exclusions);
+  assert.equal(next.state.listRequests.length, 0);
+});
+
 test('a change needing more disabled or dynamic rules than the browser allows is refused', async () => {
   const h = listHarness({ initial: { communityListUpdates: false } });
   await listsSettled(h);
@@ -3409,6 +3432,18 @@ test('without userscript access, a frame\'s first hiding request starts its own 
   h.state.faults.executeScript = 1;
   assert.equal(await startScriptlets(h), false, 'a refused injection is reported as not started');
   assert.deepEqual((await h.send({ type: 'GET_STATE' })).scriptletStatus, { mode: 'late', rules: 2, own: 2, error: '' });
+});
+
+test('stale tab URLs and prerenders cannot decide top-page protections', async () => {
+  const h = harness({ customCosmeticFilters: scriptletText, whitelistedDomains: ['paused.example'] });
+  await h.ready;
+  const sender = scriptletFrame('https://www.example.com/', 'https://paused.example/', { frameId: 0 });
+  const ask = from => h.send({ type: 'GET_COSMETIC_STATE', installScriptlets: true }, from);
+  assert.equal((await ask({ ...sender, documentLifecycle: 'prerender', frameId: 3 })).deferred, true);
+  assert.equal(pageStarts(h).length, 0);
+  assert.equal((await ask(sender)).scriptlets, true);
+  assert.equal((await ask({ ...sender, frameId: 7, frameType: 'outermost_frame' })).scriptlets, true);
+  assert.equal((await ask({ ...sender, frameId: 7 })).enabled, false);
 });
 
 test('scriptlets follow the master switch, pauses, cosmetic hiding and their own switch', async () => {
@@ -3490,6 +3525,12 @@ test('with userscript access, scriptlets are registered to start at document sta
   }
   assert.equal(await startScriptlets(h, scriptletFrame('https://www.example.com/', 'https://www.example.com/', { frameId: 0 })), false);
   assert.equal(pageStarts(h).length, 0, 'the registration already ran them');
+  const registered = scriptletRegistration(h), original = registered.matches;
+  registered.matches = ['*://*.unrelated.test/*'];
+  assert.equal(await startScriptlets(h, scriptletFrame('https://example.com/', 'https://example.com/', { frameId: 0 })), true,
+    'an unrelated native registration in the same group cannot suppress fallback');
+  registered.matches = original;
+  h.state.executions.length = 0;
   assert.equal(await startScriptlets(h, scriptletFrame('https://www.example.com/', 'https://paused.example/')), false);
   assert.equal(await startScriptlets(h), true, 'unpaused subframes use background-checked injection');
   assert.equal(pageStarts(h).length, 1);

@@ -34,7 +34,7 @@ async function verify({ browser, page: existing, send, state, until, check, temp
   const promo = '<h2>Get the best of Reddit in the app</h2><p>Editors\u2019 Choice</p><button>Get the Reddit App</button>';
   const setup = async (kind = 'fixed', extra = '') => {
     await patch({ cosmeticFiltering: false });
-    await wait('!document.getElementById("blockads-cosmetic-shield")');
+    await wait('![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     await evaluate(`(() => {
       document.documentElement.removeAttribute('style'); document.body.removeAttribute('style');
       document.body.innerHTML = ${JSON.stringify('<style>html{scroll-behavior:auto}body{margin:0}main{min-height:4000px;padding:32px}#read{position:relative;z-index:0}.promotion{position:fixed;inset:0;z-index:20;background:#172023ed;color:white;padding:30vh 15vw 0}.scrim{position:fixed;inset:0;z-index:10;background:#0009}dialog::backdrop{background:#0009}</style><main id="content"><button id="read">Read comments</button><article id="comment">Ordinary Reddit comment</article><section inert id="unrelated-inert"><button>Unavailable widget</button></section><div class="ad-slot" id="reddit-ad">Local ad canary</div></main>')};
@@ -158,12 +158,12 @@ async function verify({ browser, page: existing, send, state, until, check, temp
 
     await setup('fixed', 'app.innerHTML="<h2>Log in to Reddit</h2><button>Continue</button>";');
     await patch({ cosmeticFiltering: true });
-    await wait('document.getElementById("blockads-cosmetic-shield")');
+    await wait('[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     check(await evaluate('getComputedStyle(document.getElementById("app-promo")).display !== "none" && document.getElementById("content").inert'),
       'An ordinary login overlay is not mistaken for the app promotion');
     await evaluate(`(document.getElementById('app-promo').remove(), document.getElementById('content').innerHTML += ${JSON.stringify('<section><h2>Get the best of Reddit in the app</h2><button>Get the Reddit App</button></section>')}, true)`);
-    await patch({ cosmeticFiltering: false }); await wait('!document.getElementById("blockads-cosmetic-shield")');
-    await patch({ cosmeticFiltering: true }); await wait('document.getElementById("blockads-cosmetic-shield")');
+    await patch({ cosmeticFiltering: false }); await wait('![...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
+    await patch({ cosmeticFiltering: true }); await wait('[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))');
     check(await evaluate('getComputedStyle(document.querySelector("main section:last-child")).display !== "none"'),
       'An inline discussion of the app is preserved rather than hiding the comments container');
 
@@ -191,7 +191,7 @@ async function verify({ browser, page: existing, send, state, until, check, temp
     const other = await browser.open(origin + '/not-reddit');
     try {
       await browser.evaluate(`(document.body.innerHTML=${JSON.stringify('<div id="other" style="position:fixed;inset:0">' + promo + '</div>')}, true)`, other);
-      await until(browser, 'document.getElementById("blockads-cosmetic-shield")', other);
+      await until(browser, '[...document.querySelectorAll("style")].find(s=>s.textContent.includes("ins.adsbygoogle"))', other);
       check(await browser.evaluate('getComputedStyle(document.getElementById("other")).display !== "none"', other),
         'A matching-looking popup on a non-Reddit site is left untouched');
     } finally { await browser.closePage(other); }

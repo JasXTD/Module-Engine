@@ -55,6 +55,10 @@
 
   function create({ document: doc, isAlive = () => true, onProblem = () => {} }) {
     const win = doc.defaultView;
+    // Named form controls shadow ordinary property reads on their form.
+    const matches = win.Element?.prototype.matches;
+    const editable = win.HTMLElement && Object.getOwnPropertyDescriptor(win.HTMLElement.prototype, 'isContentEditable')?.get;
+    const isEditable = node => Boolean(editable && node instanceof win.HTMLElement && editable.call(node));
     let enabled = false, failed = false, notice = null, noticeText = null, noticeTimer = null;
 
     function clearNotice() {
@@ -92,7 +96,7 @@
 
     function kindOf(action) {
       for (const value of [action.getAttribute('aria-label'), action.getAttribute('title'),
-        action.matches('input') ? action.value : null, shortText(action)]) {
+        matches.call(action, 'input') ? action.value : null, shortText(action)]) {
         const kind = actionKind(value);
         if (kind) return kind;
       }
@@ -108,8 +112,8 @@
     function inAdPlacement(action) {
       let node = action;
       for (let depth = 0; node && depth < 6; depth++, node = node.parentElement) {
-        if (node.matches(BOUNDARY) || node.isContentEditable) break;
-        if (node.matches('ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-ad-unit],[data-ad-container]') ||
+        if (matches.call(node, BOUNDARY) || isEditable(node)) break;
+        if (matches.call(node, 'ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-ad-unit],[data-ad-container]') ||
             AD_MARK.test(node.getAttribute('aria-label') || '') ||
             AD_TOKEN.test(`${node.id.slice(0, 256)} ${(node.getAttribute('class') || '').slice(0, 256)}`)) return true;
         // A loose label is weaker than an explicit ad attribute. Do not let a
@@ -133,7 +137,7 @@
       while ((next = walker.nextNode())) {
         if (++count > 64) return false;
         if (next.nodeType === 3 ? next.textContent.trim() && !next.parentElement?.closest('script,style,noscript')
-          : next.matches('img,svg,picture,canvas,video,iframe,object,embed')) return false;
+          : matches.call(next, 'img,svg,picture,canvas,video,iframe,object,embed')) return false;
       }
       return !link.getAttribute('aria-label')?.trim() && !link.getAttribute('title')?.trim();
     }
@@ -165,11 +169,11 @@
 
     function reasonAt(event) {
       const path = event.composedPath().slice(0, 32);
-      if (path.some(node => node.nodeType === 1 && node.isContentEditable)) return '';
-      const action = path.find(node => node.nodeType === 1 && node.matches(ACTION));
+      if (path.some(node => node.nodeType === 1 && isEditable(node))) return '';
+      const action = path.find(node => node.nodeType === 1 && matches.call(node, ACTION));
       if (!action || action.disabled) return '';
       const kind = kindOf(action);
-      const link = path.find(node => node.nodeType === 1 && node.matches('a[href]'));
+      const link = path.find(node => node.nodeType === 1 && matches.call(node, 'a[href]'));
       let external = false, installer = false;
       if (link) {
         const href = link.getAttribute('href');

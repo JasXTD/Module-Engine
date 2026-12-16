@@ -26,6 +26,11 @@
   const granted = (metadata, name) => metadata.grants.includes('GM.' + name) || metadata.grants.includes('GM_' + name) ||
     name === 'xmlhttpRequest' && metadata.grants.includes('GM.xmlHttpRequest');
   const matching = globalThis.BlockAdsMatching;
+  function connectScope(entry) {
+    if (entry === '*') return '* (every host)';
+    const host = entry.replace(/^\*\./, '');
+    return host !== 'self' && matching.publicSuffix(host) === host ? entry + ' (every host under .' + host + ')' : entry;
+  }
   // Keep the existing bidi review protocol for source and @require receipts.
   // Default-ignorable characters include bidi controls and invisible identifier
   // letters. The two extra line terminators can end a JS single-line comment.
@@ -189,6 +194,11 @@
       return host;
     });
     if (connects.length > 64) fail('Use at most 64 @connect entries.');
+    const broad = connects.map(connectScope).filter((scope, index) => scope !== connects[index]);
+    if (broad.length) warnings.push('Broad @connect access to ' + broad.join(', ') +
+      (grants.some(grant => /^GM[._]cookie$/.test(grant)) ? ', including HttpOnly cookies with cookie permission.' : '.'));
+    if ((!connects.length || connects.includes('*')) && grants.some(grant => /xmlhttprequest|[._]download$/i.test(grant)))
+      warnings.push('Unrestricted requests can reach local services, including local models and devices on your network.');
     if (grants.some(grant => /^GM[._]notification$/.test(grant))) warnings.push(
       'A notification click can activate this tab or open a link on the current origin' +
       (connects.length ? ' or an approved @connect host (' + connects.join(', ') + ').' : '.'));
@@ -281,7 +291,7 @@
     // `@grant none` grants nothing; the page context is compared separately below.
     const grants = added(after.grants.filter(grant => grant !== 'none'), before.grants), connects = added(after.connects, before.connects);
     if (grants.length) reasons.push('it asks for ' + grants.join(', '));
-    if (connects.length) reasons.push('it asks to contact ' + connects.join(', '));
+    if (connects.length) reasons.push('it asks to contact ' + connects.map(connectScope).join(', '));
     // HTTP and download grants without @connect can reach any HTTP(S) host.
     if (before.connects.length && !before.connects.includes('*') && !after.connects.length &&
         (granted(after, 'xmlhttpRequest') || granted(after, 'download'))) reasons.push('it asks to contact any HTTP(S) destination');
@@ -785,6 +795,8 @@
     const grants = new Set(config.grants), has = name => grants.has('GM.' + name) || grants.has('GM_' + name);
     // Page-world configs carry neither the install ID nor the capability:
     // site code can read packets there, so the isolated page host adds both.
+    const nativeRuntime = () => runtimeOverride || (typeof globalThis.browser?.runtime?.sendMessage === 'function'
+      ? globalThis.browser.runtime : globalThis.chrome?.runtime);
     const credentials = config.token ? { id: config.id, token: config.token } : {};
     let diagnostics = 0;
     const diagnostic = error => {
@@ -792,7 +804,7 @@
       // the background; error text is untrusted and the original error still runs.
       try {
         if ((!config.token && !runtimeOverride) || !config.messaging || diagnostics++ >= 10) return;
-        const native = runtimeOverride || (globalThis.browser || globalThis.chrome)?.runtime;
+        const native = nativeRuntime();
         if (typeof native?.sendMessage !== 'function') return;
         void Promise.resolve(native.sendMessage({ type: 'US_VALUE', operation: 'diagnostic', ...credentials,
           message: String(error?.message ?? error).slice(0, 2048), stack: typeof error?.stack === 'string' ? error.stack.slice(0, 8192) : '' })).catch(() => {});
@@ -819,7 +831,7 @@
     // the page bridge and scripts with shared state, keep their startup handshake.
     const eagerChannel = readyRequired || !!menuClient || has('openInTab') || desktop || (network && (storage || runtimeOverride));
     const channelRequired = eagerChannel || network;
-    const runtime = storage || channelRequired ? runtimeOverride || (globalThis.browser || globalThis.chrome)?.runtime : null;
+    const runtime = storage || channelRequired ? nativeRuntime() : null;
     if ((storage || channelRequired) && typeof runtime?.sendMessage !== 'function' || channelRequired && typeof runtime?.connect !== 'function') {
       report(new Error('Native userscript messaging is unavailable. Chrome/Edge allow 10 isolated script worlds per document. Reduce overlapping scopes or enable browser access, then reload.'));
       return;
@@ -1279,6 +1291,8 @@
     // scripts). Coarse native globs avoid spending worlds on unrelated pages;
     // this bounded guard and the broker enforce exact URL/fragment semantics.
     if (!metadata.unwrap) {
+      // A delayed native execute may start after the broker's deadline.
+      if (manual) lines.push('if(Date.now()>=' + manual.expires + '||location.href!==' + JSON.stringify(manual.url) + ')return;');
       // A sentinel guard in the same injection has already decided scope at this
       // moment; an early guard ran at document start, so recheck at run time.
       if (!sentinel || early) lines.push(matching.guard(metadata));
@@ -1390,7 +1404,7 @@
       // No author code or dependencies until the broker verifies the tab.
       const request = { type: 'US_VALUE', id: script.id, token: script.token, operation: 'runIn' };
       runner.js = [{ code: '(function(){' + matching.guard(metadata) +
-        '\nvoid (globalThis.browser || chrome).runtime.sendMessage(' + JSON.stringify(request) +
+        '\nvoid (typeof globalThis.browser?.runtime?.sendMessage==="function"?globalThis.browser.runtime:globalThis.chrome.runtime).sendMessage(' + JSON.stringify(request) +
         ').then(r=>{if(!r?.ok)console.error(r?.error)},e=>console.error(e));})();' + isolatedFooter(metadata) }];
     }
     if (sentinel && earlyGuard(metadata)) return [{ id: nativeId(script.id, order) + '-0', ...matching.prefilter(metadata), runAt: 'document_start',
@@ -1420,5 +1434,5 @@
   }
   globalThis.BlockAdsUserScriptCore = Object.freeze({ LIMITS, GRANTS, METADATA, bytes, metadataBlock, parse, allows, granted, needsMessaging, jsonValue, tabOptions,
     validateValues, library, nativeId, nativeWorld, isolatedFooter, registration, registrations, assetSpecs, assetPins, validateAssets, decodeAsset, safeMenuIcon,
-    sourceURL, compareVersions, sourceReview, accessChange, tags, bindings, hasBidi, escapeBidi, bidiControls, bidiDigests });
+    sourceURL, compareVersions, sourceReview, accessChange, connectScope, tags, bindings, hasBidi, escapeBidi, bidiControls, bidiDigests });
 })();

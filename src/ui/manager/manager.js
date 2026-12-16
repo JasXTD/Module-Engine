@@ -35,7 +35,7 @@
   const selected = () => library?.scripts.find(script => script.id === editor?.id);
   const stale = () => editor?.id && selected()?.revision !== editor.revision;
   function notice(text, error = false) {
-    el('status').textContent = text;
+    el('status').textContent = core.escapeBidi(text);
     el('status').className = error ? 'notice error' : 'notice success';
   }
   async function send(message) {
@@ -47,7 +47,7 @@
   function confirm(title, text, action) {
     if (confirming) return Promise.resolve(false);
     confirming = true; render();
-    el('confirmTitle').textContent = title; el('confirmText').textContent = text; el('confirmAccept').textContent = action;
+    el('confirmTitle').textContent = title; el('confirmText').textContent = core.escapeBidi(text); el('confirmAccept').textContent = action;
     const dialog = el('confirmDialog'); dialog.returnValue = 'cancel';
     return new Promise(resolve => {
       dialog.addEventListener('close', () => {
@@ -76,13 +76,13 @@
   const updateInfo = script => script && updateState?.scripts?.[script.id] || null;
   const updateReady = script => { const info = updateInfo(script); return ['staged', 'available'].includes(info?.outcome) ? info.available || '' : null; };
   const when = time => new Date(time).toLocaleString();
-  const code = text => { const node = document.createElement('code'); node.textContent = text; return node; };
+  const code = text => { const node = document.createElement('code'); node.textContent = core.escapeBidi(text); return node; };
   const size = bytes => bytes < 1024 ? bytes + ' bytes' : (bytes / 1024).toFixed(1) + ' KiB';
   // The MCP page shows agent proposals with this same review.
   const { cookieScope, worldDescription } = BlockAdsScriptReview;
   function preview() {
     const container = el('scriptPreview'); container.replaceChildren();
-    const note = (text, className = 'muted') => { const p = document.createElement('p'); p.textContent = text; p.className = className; container.append(p); };
+    const note = (text, className = 'muted') => { const p = document.createElement('p'); p.textContent = core.escapeBidi(text); p.className = className; container.append(p); };
     if (!editor) { note('Choose a saved script or create one.'); return; }
     try {
       const meta = core.parse(el('scriptSource').value), details = document.createElement('dl');
@@ -104,7 +104,7 @@
       row('APIs', meta.grants.join(', ') || 'none', true);
       if (meta.tags.length) row('Author tags', meta.tags.join(', '));
       if (meta.grants.some(grant => /^GM[._]openInTab$/.test(grant))) row('Tab access', 'Open HTTP(S) tabs and close tabs created by this script instance.', true);
-      if (meta.grants.some(grant => /xmlhttprequest|[._]download$/i.test(grant))) row('Network access', meta.connects.join(', ') || 'Any HTTP(S) destination (no @connect restriction)', true);
+      if (meta.grants.some(grant => /xmlhttprequest|[._]download$/i.test(grant))) row('Network access', meta.connects.map(core.connectScope).join(', ') || 'Any HTTP(S) destination (no @connect restriction)', true);
       if (meta.grants.some(grant => /^GM[._]cookie$/.test(grant))) row('Cookie access', cookieScope(meta), true);
       container.append(details);
       if (meta.injection === 'auto' && !meta.unwrap && selected()?.enabled && !selected().autoPageApproved && !sourceDirty())
@@ -120,7 +120,7 @@
       // One row per dependency: what declares it, its URL and, once cached, its digest.
       const item = document.createElement('li'), info = document.createElement('div'), kind = document.createElement('span'), url = document.createElement('code');
       info.className = 'dependency-info'; kind.className = 'dependency-kind';
-      kind.textContent = spec.kind === 'resource' ? '@resource ' + spec.name : '@require';
+      kind.textContent = spec.kind === 'resource' ? '@resource ' + core.escapeBidi(spec.name) : '@require';
       url.textContent = spec.url; info.append(kind, url); item.append(info);
       const asset = !dirty() && !stale() ? script?.assets?.[index] : null;
       if (asset) {
@@ -129,7 +129,7 @@
         const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Review contents'; button.disabled = locked;
         button.addEventListener('click', () => run(async () => {
           const response = await send({ type: 'US_ASSET_READ', id: script.id, revision: script.revision, index });
-          el('assetTitle').textContent = asset.name || '@require'; el('assetDigest').textContent = asset.url + '\nSHA-256 ' + asset.sha256;
+          el('assetTitle').textContent = core.escapeBidi(asset.name || '@require'); el('assetDigest').textContent = asset.url + '\nSHA-256 ' + asset.sha256;
           el('assetSource').value = asset.bidi ? core.escapeBidi(response.asset.text) : response.asset.text; el('assetDialog').showModal();
           el('assetSource').setSelectionRange(0, 0); el('assetSource').scrollTop = 0;
           el('assetDialog').scrollTop = 0; el('assetTitle').focus({ preventScroll: true });
@@ -193,7 +193,7 @@
     const list = el('scriptList'), search = el('searchScripts').value.trim().toLowerCase(); list.replaceChildren();
     const filter = el('tagFilter'), chosen = filter.value;
     const tags = [...new Set((library?.scripts || []).flatMap(allTags))].sort((a, b) => a.localeCompare(b));
-    filter.replaceChildren(...['', ...tags].map(tag => { const option = document.createElement('option'); option.value = tag; option.textContent = tag || 'All tags'; return option; }));
+    filter.replaceChildren(...['', ...tags].map(tag => { const option = document.createElement('option'); option.value = tag; option.textContent = core.escapeBidi(tag || 'All tags'); return option; }));
     filter.value = tags.includes(chosen) ? chosen : '';
     const scripts = (library?.scripts || []).filter(script => (!filter.value || allTags(script).includes(filter.value)) &&
       [script.metadata.name, ...script.metadata.matches, ...script.metadata.includes, ...allTags(script)].join(' ').toLowerCase().includes(search));
@@ -203,19 +203,19 @@
       button.setAttribute('aria-pressed', String(script.id === editor?.id)); button.dataset.id = script.id;
       const main = document.createElement('span'); main.className = 'script-main';
       // Long names and site lists are clipped in the list; the tooltip keeps them whole.
-      const title = document.createElement('strong'); title.textContent = title.title = script.metadata.name;
-      const detail = document.createElement('small'); detail.textContent = detail.title = [...script.metadata.matches, ...script.metadata.includes].join(', ');
+      const title = document.createElement('strong'); title.textContent = title.title = core.escapeBidi(script.metadata.name);
+      const detail = document.createElement('small'); detail.textContent = detail.title = core.escapeBidi([...script.metadata.matches, ...script.metadata.includes].join(', '));
       const state = document.createElement('span'); state.className = 'script-state' + (script.enabled ? ' on' : '');
       state.textContent = script.enabled ? 'On' : 'Off'; state.title = script.enabled ? 'Enabled' : 'Disabled';
       main.append(title, detail); button.append(main);
       const ready = updateReady(script);
       if (ready !== null) {
         const chip = document.createElement('span'); chip.className = 'script-state update'; chip.textContent = 'Update';
-        chip.title = 'Update' + (ready ? ' ' + ready : '') + ' ready to review'; button.append(chip);
+        chip.title = 'Update' + (ready ? ' ' + core.escapeBidi(ready) : '') + ' ready to review'; button.append(chip);
       }
       button.append(state); item.append(button); list.append(item);
       const labels = allTags(script);
-      if (labels.length) { const tags = document.createElement('small'); tags.className = 'script-tags'; tags.textContent = tags.title = labels.join(' · '); main.append(tags); }
+      if (labels.length) { const tags = document.createElement('small'); tags.className = 'script-tags'; tags.textContent = tags.title = core.escapeBidi(labels.join(' · ')); main.append(tags); }
       button.addEventListener('click', async () => {
         if (await discardPermission()) { openEditor(script); el('scriptSource').focus(); }
       });
@@ -233,7 +233,7 @@
     // With nothing open, the editor shows a short empty state instead of disabled controls.
     el('editorEmpty').hidden = Boolean(editor);
     for (const id of ['editorBody', 'editorIntro', 'runControl', 'draftState']) el(id).hidden = !editor;
-    el('editorHeading').textContent = script?.metadata.name || (editor ? 'New script' : 'Script editor');
+    el('editorHeading').textContent = script ? core.escapeBidi(script.metadata.name) : (editor ? 'New script' : 'Script editor');
     el('draftState').textContent = stale() ? 'Saved script changed elsewhere' : changed ? 'Unsaved draft' : script ? 'Saved · ' + (script.enabled ? 'enabled' : 'disabled') : editor ? 'Not saved' : 'No script open';
     el('draftState').classList.toggle('dirty', stale() || changed);
     el('activationHelp').textContent = !editor ? 'Open a script to change this' : !script ? 'Available after saving'
@@ -299,6 +299,7 @@
       : !updateState.autoCheck ? 'Daily checks are off. Check for updates at any time.'
       : !library?.enabled ? 'Daily checks run while Userscripts is on.' : 'Not checked yet. Daily checks run in the background.';
     if (info?.lastFailure) result.textContent += ' Last check failed ' + when(info.lastFailure.time) + ': ' + info.lastFailure.message;
+    result.textContent = core.escapeBidi(result.textContent);
     result.hidden = !result.textContent;
     result.className = info?.outcome === 'error' ? 'error-text' : ready !== null ? 'update-ready' : 'muted';
     el('reviewUpdate').hidden = !linked || ready === null;
@@ -323,7 +324,7 @@
     el('applySource').hidden = !review;
     el('applySource').disabled = Boolean(!review || requestId || committing || busy || changed || review.unchanged || review.versionChange === -1);
     el('applySource').textContent = review?.id ? 'Apply update' : 'Install script';
-    el('installStatus').textContent = changed ? 'This script changed in another window. Check again before applying.' : installation.status;
+    el('installStatus').textContent = changed ? 'This script changed in another window. Check again before applying.' : core.escapeBidi(installation.status);
     el('installStatus').className = 'notice' + (installation.error || changed ? ' error' : '');
   }
   function showSourceReview(review) {
@@ -339,7 +340,7 @@
     el('reviewBidi').replaceChildren(BlockAdsScriptReview.bidiWarning(review.source).node);
     for (const id of ['reviewBefore', 'reviewAfter']) { el(id).setSelectionRange(0, 0); el(id).scrollTop = 0; el(id).scrollLeft = 0; }
     el('reviewEffect').textContent = (old ? 'Applying replaces the current source, including local edits, and keeps saved script values. ' : 'Installing adds a paused script to your library. ')
-      + 'Review the code and any dependencies, then turn on Run this script. ' + updatePolicy + ' ' + next.warnings.join(' ');
+      + 'Review the code and any dependencies, then turn on Run this script. ' + updatePolicy + ' ' + core.escapeBidi(next.warnings.join(' '));
   }
   const destination = script => { try { return updates.targets(script).download || script.sourceURL; } catch { return script.sourceURL; } };
   async function fetchInstallation() {
