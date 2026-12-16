@@ -4,14 +4,14 @@
     {
       "id": "easylist",
       "title": "EasyList",
-      "version": "202612161136",
-      "lastModified": "16 Dec 2026 11:36 UTC",
+      "version": "202612161148",
+      "lastModified": "16 Dec 2026 11:48 UTC",
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "file": "community/easylist.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-16T11:51:04Z",
-      "sha256": "ec8afe91c1ff6c53cef54d47558da0211dcf42d8a75c561e1764e09555ae327e"
+      "downloadedAtUtc": "2026-12-16T11:56:45Z",
+      "sha256": "4629aec8f0b760f5b22d68bf7d5bae1ba097c58ec05287e824879587364e4192"
     },
     {
       "id": "easylist-china",
@@ -87,7 +87,7 @@
     }
   ],
   "networkRules": 22088,
-  "groupedDomains": 110699,
+  "groupedDomains": 110700,
   "cosmeticSites": 13109,
   "cosmeticSelectors": 30409,
   "exceptionsLimitedForBlockAdsRules": 427,
