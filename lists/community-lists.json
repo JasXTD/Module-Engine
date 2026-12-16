@@ -9,8 +9,8 @@
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-14T22:54:04Z",
-      "sha256": "9df15f66cffe503388be958400701d5943e43d09769cb41e9f58a389a7c3f9dd"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "5ebc02ed3b4341aa9bb3da2919ab85f8b9107cc82ba4db211945d6748e5a6080"
     },
     {
       "id": "easylist-china",
@@ -19,8 +19,8 @@
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-14T22:54:04Z",
-      "sha256": "921e5ae7eb1715ef3fba79a71bb4a908c5f6ae25a77b245ce5e03f338f0b313d"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "7c4603713916f257d75c5c459e9f7c4d5dc2df28fcd9d7abcbd1e3019b967b21"
     },
     {
       "id": "easyprivacy",
@@ -29,48 +29,48 @@
       "source": "https://easylist.to/easylist/easyprivacy.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-15T09:15:22Z",
-      "sha256": "71067cfaa0ad9476daf58e951211051b936bdb00c4229aef5e1b9370ab4dd302"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "59373336086c853c1f6751d53a53c083f2d4ac8482a4fca6d0bd9060607f58b5"
     },
     {
       "id": "ublock-filters",
       "title": "uBlock filters",
       "file": "community/ublock-filters.txt",
-      "source": "https://github.com/uBlockOrigin/uAssets/tree/fbf9440ecd87f56de2264eabdd447aaf24a6e31f/filters",
+      "source": "https://github.com/uBlockOrigin/uAssets/tree/afc91f3f5154abf6796c20e582251f1bb2739da7/filters",
       "updates": "release",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-14T21:26:48Z",
-      "sha256": "227e5422ccf1cbe385436c5745ba39c4ea9044192dac760fc2afbd253a7cbcb3"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "cd6760d7c4beea69e7e88e7e3301262565389b46e3307a738cad84c55fce8166"
     },
     {
       "id": "ublock-privacy",
       "title": "uBlock filters – Privacy",
       "file": "community/ublock-privacy.txt",
-      "source": "https://github.com/uBlockOrigin/uAssets/blob/fbf9440ecd87f56de2264eabdd447aaf24a6e31f/filters/privacy.txt",
+      "source": "https://github.com/uBlockOrigin/uAssets/blob/afc91f3f5154abf6796c20e582251f1bb2739da7/filters/privacy.txt",
       "updates": "release",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-15T09:15:22Z",
-      "sha256": "5c9a5c1a9a063d90732910aa836d4abead6b0f2fe101e1b75178075d7ebc51c8"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "96ed488d07504b6bcc988f3836ca73aeaa91c2caa8c24efa05105fba52407f90"
     },
     {
       "id": "ublock-badware",
       "title": "uBlock₀ filters – Badware risks",
       "file": "community/ublock-badware.txt",
-      "source": "https://github.com/uBlockOrigin/uAssets/blob/fbf9440ecd87f56de2264eabdd447aaf24a6e31f/filters/badware.txt",
+      "source": "https://github.com/uBlockOrigin/uAssets/blob/afc91f3f5154abf6796c20e582251f1bb2739da7/filters/badware.txt",
       "updates": "release",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-15T09:15:22Z",
-      "sha256": "a26bc3c7a46aba7043d75708b885a58deaa7bee896112b7ce09214a390caf300"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "bb939847304e5a02b5a99f4cbb8f4bf41505ed8bb5e130a5705227691b63a3a6"
     },
     {
       "id": "ublock-quick-fixes",
       "title": "uBlock₀ filters – Quick fixes",
       "file": "community/ublock-quick-fixes.txt",
-      "source": "https://github.com/uBlockOrigin/uAssets/blob/fbf9440ecd87f56de2264eabdd447aaf24a6e31f/filters/quick-fixes.txt",
+      "source": "https://github.com/uBlockOrigin/uAssets/blob/afc91f3f5154abf6796c20e582251f1bb2739da7/filters/quick-fixes.txt",
       "updates": "release",
       "license": "GNU GPL version 3, https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "downloadedAtUtc": "2026-12-15T09:15:22Z",
-      "sha256": "c6d0809e885e9ccd58b6cd409467f49b2e562a5d77f11119ba8f7e6351cb1250"
+      "downloadedAtUtc": "2026-12-16T11:20:40Z",
+      "sha256": "cd4129189819cc2f1f06de99e45d6887f51661f76c7a31284805be52f33e7e96"
     }
   ]
 }
