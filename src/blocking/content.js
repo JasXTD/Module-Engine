@@ -22,7 +22,7 @@
       try { api.runtime.sendMessage({ type: 'LOG_EVENT', event: `procedural-filter-${kind}` }).catch(() => {}); } catch {}
     }
   });
-  const redditPolicy = BlockAdsReddit.policyFor({ document });
+  const redditPolicies = BlockAdsReddit.policiesFor({ document });
   const buttonShield = BlockAdsButtons.create({ document,
     isAlive: () => { try { return Boolean(api.runtime.id); } catch { return false; } },
     onProblem: error => console.warn('[Module Engine] Button protection stopped:', error.message)
@@ -279,7 +279,7 @@
       applyCosmeticShield(state);
       buttonShield.setEnabled(state.deceptiveButtons, state.maximumProtection);
       overlayShield.setRules([
-        state.enabled && !state.disableAll ? redditPolicy : null,
+        ...(state.enabled && !state.disableAll ? redditPolicies : []),
         state.notificationPrompts ? BlockAdsPrompts.notification : null,
         state.installPrompts ? BlockAdsPrompts.install : null
       ].filter(Boolean), state.maximumProtection && (state.notificationPrompts || state.installPrompts));

@@ -556,7 +556,7 @@ The **Reported-threat evidence** panel shows the list in use: the bundled files,
 | `webRequest` | Observe suspected ads and userscript redirect destinations, plus optional client-block details and Network capture. Firefox's separate optional `webRequestBlocking` access can cancel owned userscript redirects. |
 | `declarativeNetRequestFeedback` | Local rule matching diagnostics where the browser exposes debug events; no telemetry. Omitted from Chrome and Edge store packages because their debug event is available only to unpacked extensions. |
 | `scripting` + host access to all sites (`<all_urls>`) | Register the bundled page scripts: `src/blocking/youtube.js` on YouTube while the ad layer is on, and `src/blocking/popups.js` on sites where pop-up blocking was turned on. Inject the packaged picker into the top frame when opened from the popup. Without userscript access, start a frame's scriptlet filters in its page world. The background also uses browser-provided tab/frame metadata to inject `src/blocking/popups.js` into that selected page's cross-origin child frames; it never trusts a page-supplied top hostname. Chrome injects scripts only where the extension has host access. The content script already runs on all sites, so this adds no new install warning; the background also uses existing host access for explicitly prepared userscript dependencies and granted GM HTTP requests. It checks native script identity, grants and @connect scope before starting those requests. |
-| Content scripts on matching pages | Insert and remove cosmetic CSS; this broad page access is needed by the current cosmetic feature. On YouTube it also mutes and skips a video ad that still starts playing. On Reddit it hides recognized app promotions and releases their interaction locks while Page hiding is enabled. |
+| Content scripts on matching pages | Insert and remove cosmetic CSS. On YouTube, Module Engine also mutes and skips a video ad that still starts playing. On Reddit, Page hiding dismisses recognized app promotions and automatic signup prompts and restores page interaction. |
 
 ## Cosmetic filtering
 
@@ -638,13 +638,13 @@ How they run:
 - **Aborted scripts stay quiet.** Started at document start, an aborted script's error reaches neither the page's error handlers nor the console. Started late, an error handler the page set first can still see it in Chrome and Edge.
 - **Origin.** The names and arguments follow [uBlock Origin's resource library](https://github.com/gorhill/uBlock/wiki/Resources-Library) and [static filter syntax](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax#scriptlet-injection). The parser and scriptlets are original code.
 
-### Reddit app-promotion overlays
+### Reddit app and signup popups
 
-With **Page hiding** enabled, Module Engine recognizes English Reddit app prompts such as **Get the best of Reddit in the app** together with an app button inside a dialog or large fixed overlay. It hides the promotion and an associated decorative backdrop, closes native app modals, and releases their scrolling, pointer and main-content inertness locks. Late insertions and discovered open shadow roots are supported. Comments, inline discussions of the app, other websites, and separate login dialogs are preserved.
+With **Page hiding** enabled, Module Engine hides the automatic Reddit signup popup that says **Join the most real place on the internet** and offers both **Get Started** and **I already have an account**. The sidebar stays visible. You can still use **Sign Up** or **Log In**. When you activate a recognized account control, a matching dialog that opens within five seconds stays open until you dismiss it.
 
-This uses the existing Page hiding switch, site hiding pause and full site pause; it does not require a userscript or new permission. Pausing restores the repair's changes while preserving newer page style edits. Reload the extension and Reddit tabs after installing this source update. In Edge, first load the repository at `edge://extensions` → **Developer mode** → **Load unpacked**.
+Module Engine also recognizes Reddit app promotions such as **Get the best of Reddit in the app** with an app button. It removes the associated dimming and restores scrolling and clicks. Pausing Page hiding on Reddit or pausing the site restores hidden prompts. No extra permission or userscript is required.
 
-The fix is verified against locally authored fixtures, not the live Reddit DOM in the screenshot. Different wording, closed shadow roots, unrelated overlays or page event handlers may need a separate targeted adjustment.
+These checks use local test pages. Different wording, closed shadow roots or a delayed signup flow can affect detection. If a dialog you want is hidden, pause Page hiding on Reddit.
 
 ### Visual element picker
 

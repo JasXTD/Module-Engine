@@ -79,7 +79,7 @@ function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering 
   const chrome = { runtime: { id: 'test', sendMessage: message => new Promise((resolve, reject) => requests.push({ message, resolve, reject })),
     onMessage: { addListener: listener => { listeners.message = listener; } } } };
   const context = vm.createContext({ chrome, document, location: { hostname: 'news.test' }, console: { warn() {}, error() {} },
-    setTimeout, clearTimeout, BlockAdsProcedural: { create: shield }, BlockAdsReddit: { policyFor: () => ({}) },
+    setTimeout, clearTimeout, BlockAdsProcedural: { create: shield }, BlockAdsReddit: { policiesFor: () => [] },
     BlockAdsButtons: { create: shield }, BlockAdsOverlays: { create: shield }, BlockAdsPrompts: { notification: {}, install: {} } });
   let watching = null;
   context.MutationObserver = class {

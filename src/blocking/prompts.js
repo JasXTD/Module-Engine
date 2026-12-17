@@ -42,10 +42,10 @@
     }
     return parts.join(' ');
   }
+  const controls = Object.freeze({ selector: actions, label });
   const policy = kind => Object.freeze({
     small: true,
-    selector: actions,
-    label,
+    ...controls,
     anchor: (element, value = label(element)) => (kind === 'notification' ? allowAction : installAction)(value),
     matches: scope => {
       const buttons = scope.querySelectorAll(actions);
@@ -53,5 +53,5 @@
       return classify(promptText(scope), Array.from(buttons, label)).includes(kind);
     }
   });
-  globalThis.BlockAdsPrompts = Object.freeze({ classify, notification: policy('notification'), install: policy('install') });
+  globalThis.BlockAdsPrompts = Object.freeze({ classify, controls, promptText, notification: policy('notification'), install: policy('install') });
 })();

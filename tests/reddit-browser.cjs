@@ -167,6 +167,88 @@ async function verify({ browser, page: existing, send, state, until, check, temp
     check(await evaluate('getComputedStyle(document.querySelector("main section:last-child")).display !== "none"'),
       'An inline discussion of the app is preserved rather than hiding the comments container');
 
+    // Same headline in the sidebar, identical automatic and user-opened dialogs.
+    const signup = '<div>Join the most real place on the internet</div><button>Get Started</button><a href="/login">I already have an account</a>';
+    await setup('fixed', `
+      app.remove(); document.getElementById('content').inert=false;
+      document.documentElement.style.overflow = document.body.style.overflow = '';
+      document.body.insertAdjacentHTML('afterbegin',
+        '<header style="position:fixed;top:0;right:0;z-index:1"><button id="signup"><span>Sign Up</span></button>' +
+        '<button id="signin" aria-label="Log In">Account</button></header>' +
+        '<aside id="sidebar"><h2>Join the most real place on the internet</h2><button>Continue with Email</button></aside>');
+      const gate = document.createElement('dialog');
+      gate.innerHTML = ${JSON.stringify(signup)}; window.gate = gate;
+      const host = document.createElement('section'); document.body.append(host); host.attachShadow({mode:'open'}).append(gate);
+      window.openGate = () => { document.body.style.overflow='hidden'; gate.showModal(); };
+      window.authClicks = [];
+      document.getElementById('signup').onclick = document.getElementById('signin').onclick = event => {
+        authClicks.push([event.currentTarget.id, event.isTrusted]); window.openGate();
+      };
+    `);
+    await patch({ cosmeticFiltering: true });
+    await wait('getComputedStyle(document.getElementById("reddit-ad")).display === "none"');
+    await clickComment();
+    await evaluate('(window.openGate(),true)');
+    const closed = '!gate.open && getComputedStyle(document.body).overflowY !== "hidden"';
+    await wait(closed);
+    await clickComment();
+    check(await evaluate('window.reads === 2 && document.querySelector("#sidebar button").getClientRects().length > 0'),
+      'An automatic signup modal releases clicks while the sidebar remains visible');
+    await browser.pressKey('PageDown', page); await wait('scrollY > 100');
+    check(true, 'Scrolling works after the automatic signup prompt closes');
+    const signupVisible = 'gate.matches(":modal") && gate.getClientRects().length > 0 && getComputedStyle(document.body).overflowY === "hidden"';
+    const proveManual = async (id, description) => {
+      const input = await evaluate('window.authClicks.at(-1)');
+      check(input?.[0] === id && input[1], 'Native input reached the ' + id + ' control');
+      try { await wait(signupVisible); } catch (error) {
+        const details = await evaluate('({open:gate.open,modal:gate.matches(":modal"),display:getComputedStyle(gate).display,overflow:getComputedStyle(document.body).overflowY})');
+        throw new Error('Manual ' + id + ' failed ' + JSON.stringify(details), { cause: error });
+      }
+      // A separate app promotion acts as a barrier to prove another scan finished.
+      await patch({ notificationPromptBlocking: !start.notificationPromptBlocking });
+      await evaluate(`(() => { const app=document.createElement("div"); app.id="app-promo"; app.className="promotion";
+        app.innerHTML=${JSON.stringify(promo)}; document.body.append(app); return true; })()`);
+      await hidden();
+      check(await evaluate(signupVisible), description);
+      await evaluate('(document.getElementById("app-promo").remove(), gate.close(), document.body.style.overflow="", true)');
+      await wait('![...document.querySelectorAll("style")].some(s=>s.textContent.includes("data-module-engine-overlay-"))');
+      await patch({ notificationPromptBlocking: start.notificationPromptBlocking });
+    };
+    const point = await evaluate(`(() => {
+      const target = document.querySelector("#signup span"), r = target.getBoundingClientRect();
+      const x = r.x + r.width/2, y = r.y + r.height/2;
+      return { x, y, ready: document.elementFromPoint(x,y) === target };
+    })()`);
+    check(point.ready, 'The fixed Sign Up control is clickable from the scrolled page');
+    await browser.clickAt(point.x, point.y, page);
+    await proveManual('signup', 'A native Sign Up click reopens the same signup dialog and preserves its modal lock');
+    await evaluate('(document.getElementById("signin").focus(),true)');
+    await browser.pressKey('Enter', page);
+    await proveManual('signin', 'Keyboard login with an accessible label keeps the same manual dialog open');
+    await evaluate('(document.getElementById("signup").click(),true)');
+    await wait(closed);
+    check(true, 'A scripted signup click cannot exempt an automatic reopening after manual dismissal');
+
+    await setup('fixed', `
+      app.removeAttribute('role'); app.innerHTML=${JSON.stringify(signup)};
+      app.style.cssText='inset:50% auto auto 50%;transform:translate(-50%,-50%);width:36vw;height:48vh;padding:0';
+      const side=app.cloneNode(true); side.id='side-card'; side.style.left='18%'; document.body.append(side);
+      const scrim=document.createElement('div'); scrim.className='scrim'; scrim.setAttribute('aria-hidden','true'); app.before(scrim);
+    `);
+    await patch({ cosmeticFiltering: true }); await hidden();
+    await wait('getComputedStyle(document.querySelector(".scrim")).display === "none"');
+    check(await evaluate('document.getElementById("side-card").getClientRects().length > 0'),
+      'An off-center sidebar card with identical title and actions stays visible');
+    check(await evaluate('!document.getElementById("content").inert && getComputedStyle(document.getElementById("reddit-ad")).display === "none"'),
+      'A narrow centered signup card and backdrop are hidden without disabling ad hiding');
+    await patch({ cosmeticPausedDomains: ['127.0.0.1'] });
+    await wait('getComputedStyle(document.getElementById("app-promo")).display !== "none" && getComputedStyle(document.querySelector(".scrim")).display !== "none"');
+    check(await evaluate('document.getElementById("content").inert'), 'Pausing site hiding restores the signup card, dimming and page lock');
+    await patch({ cosmeticPausedDomains: [] }); await hidden();
+    await evaluate(`(document.getElementById("app-promo").insertAdjacentHTML("beforeend", '<form><input autocomplete="username"></form>'), true)`);
+    await wait('getComputedStyle(document.getElementById("app-promo")).display !== "none"');
+    check(true, 'Reusing the hidden card for a login form releases it even when all promotional labels remain');
+
     await setup('fixed');
     await patch({ cosmeticFiltering: true }); await hidden();
     await evaluate(`(() => {
@@ -197,6 +279,7 @@ async function verify({ browser, page: existing, send, state, until, check, temp
     } finally { await browser.closePage(other); }
   } finally {
     await patch({ enabled: start.enabled, cosmeticFiltering: start.cosmeticFiltering, whitelistedDomains: start.whitelistedDomains,
+      notificationPromptBlocking: start.notificationPromptBlocking,
       cosmeticPausedDomains: start.cosmeticPausedDomains, genericCosmeticFiltering: start.genericCosmeticFiltering, proceduralFiltering: start.proceduralFiltering });
     await browser.closePage(page);
   }

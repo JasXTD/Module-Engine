@@ -289,6 +289,8 @@
         if (!rule.matches(scope)) continue;
         const style = win.getComputedStyle(node), box = node.getBoundingClientRect();
         const overlay = nativeMatches.call(node, overlaySelector) || style.position === 'fixed' &&
+          (!rule.centered || box.left <= win.innerWidth / 2 && box.right >= win.innerWidth / 2 &&
+            box.top <= win.innerHeight / 2 && box.bottom >= win.innerHeight / 2) &&
           box.width >= (rule.small ? 200 : win.innerWidth * 0.4) && box.height >= (rule.small ? 60 : Math.min(200, win.innerHeight * 0.25));
         if (overlay && (visible(node) || hidden.has(node))) result = node;
       }
@@ -453,13 +455,23 @@
           if (yielded && (!nativeMatches.call(anchor, rule.selector) || !rule.anchor(anchor) || popupFor(anchor, rule) !== popup)) continue;
           desired.set(popup, rule);
         }
+        // A site can reopen the very same native dialog that we closed.
+        // Its marker still suppresses layout until we release ownership.
+        let manual = false;
+        for (const rule of rules) if (rule.keepOpen) {
+          const candidates = [];
+          for (const [element, owner] of desired) if (owner === rule &&
+            (!hidden.has(element) || nativeMatches.call(element, 'dialog[open],:popover-open'))) candidates.push(element);
+          const keep = rule.keepOpen(candidates);
+          if (keep && desired.get(keep) === rule) { desired.delete(keep); manual = true; }
+        }
         const isOtherModal = element => element.isConnected && nativeMatches.call(element, modalSelector) &&
           !promptOwner(element, desired) && visible(element) &&
           (nativeMatches.call(element, ':modal,:popover-open,[role="dialog"]') || element.getAttribute('aria-modal') === 'true');
         // A login or other legitimate dialog can open behind the cursor.
         // Check direct changes now. Leave page locks alone until the queued
         // pass can check any newly inserted subtrees and oversized bursts.
-        const otherModal = modals.some(isOtherModal) || rescan && ([...changed].some(isOtherModal) || [...added].some(isOtherModal));
+        const otherModal = manual || modals.some(isOtherModal) || rescan && ([...changed].some(isOtherModal) || [...added].some(isOtherModal));
         const deferUnlock = rescan && (rebuild || [...added].some(node => node.isConnected && (node.childElementCount || node.shadowRoot)));
         // A separate adjacent scrim must be empty, explicitly decorative and
         // cover the viewport. Never sweep up generic overlays elsewhere.
@@ -513,8 +525,11 @@
       if (scanJob) rescan = true;
       else if (timer === null) timer = setTimeout(scan, maximum ? 25 : 50);
     }
-    function clear() {
+    function reset(next) {
       enabled = false;
+      // Rebuilding the index for an unrelated policy must not erase a
+      // user's decision to open a dialog managed by a surviving policy.
+      for (const rule of rules) if (!next.includes(rule)) rule.stop?.();
       rules = [];
       groups.clear(); added.clear(); changed.clear(); rebuild = true;
       scanJob = null; rescan = false;
@@ -528,14 +543,17 @@
       for (const [element, record] of hidden) restoreHidden(element, record);
       hidden.clear();
     }
+    function clear() { reset([]); }
     function setRules(next, deeper = false) {
       if (maximum === deeper && rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
       // Restore removed policies before re-evaluating the survivors. One engine
       // owns scroll/inert repairs, so overlapping protections cannot race.
-      clear();
+      const previous = rules;
+      reset(next);
       maximum = deeper === true;
       rules = next.slice();
       for (const rule of rules) {
+        if (!previous.includes(rule)) rule.start?.();
         if (!groups.has(rule.selector)) groups.set(rule.selector, []);
         groups.get(rule.selector).push(rule);
       }
