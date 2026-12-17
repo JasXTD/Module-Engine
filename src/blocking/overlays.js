@@ -6,10 +6,12 @@
   const overlaySelector = 'dialog,[role="dialog"],[aria-modal="true"],[popover]';
   const mainSelector = 'main,[role="main"]';
   const structure = overlaySelector + ',' + mainSelector;
-  const batchElements = 4096, batchRoots = 64, batchActions = 64;
+  const batchElements = 1024, batchRoots = 32, batchActions = 32, batchHosts = 4096;
+  const batchMs = 3;
+  // Standard HTML shadow hosts, plus custom elements (names containing '-').
+  const shadowTags = new Set('article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span'.split(' '));
   const maxHidden = 64;
   const text = element => (element.textContent || '').slice(0, 4000).replace(/\s+/g, ' ').trim();
-  const parentOf = element => element.parentElement || element.getRootNode().host;
   // Computed values that stop the page from scrolling or receiving input.
   const lockValue = (property, value) => property.startsWith('overflow-') ? /^(hidden|clip)$/.test(value) :
     property === 'position' ? value === 'fixed' : ['pointer-events', 'touch-action'].includes(property) && value === 'none';
@@ -20,18 +22,29 @@
     // Keep named form controls from replacing methods used by the scanner.
     const nativeMatches = win.Element.prototype.matches;
     const query = win.Element.prototype.querySelector;
+    const rootOf = win.Node.prototype.getRootNode;
+    const parent = Object.getOwnPropertyDescriptor(win.Node.prototype, 'parentElement').get;
+    const parentOf = element => parent.call(element) || rootOf.call(element).host;
     const marker = 'data-module-engine-overlay-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
     const hidden = new Map(), styles = new Map(), inert = new Map(), sheets = new Map();
     // Root styles seen while no prompt was hidden and no override was ours.
     // A site's permanent `overflow-x: hidden` or `touch-action: none` is not a
     // prompt lock and must survive the prompt.
     const baseline = new Map();
-    let enabled = false, timer = null, rules = [], scanJob = null, rescan = false;
+    let enabled = false, maximum = false, timer = null, rules = [], scanJob = null, rescan = false;
+    const now = () => win.performance?.now() ?? 0;
     const css = `[${marker}] { display: none !important; pointer-events: none !important; }`;
     const groups = new Map(), added = new Set(), changed = new Set();
-    const indexLimit = 256;
+    const queueLimit = 2048, parentStepLimit = 32768;
     const indexAttributes = ['role', 'type', 'aria-label', 'value', 'aria-modal', 'popover'];
-    let rebuild = true, index = new WeakMap(), observed = new WeakSet();
+    const index = new Map(), hosts = new Set();
+    let rebuild = true, removed = false, observed = new WeakSet(), recheck = new WeakSet();
+    const inPage = node => {
+      // A light-DOM root already tells us both connection and document.
+      // An observed shadow root can outlive its host's time on this page.
+      const root = rootOf.call(node);
+      return root === doc || (observed.has(root) && node.isConnected && node.ownerDocument === doc);
+    };
     const observer = new MutationObserver(records => {
       if (records.length && !records.some(record => record.target.isConnected)) return;
       if (!records.length) rebuild = true;
@@ -63,23 +76,47 @@
     // A burst beyond the queue budget gets a full scan, never a partial index.
     function collect(records) {
       if (rebuild) return;
-      if (records.length > indexLimit) { rebuild = true; return; }
+      // Bound a callback's work even when the same elements move repeatedly.
+      if (records.length > queueLimit) { rebuild = true; return; }
+      let remaining = queueLimit, removalBudget = queueLimit;
       for (const record of records) {
         if (record.type === 'attributes' && !indexAttributes.includes(record.attributeName)) continue;
-        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        if (target) changed.add(target);
-        if (changed.size > indexLimit) { rebuild = true; return; }
-        if (record.type !== 'childList') continue;
-        if (record.addedNodes.length > indexLimit) { rebuild = true; return; }
-        for (const node of record.addedNodes) {
+        const target = record.target.nodeType === 1 ? record.target : parent.call(record.target);
+        const children = record.type === 'childList';
+        if (children && !removed) {
+          const gone = record.removedNodes;
+          const count = gone?.length || 0;
+          removalBudget -= count;
+          if (removalBudget < 0) removed = true;
+          for (let i = 0; !removed && i < count; i++) removed = gone[i].nodeType === 1;
+        }
+        // A queued branch will be read in its current state, including any
+        // later labels and descendants. Removals still require pruning.
+        if (target && added.has(target)) continue;
+        // Text alone cannot turn a plain wrapper into a control. A role,
+        // type or other selector attribute change can, even during a scan.
+        if (target) {
+          changed.add(target);
+          if (record.type === 'attributes') recheck.add(target);
+        }
+        if (changed.size > queueLimit) { rebuild = true; return; }
+        if (!children) continue;
+        const nodes = record.addedNodes, count = nodes.length;
+        remaining -= count;
+        if (remaining < 0) { rebuild = true; return; }
+        for (let i = 0; i < count; i++) {
+          const node = nodes[i];
           if (node.nodeType === 1) added.add(node);
-          if (added.size > indexLimit) { rebuild = true; return; }
+          if (added.size > queueLimit) { rebuild = true; return; }
         }
       }
     }
 
     function indexElement(node, selector) {
-      if (!nativeMatches.call(node, selector)) { index.delete(node); return; }
+      if (!nativeMatches.call(node, selector)) { index.delete(node); recheck.delete(node); return; }
+      // Keep all potential controls here, even those with ordinary labels.
+      // The index below holds only live candidates and structural elements.
+      recheck.add(node);
       // With one action group a match outside the structural selectors
       // already identifies a control. A dialog or main may itself be one.
       const structural = nativeMatches.call(node, structure);
@@ -97,67 +134,135 @@
       else index.delete(node);
     }
 
+    // Keep this hot loop out of the discovery generator. A large player can
+    // have thousands of potential hosts even on a progress-only update.
+    function checkHosts(cursor, roots, prune, deadline) {
+      for (let count = 1; count <= batchHosts; count++) {
+        const host = cursor.next().value;
+        if (!host) return true;
+        if (prune && !inPage(host)) hosts.delete(host);
+        else {
+          const shadow = host.shadowRoot;
+          if (shadow) { roots.add(shadow); hosts.delete(host); }
+        }
+        if (count % 256 === 0 && now() >= deadline) return false;
+      }
+      return false;
+    }
+
     // Only commit repairs after the last batch. Mutations behind the cursor
     // accumulate separately for a follow-up pass, without restarting this one.
     function* discover() {
+      let deadline = now() + batchMs;
       collect(observer.takeRecords());
-      // Expand once per batch. Set iteration visits each shared ancestor once.
-      if (!rebuild) for (const node of changed) {
-        if (node.parentElement) changed.add(node.parentElement);
-        if (changed.size > indexLimit) { rebuild = true; break; }
+      // Snapshot before the first yield. New mutations belong to the next
+      // pass, including changes to nodes already behind the cursor.
+      let full = rebuild, yielded = false;
+      const roots = new Set(full ? undefined : added), dirty = new Set(full ? undefined : changed);
+      const prune = removed;
+      added.clear(); changed.clear(); rebuild = removed = false;
+      // Expand shared label ancestors once. Deduplicate inserted branches
+      // without doing unlimited parent walks on a deeply nested document.
+      let steps = 0;
+      for (const node of dirty) {
+        const ancestor = parent.call(node);
+        if (ancestor && !roots.has(ancestor)) dirty.add(ancestor);
+        if (dirty.size > queueLimit) { full = true; break; }
+        if (++steps % 64 === 0 && now() >= deadline) {
+          yielded = true;
+          yield;
+          deadline = now() + batchMs;
+        }
       }
-      const inserted = new Set(added), dirty = new Set(changed);
-      const roots = new Map([[doc, rebuild]]);
-      if (rebuild) index = new WeakMap();
-      added.clear(); changed.clear(); rebuild = false;
+      for (const node of roots) {
+        if (full) break;
+        let ancestor = node;
+        do {
+          if (++steps > parentStepLimit) { full = true; break; }
+          if (steps % 64 === 0 && now() >= deadline) {
+            yielded = true;
+            yield;
+            deadline = now() + batchMs;
+          }
+          ancestor = parent.call(ancestor);
+        } while (ancestor && !roots.has(ancestor));
+        if (ancestor || !inPage(node)) roots.delete(node);
+      }
+      if (full) {
+        index.clear(); hosts.clear(); dirty.clear();
+        roots.clear(); roots.add(doc);
+      }
       const selector = [structure, ...groups.keys()].join(',');
       const modals = [], mains = [], matches = new Map(), overlays = new Map();
-      let elements = 0, components = 0, actions = 0, yielded = false;
+      let elements = 0, components = 0, actions = 0;
+      // attachShadow on an existing element need not produce a mutation.
+      // Check just potential hosts, without walking their unchanged trees.
+      const cursor = hosts.values();
+      while (!checkHosts(cursor, roots, prune, deadline)) {
+        yielded = true;
+        yield;
+        deadline = now() + batchMs;
+      }
       // A live iterator survives removal of its current node while suspended.
-      // Still look for open roots on unchanged hosts, since attaching a root
-      // does not necessarily generate a mutation in the host document.
-      for (const [root, reindex] of roots) {
+      for (const root of roots) {
         if (components === batchRoots) {
           yielded = true;
           yield;
-          elements = components = actions = 0;
-          overlays.clear();
+          deadline = now() + batchMs;
+          elements = components = 0;
         }
         components++;
-        if (root !== doc && !root.host.isConnected) continue;
-        const fresh = !observed.has(root);
-        if (fresh) observe(root);
-        const full = fresh || reindex;
+        if (root !== doc && (!root.isConnected || root.ownerDocument !== doc)) continue;
+        if (root.nodeType !== 1 && !observed.has(root)) observe(root);
         const walker = doc.createNodeIterator(root, 1);
-        let node, branch = null;
+        let node;
         while ((node = walker.nextNode())) {
-          if (!full && inserted.size) {
-            if (branch && !branch.contains(node)) branch = null;
-            if (!branch && inserted.has(node)) branch = node;
+          dirty.delete(node);
+          indexElement(node, selector);
+          const tag = node.localName;
+          if (typeof tag === 'string' && (shadowTags.has(tag) || tag.includes('-'))) {
+            const shadow = node.shadowRoot;
+            if (shadow) roots.add(shadow);
+            else hosts.add(node);
           }
-          const shadow = node.shadowRoot;
-          if (shadow && !roots.has(shadow)) roots.set(shadow, full || Boolean(branch));
-          if (full || branch || dirty.has(node)) indexElement(node, selector);
-          const entry = index.get(node);
-          if (entry) {
-            if (entry.modal) modals.push(node);
-            if (entry.main) mains.push(node);
-            let candidate = false;
-            for (const rule of entry.policies) {
-              if (!rule.anchor(node)) continue;
-              if (!candidate && !overlayAncestor(node, overlays)) break;
-              candidate = true;
-              const popup = popupFor(node, rule);
-              if (popup && matches.size < maxHidden) matches.set(popup, { rule, anchor: node });
-            }
-            if (candidate) actions++;
-          }
-          if (++elements >= batchElements || actions >= batchActions) {
+          if (++elements >= batchElements || elements % 32 === 0 && now() >= deadline) {
             yielded = true;
             yield;
-            elements = components = actions = 0;
-            overlays.clear();
+            deadline = now() + batchMs;
+            elements = components = 0;
           }
+        }
+      }
+      for (const node of dirty) {
+        if (recheck.has(node) && inPage(node)) indexElement(node, selector);
+        if (++elements >= batchElements || elements % 32 === 0 && now() >= deadline) {
+          yielded = true;
+          yield;
+          deadline = now() + batchMs;
+          elements = 0;
+        }
+      }
+      // Layout and input values can change without changing the indexed label.
+      // Recheck all live candidates and modal ownership on every pass.
+      for (const [node, entry] of index) {
+        if (!inPage(node)) { index.delete(node); continue; }
+        if (entry.modal) modals.push(node);
+        if (entry.main) mains.push(node);
+        let candidate = false;
+        for (const rule of entry.policies) {
+          if (!nativeMatches.call(node, rule.selector) || !rule.anchor(node)) continue;
+          if (!candidate && !overlayAncestor(node, overlays)) break;
+          candidate = true;
+          const popup = popupFor(node, rule);
+          if (popup && matches.size < maxHidden) matches.set(popup, { rule, anchor: node });
+        }
+        if (candidate) actions++;
+        if (++elements >= batchElements || actions >= batchActions || (candidate || elements % 32 === 0) && now() >= deadline) {
+          yielded = true;
+          yield;
+          deadline = now() + batchMs;
+          elements = actions = 0;
+          overlays.clear();
         }
       }
       return { modals, mains, matches, yielded };
@@ -167,7 +272,7 @@
     // dialog-like container can belong to a prompt. Ordinary page controls such
     // as product-grid "Add to cart" buttons must not spend the candidate budget.
     function overlayAncestor(anchor, cache) {
-      for (let node = anchor, depth = 0; node && depth < 10; node = parentOf(node), depth++) {
+      for (let node = anchor, depth = 0; node && depth < (maximum ? 20 : 10); node = parentOf(node), depth++) {
         if (node === doc.documentElement || node === doc.body) return false;
         let overlay = cache.get(node);
         if (overlay === undefined) cache.set(node, overlay = nativeMatches.call(node, overlaySelector) || win.getComputedStyle(node).position === 'fixed');
@@ -178,7 +283,7 @@
 
     function popupFor(anchor, rule) {
       let result = null;
-      for (let node = anchor, depth = 0; node && depth < 10; node = parentOf(node), depth++) {
+      for (let node = anchor, depth = 0; node && depth < (maximum ? 20 : 10); node = parentOf(node), depth++) {
         if (!safe(node)) break;
         const scope = node.shadowRoot || node;
         if (!rule.matches(scope)) continue;
@@ -272,7 +377,7 @@
       baseline.clear();
       for (const element of [doc.documentElement, doc.body].filter(Boolean)) {
         const style = win.getComputedStyle(element);
-        baseline.set(element, Object.fromEntries(LOCK_PROPERTIES.map(property => [property, style.getPropertyValue(property)])));
+        baseline.set(element, { 'overflow-x': style.getPropertyValue('overflow-x'), 'touch-action': style.getPropertyValue('touch-action') });
       }
     }
 
@@ -406,14 +511,14 @@
       // One scan per mutation burst; no page polling or synthetic input events.
       if (!enabled) return;
       if (scanJob) rescan = true;
-      else if (timer === null) timer = setTimeout(scan, 50);
+      else if (timer === null) timer = setTimeout(scan, maximum ? 25 : 50);
     }
     function clear() {
       enabled = false;
       rules = [];
       groups.clear(); added.clear(); changed.clear(); rebuild = true;
       scanJob = null; rescan = false;
-      index = new WeakMap(); observed = new WeakSet();
+      index.clear(); hosts.clear(); removed = false; observed = new WeakSet(); recheck = new WeakSet();
       observer.disconnect();
       if (timer !== null) clearTimeout(timer);
       timer = null;
@@ -423,11 +528,12 @@
       for (const [element, record] of hidden) restoreHidden(element, record);
       hidden.clear();
     }
-    function setRules(next) {
-      if (rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
+    function setRules(next, deeper = false) {
+      if (maximum === deeper && rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
       // Restore removed policies before re-evaluating the survivors. One engine
       // owns scroll/inert repairs, so overlapping protections cannot race.
       clear();
+      maximum = deeper === true;
       rules = next.slice();
       for (const rule of rules) {
         if (!groups.has(rule.selector)) groups.set(rule.selector, []);

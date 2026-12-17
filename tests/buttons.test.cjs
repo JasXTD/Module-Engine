@@ -84,6 +84,39 @@ test('only links that cover the player, or empty click traps, count as player ov
   assert.equal(click('video.example', doc => h(doc, 'a', { href: 'https://video.example/next', rect: { x: 0, y: 0, width: 640, height: 360 } })), false);
 });
 
+test('Maximum Protection checks deeper ad placements but stops at content boundaries and obeys the button switch', () => {
+  const { Document, h } = require('./mini-dom.cjs');
+  const doc = new Document(), problems = [];
+  const guard = create({ document: doc, onProblem: error => problems.push(error.message) });
+  const play = h(doc, 'button', {}, 'Play');
+  let box = play;
+  for (let i = 0; i < 8; i++) box = h(doc, 'div', {}, box);
+  const slot = h(doc, 'div', { 'data-ad-unit': 'fixture' }, box);
+  doc.body.append(slot);
+  function blocked() {
+    const path = [];
+    for (let node = play; node; node = node.parentNode) path.push(node);
+    let cancelled = false;
+    for (const listener of doc.defaultView.listeners.get('click')) {
+      listener({ type: 'click', button: 0, composedPath: () => path, cancelable: true,
+        stopImmediatePropagation() {}, preventDefault() { cancelled = true; } });
+    }
+    return cancelled;
+  }
+  guard.setEnabled(true);
+  assert.equal(blocked(), false);
+  guard.setEnabled(true, true);
+  assert.equal(blocked(), true);
+  guard.setEnabled(false, true);
+  assert.equal(blocked(), false);
+  guard.setEnabled(true, true);
+  for (const boundary of ['article', 'form', 'main']) {
+    slot.append(h(doc, boundary, {}, box));
+    assert.equal(blocked(), false, boundary);
+  }
+  assert.deepEqual(problems, []);
+});
+
 test('button capture is packaged at document start in all frames with its hostname dependency and no extra permission', () => {
   const manifest=JSON.parse(fs.readFileSync(require.resolve('../manifest.json'),'utf8'));
   const entry=manifest.content_scripts.find(entry=>entry.js.includes('src/blocking/content.js'));

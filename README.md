@@ -74,7 +74,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
-- **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Strict mode](#strict-mode) also restricts new tabs, windows and downloads on sites you choose.
+- **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Maximum Protection](docs/USER_GUIDE.md#maximum-protection) checks more deeply for prompts and buttons on exact hosts you choose. [Strict mode](#strict-mode) separately restricts new tabs, windows and downloads.
 - **Signed list updates** check once on browser launch or extension reload when enabled. Open **Rules** to check manually or change the settings for ad filters and the optional Reported Threats list. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.

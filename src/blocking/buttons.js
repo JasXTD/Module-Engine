@@ -59,7 +59,7 @@
     const matches = win.Element?.prototype.matches;
     const editable = win.HTMLElement && Object.getOwnPropertyDescriptor(win.HTMLElement.prototype, 'isContentEditable')?.get;
     const isEditable = node => Boolean(editable && node instanceof win.HTMLElement && editable.call(node));
-    let enabled = false, failed = false, notice = null, noticeText = null, noticeTimer = null;
+    let enabled = false, maximum = false, failed = false, notice = null, noticeText = null, noticeTimer = null;
 
     function clearNotice() {
       if (noticeTimer !== null) win.clearTimeout(noticeTimer);
@@ -111,7 +111,7 @@
 
     function inAdPlacement(action) {
       let node = action;
-      for (let depth = 0; node && depth < 6; depth++, node = node.parentElement) {
+      for (let depth = 0; node && depth < (maximum ? 12 : 6); depth++, node = node.parentElement) {
         if (matches.call(node, BOUNDARY) || isEditable(node)) break;
         if (matches.call(node, 'ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-ad-unit],[data-ad-container]') ||
             AD_MARK.test(node.getAttribute('aria-label') || '') ||
@@ -213,7 +213,12 @@
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'keydown', 'keyup', 'touchstart', 'touchend']) {
       win.addEventListener(type, intercept, { capture: true, passive: false });
     }
-    return Object.freeze({ setEnabled(value) { enabled = value === true && !failed; if (!enabled) clearNotice(); }, clear });
+    function setEnabled(value, deeper = false) {
+      enabled = value === true && !failed;
+      maximum = deeper === true;
+      if (!enabled) clearNotice();
+    }
+    return Object.freeze({ setEnabled, clear });
   }
 
   globalThis.BlockAdsButtons = Object.freeze({ create, actionKind, installerDestination, reasonFor });

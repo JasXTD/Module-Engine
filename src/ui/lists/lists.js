@@ -6,6 +6,7 @@ const api = typeof browser !== "undefined" ? browser : chrome;
 const byId = id => document.getElementById(id);
 // Removal is exact here: one row removes one entry, never a covering parent.
 const LISTS = {
+  maximumProtectionHosts: { add: domain => ({ type: "SET_SITE_MAXIMUM", domain, enabled: true }), remove: domain => ({ type: "SET_SITE_MAXIMUM", domain, enabled: false }), removeLabel: "Remove" },
   promptAllowedDomains: { add: domain => ({ type: "SET_SITE_PROMPTS", domain, allowed: true }), remove: domain => ({ type: "REMOVE_PROMPT_SITE", domain }), removeLabel: "Protect" },
   cosmeticPausedDomains: { add: domain => ({ type: "SET_SITE_COSMETICS", domain, paused: true }), remove: domain => ({ type: "REMOVE_COSMETIC_SITE", domain }), removeLabel: "Enable hiding" },
   allowedDomains: { add: domain => ({ type: "ADD_ALLOWED_DOMAIN", domain }), remove: domain => ({ type: "REMOVE_ALLOWED_DOMAIN", domain }), removeLabel: "Remove" },
@@ -414,6 +415,7 @@ function render() {
   for (const id of ["saveFilters", "discardFilters"]) byId(id).disabled = busy || !settings || !filterDraftDirty;
   renderFlags(filter);
   const pauses = new Set(settings?.whitelistedDomains);
+  const promptExceptions = new Set(settings?.promptAllowedDomains);
   const strictSites = new Set(settings?.strictGuardDomains);
   const popupSites = new Set(settings?.popupBlockedDomains);
   for (const section of document.querySelectorAll("section[data-list]")) {
@@ -425,7 +427,8 @@ function render() {
     for (const domain of shown) {
       const row = document.createElement("tr");
       const site = hostText(addCell(row, ""), domain);
-      if (key === "strictGuardDomains" || key === "popupBlockedDomains") {
+      const maximum = key === "maximumProtectionHosts";
+      if (maximum || key === "strictGuardDomains" || key === "popupBlockedDomains") {
         const paused = BlockAds.whitelistScope(domain, pauses);
         const strict = BlockAds.whitelistScope(domain, strictSites);
         const owner = strict || BlockAds.whitelistScope(domain, popupSites);
@@ -434,10 +437,13 @@ function render() {
         status.textContent = !protectionVerified ? "Protection not verified"
           : !settings.enabled ? "Inactive · Protection paused"
           : paused ? `Inactive · Paused on ${paused}`
+          : maximum && BlockAds.whitelistScope(domain, promptExceptions) ? "Inactive · Site exception"
+          : maximum && !(settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking) ? "Inactive · Filters off"
+          : maximum ? "Deeper checks active"
           : (strict ? "Strict mode" : "Standard mode") + (owner === domain ? " active" : ` via ${owner}`);
         site.append(status);
       }
-      addCell(row, covers(domain));
+      addCell(row, maximum ? "This host only" : covers(domain));
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = LISTS[key].removeLabel;
@@ -649,7 +655,7 @@ api.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if ("adFlags" in changes) void refreshFlags();
   if (changes.protectionError?.newValue) { protectionVerified=false; render(); }
-  if ([...Object.keys(LISTS), "enabled", "rulesets", "threatStatus", "communityStatus", "communityListUpdates", "retireExpiredThreats", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticFiltering", "customCosmeticFilters", "customNetworkFilters"].some(key => key in changes)) void run({ type: "GET_STATE" });
+  if ([...Object.keys(LISTS), "enabled", "rulesets", "threatStatus", "communityStatus", "communityListUpdates", "retireExpiredThreats", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticFiltering", "customCosmeticFilters", "customNetworkFilters", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking"].some(key => key in changes)) void run({ type: "GET_STATE" });
 });
 (async () => {
   render();

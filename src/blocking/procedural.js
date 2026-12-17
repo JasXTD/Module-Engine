@@ -2,28 +2,46 @@
 (() => {
   'use strict';
   const DEFAULT_LIMITS = Object.freeze({ rules: 64, candidates: 5000, operations: 20000, characters: 1048576, milliseconds: 32 });
+  const textOnly = nodes => !nodes.length || nodes.length === 1 && nodes[0].nodeType === 3;
   class ScanLimit extends Error {}
   function create({ document: doc, onProblem = () => {}, isAlive = () => true, limits = DEFAULT_LIMITS }) {
     const marker = 'data-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
     const css = `[${marker}="1"] { display: none !important; }`;
     let key = null, plans = [], hidden = new Set(), timer = null, style = null;
-    let suspended = false;
+    let suspended = false, classTextOnly = false, noClassCandidates = false;
     const observer = new MutationObserver(records => {
+      if (timer !== null) return;
       if (records.some(record => {
         if (record.type === 'attributes' && record.attributeName === marker) {
           return hidden.has(record.target) !== (record.target.getAttribute(marker) === '1');
         }
         if (record.target === style && style.textContent === css) return false;
+        // After a complete scan with no CSS candidates, progress text and
+        // style updates cannot create a class match. Keep watching the owned
+        // sheet, new elements and class changes, including mixed batches.
+        if (noClassCandidates && record.target !== style) {
+          if (record.type === 'attributes') return record.attributeName === 'class';
+          if (record.type === 'characterData') return record.target.parentNode === style;
+          if (textOnly(record.addedNodes) && textOnly(record.removedNodes)) return false;
+        }
         if (record.type === 'childList' && style?.isConnected &&
             [...record.addedNodes, ...record.removedNodes].every(node => node === style)) return false;
         return true;
       })) schedule();
     });
 
+    function observe() {
+      // Reconfigure in place to retain queued class and child mutations.
+      const options = { subtree: true, childList: true, characterData: true, attributes: true };
+      if (noClassCandidates) options.attributeFilter = ['class', marker];
+      observer.observe(doc, options);
+    }
+
     function stop() {
       observer.disconnect();
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      noClassCandidates = false;
       for (const element of hidden) if (element.getAttribute(marker) === '1') element.removeAttribute(marker);
       hidden.clear();
       style?.remove();
@@ -104,6 +122,11 @@
         if (!style) style = doc.createElement('style');
         if (style.textContent !== css) style.textContent = css;
         if (!style.isConnected) (doc.head || doc.documentElement).append(style);
+        const empty = classTextOnly && candidates === 0;
+        if (empty !== noClassCandidates) {
+          noClassCandidates = empty;
+          observe();
+        }
       } catch (error) {
         // Never keep a partial or stale hide result when a pass cannot finish.
         // Native selector calls are synchronous; budgets are checked between calls.
@@ -133,7 +156,8 @@
       }
       if (invalid) onProblem('invalid');
       if (!plans.length) return;
-      observer.observe(doc, { subtree: true, childList: true, characterData: true, attributes: true });
+      classTextOnly = plans.every(plan => /^\.[\w.> -]+$/.test(plan.css) && plan.ops.every(op => op.type === 'text'));
+      observe();
       schedule(true);
     }
     return Object.freeze({ setRules, clear });

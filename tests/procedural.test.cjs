@@ -3,7 +3,66 @@ const assert = require('node:assert/strict');
 require('../src/blocking/cosmetic.js');
 const filters = globalThis.BlockAdsCosmetic;
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const path = require('node:path');
+
+test('empty class-based filters skip progress animations but still follow new matches and rule changes', () => {
+  const { Document, h } = require('./mini-dom.cjs');
+  const doc = new Document(), pending = new Set();
+  doc.createDocumentFragment = () => doc.createElement('div');
+  let notify, watched;
+  const context = vm.createContext({
+    crypto, performance, NodeFilter: { SHOW_TEXT: 4 }, BlockAdsCosmetic: filters,
+    MutationObserver: class {
+      constructor(fn) { notify = fn; }
+      observe(node, options) { watched = options.attributeFilter; }
+      disconnect() { watched = null; }
+    },
+    setTimeout(task) { pending.add(task); return task; }, clearTimeout(task) { pending.delete(task); }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/blocking/procedural.js'), 'utf8'), context);
+  const engine = context.BlockAdsProcedural.create({ document: doc, onProblem: reason => assert.fail(reason) });
+  const step = () => {
+    assert.equal(pending.size, 1);
+    const [scan] = pending;
+    pending.clear(); scan();
+  };
+  const tile = h(doc, 'span', {}, '0:10');
+  doc.body.append(tile);
+  const attr = attributeName => ({ type: 'attributes', attributeName, target: tile });
+  const text = { type: 'characterData', target: tile.childNodes[0] };
+  const labels = { selector: '.item.selected:has-text(Ad)' };
+  engine.setRules([labels]); step();
+  assert.ok(watched?.includes('class') && !watched.includes('style'), 'skip progress styles at the observer');
+  notify([attr('style'), text, attr('aria-valuenow'),
+    { type: 'childList', target: tile, addedNodes: tile.childNodes, removedNodes: [] }]);
+  assert.equal(pending.size, 0, 'no CSS subject exists for the text to match');
+  tile.setAttribute('class', 'item selected');
+  notify([attr('style'), attr('class')]); step();
+  assert.equal(watched, undefined, 'a candidate restores ordinary observation before its label changes');
+  tile.childNodes[0].data = 'Ad';
+  notify([text]); step();
+  const marker = [...tile.attributes.keys()].find(name => name.startsWith('data-'));
+  assert.ok(marker);
+  tile.removeAttribute(marker);
+  notify([attr(marker)]); step();
+  assert.equal(tile.getAttribute(marker), '1');
+  tile.setAttribute('class', '');
+  notify([attr('class')]); step();
+  assert.equal(tile.hasAttribute(marker), false);
+  const other = h(doc, 'div', { class: 'item selected' }, 'Ad');
+  doc.body.append(other);
+  notify([{ type: 'childList', target: doc.body, addedNodes: [other], removedNodes: [] }]); step();
+  assert.equal(other.getAttribute(marker), '1');
+  engine.setRules([labels, { selector: '[aria-valuenow="8"]:has-text(Ad)' }]);
+  other.remove(); step();
+  assert.equal(watched, undefined, 'the whole batch must be safe to narrow');
+  tile.setAttribute('aria-valuenow', '8');
+  notify([attr('aria-valuenow')]); step();
+  assert.equal(tile.getAttribute(marker), '1');
+  engine.clear();
+});
 
 test('offline compiler rejects malformed, non-UTF8 and excessive input without returning partial rules', () => {
   for (const input of ['{', '{}', '[{}]', JSON.stringify(Array(5001).fill(null)), Buffer.from([0xff, 0xfe]), Buffer.alloc(8 * 1024 * 1024 + 1, 32)]) {

@@ -56,7 +56,7 @@ function serve(req, res) {
     </script><style>body{font:18px sans-serif;background:#172026;color:#fff;padding:24px}video{width:320px;height:180px;background:#263742}button{padding:12px}</style>
     <h1>Owned offline player fixture</h1><p>No YouTube connection is used.</p>
     <div id="ad" class="ad-slot">Local cosmetic ad canary</div><p id="normal">Ordinary video and page content</p>
-    <div id="player" class="html5-video-player"><video id="video" preload="auto" src="/youtube-media.wav"></video><div id="controls"></div></div>
+    <div id="player" class="html5-video-player"><video id="video" preload="auto" src="/youtube-media.wav"></video><div id="controls"></div><span id="progress"></span><div id="panel"></div></div>
     <video id="outside" preload="none"></video><script>window.p=document.getElementById('player');window.v=document.getElementById('video');window.clicks=0;</script>`);
   return true;
 }
@@ -87,7 +87,34 @@ async function verify({ browser, send, state, until, check, origin }) {
     check(await evaluate(`fetch('/ordinary-json').then(r => r.text()).then(text => text.includes('"adSlots"'))`), 'unrelated text response bytes are retained');
     check(await evaluate(`fetch('/youtubei/v1/player').then(async r => { const copy=r.clone(); await r.text(); let rejected=false; try { await r.json(); } catch(e) { rejected=e instanceof TypeError; } return rejected && r.bodyUsed && !(await copy.json()).envelope.playerResponse.adSlots; })`), 'native clone, body consumption and rejection semantics remain intact');
 
-    await act('v.playbackRate=1.25; v.muted=false; v.currentTime=0'); await wait('v.currentTime === 0 && v.playbackRate === 1.25');
+    // Only playback updates announce the new open root. The prompt observer
+    // must keep working even when the ad fallback can skip ordinary progress.
+    await act(`window.ticks=0; v.ontimeupdate=()=>{document.getElementById('progress').textContent=String(++ticks)};
+      v.muted=true; v.loop=true; v.play()`);
+    await wait('!v.paused && ticks > 0');
+    await act(`const root=document.getElementById('panel').attachShadow({mode:'open'});
+      root.innerHTML='<dialog open><p>Install HD codec to watch this video</p><button>Install codec</button></dialog>';
+      window.insertedAt=ticks`);
+    await wait("ticks > insertedAt && !document.getElementById('panel').shadowRoot.querySelector('dialog').open");
+    check(await evaluate('!v.paused && v.playbackRate === 1 && getComputedStyle(document.getElementById("ad")).display === "none"'),
+      'during normal playback, progress changes uncover a late shadow prompt while ad hiding stays active');
+    await act(`const group=document.createElement('section'); group.id='suggestions'; p.append(group);
+      for(let i=0;i<600;i++) group.append(document.createElement('div'));
+      const dialog=document.createElement('dialog');
+      dialog.innerHTML='<p>Click Allow to prove you are human</p><button>Allow</button>';
+      group.append(dialog); dialog.show(); window.beforeBurst=ticks`);
+    await wait('ticks > beforeBurst && !document.querySelector("#suggestions dialog").open');
+    check(await evaluate('!v.paused && v.playbackRate === 1 && getComputedStyle(document.getElementById("ad")).display === "none"'),
+      'a prompt at the end of a large player update is blocked without stopping playback or ad hiding');
+    await act('document.getElementById("suggestions").remove()');
+    await act('v.pause(); v.ontimeupdate=null; v.loop=false; v.playbackRate=1.25; v.muted=false; v.currentTime=0'); await wait('v.currentTime === 0 && v.playbackRate === 1.25');
+    await act(`const box=document.createElement('div'); box.id='wrapper';
+      box.innerHTML='<section class="html5-video-player ad-interrupting"><video></video></section>';
+      p.append(box); window.preview=box.querySelector('video')`);
+    await wait('preview.muted && preview.playbackRate === 16');
+    check(await evaluate('!v.muted && v.playbackRate === 1.25'), 'a nested marked player is discovered without affecting its ordinary parent');
+    await act('document.getElementById("wrapper").remove()');
+    await wait('!preview.muted && preview.playbackRate === 1');
     const before = await logs();
     await act('p.classList.add("ad-showing")'); // No media event dispatch.
     await wait('v.muted && v.playbackRate === 16 && v.currentTime > 1.9');

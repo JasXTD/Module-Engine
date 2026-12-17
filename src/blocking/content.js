@@ -277,12 +277,12 @@
       if (!state?.ok) throw new Error(state?.error || "No cosmetic filtering state returned.");
       youtubeFallback?.setEnabled(Boolean(state.ads));
       applyCosmeticShield(state);
-      buttonShield.setEnabled(state.deceptiveButtons);
+      buttonShield.setEnabled(state.deceptiveButtons, state.maximumProtection);
       overlayShield.setRules([
         state.enabled && !state.disableAll ? redditPolicy : null,
         state.notificationPrompts ? BlockAdsPrompts.notification : null,
         state.installPrompts ? BlockAdsPrompts.install : null
-      ].filter(Boolean));
+      ].filter(Boolean), state.maximumProtection && (state.notificationPrompts || state.installPrompts));
       proceduralShield.setRules(state.enabled && !state.disableAll && state.procedural !== false ? state.proceduralRules || [] : []);
       setAdSignScanning(Boolean(state.flag));
       staticAllowed = Boolean(state.enabled && state.genericStatic);

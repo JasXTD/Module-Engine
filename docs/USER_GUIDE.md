@@ -486,6 +486,14 @@ This is a page guard and a conservative pattern filter, not a browser-wide permi
 
 Unknown wording, other languages, closed shadow roots and prompts inside protected content or form containers can be missed. Large pages are checked in batches, so new prompts may take longer to disappear. Existing repairs stay in place while scanning continues. Up to 64 elements can be hidden at once, including backdrops. Network ad blocking runs independently. No prompt text is stored or transmitted, no host is automatically labeled malicious, and downloaded files or operating-system install dialogs are not inspected. Validation uses offline test pages.
 
+### Maximum Protection
+
+Turn on **This site → Maximum Protection** in the popup to look deeper for deceptive prompts and play or download buttons. It starts off for every host. To review, add or remove hosts, open **Rules → Maximum Protection**.
+
+Only the exact hostname shown gets these checks, including frames embedded on its pages. For example, selecting `www.youtube.com` leaves `youtube.com` and `music.youtube.com` at their usual settings. Changes apply to open pages. Site pauses, prompt exceptions and disabled filters still take priority.
+
+The extra checks can use more CPU on busy pages. Leave this off on video sites if playback is your priority. Standard ad and tracker blocking, browser permissions and Strict mode settings stay the same either way.
+
 ## Deceptive play and download buttons
 
 In the popup, **All sites → Prompt & button protection → Deceptive play/download buttons** starts on, including on upgrade. Reload the extension and existing websites after installing this version. Later button-setting changes take effect in open pages without reloading.

@@ -117,6 +117,25 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   check(await evaluate("![...document.getElementsByTagName('style')].find(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent)) && document.getElementById('ba-match').getAttribute('style') === window.baInline"),
     'clearing custom procedures removes their style and restores original display');
 
+  // A class-only TV player rule can have no candidates until a card becomes
+  // active. A progress update earlier in the same batch must not mask it.
+  await save('127.0.0.1##.ba-card > .ba-live.selected:has-text(Sponsored)');
+  await wait("[...document.getElementsByTagName('style')].some(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))");
+  await evaluate(`(() => {
+    const tile = document.querySelector('#ba-match .ba-label');
+    tile.id = 'ba-playback';
+    tile.style.transform = 'scaleX(0.5)';
+    tile.classList.add('ba-live', 'selected');
+    return true;
+  })()`);
+  await hidden('ba-playback');
+  await evaluate("(document.getElementById('ba-playback').firstChild.data = 'Ordinary', true)");
+  await visible('ba-playback');
+  await evaluate("(document.getElementById('ba-playback').firstChild.data = 'Sponsored', true)");
+  await hidden('ba-playback');
+  await save(''); await visible('ba-playback');
+  check(true, 'class changes and later text edits keep player ad hiding active and reversible');
+
   // The same source runs against a real browser DOM here, with smaller limits
   // to deterministically test each independent budget and lifecycle branch.
   await evaluate('(() => {\n' + (await fs.readFile(path.join(root, 'src/blocking/cosmetic.js'), 'utf8')) + '\n' +

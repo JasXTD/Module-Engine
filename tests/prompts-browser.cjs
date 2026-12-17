@@ -26,9 +26,9 @@ function serve(req, res) {
 
 async function verify({ browser: b, page: existing, send, state, until, check, temporary }) {
   const original = (await state()).settings;
-  const originalHostname = await b.evaluate('activeHostname');
+  const originalHosts = await b.evaluate('[activeHostname, exactHostname]');
   const saved = Object.fromEntries(['enabled', 'cosmeticFiltering', 'notificationPromptBlocking', 'deceptivePromptBlocking',
-    'promptAllowedDomains', 'whitelistedDomains'].map(key => [key, original[key]]));
+    'deceptiveButtonBlocking', 'maximumProtectionHosts', 'promptAllowedDomains', 'whitelistedDomains'].map(key => [key, original[key]]));
   const origin = await b.evaluate('location.origin', existing);
   const patch = async patch => { const result = await send({ type: 'UPDATE_SETTINGS', patch }); if (!result.ok) throw new Error(result.error); };
   const command = async message => { const result = await send(message); if (!result.ok) throw new Error(result.error); return result; };
@@ -211,14 +211,38 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
 
     await patch(saved);
     await until(b, '!busy && currentSettings.notificationPromptBlocking');
-    await b.evaluate('(activeHostname="127.0.0.1", currentDomainEl.textContent=activeHostname, renderUI(), true)');
+    await b.evaluate('(activeHostname=exactHostname="127.0.0.1", currentDomainEl.textContent=activeHostname, renderUI(), true)');
     // This site's switch is on the popup's This site tab; the global filters are under All sites.
     await control('tabSite');
     await control('toggleSitePrompts');
     await until(b, '!busy && currentSettings.promptAllowedDomains.includes("127.0.0.1")');
     check(await b.evaluate('!toggleSitePrompts.checked && /127.0.0.1/.test(document.getElementById("promptScope").textContent)'), 'native popup switch adds a visible trusted-site prompt exception');
+    check(await b.evaluate('toggleMaximum.disabled && !toggleMaximum.checked'), 'an exception leaves Maximum Protection off and unavailable');
     await control('toggleSitePrompts');
     await until(b, '!busy && !currentSettings.promptAllowedDomains.includes("127.0.0.1")');
+    const nest = (count, html) => '<div>'.repeat(count) + html + '</div>'.repeat(count);
+    const playAllowed = () => evaluate(`document.getElementById('play').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))`);
+    await setup(`<div class="promotion" id="deep"><p>Install HD codec to watch this video</p>${nest(12, '<button>Install codec</button>')}</div>
+      <div data-ad-unit="test">${nest(8, '<button id="play">Play</button>')}</div>
+      <section class="small" id="positive">${notification}</section>`, { lock: false });
+    await enable(); await wait(hidden('positive'));
+    check(await evaluate('!' + hidden('deep')) && await playAllowed(), 'standard checks leave the deeply nested controls alone');
+    if (b.send) await b.send('Emulation.setDeviceMetricsOverride', {width:390,height:600,deviceScaleFactor:1,mobile:false}, b.popup);
+    await control('toggleMaximum');
+    await until(b, '!busy && toggleMaximum.checked && currentSettings.maximumProtectionHosts.includes("127.0.0.1")');
+    await wait(hidden('positive') + ' && ' + hidden('deep'));
+    check(!await playAllowed() && await evaluate(hidden('ad') + ' && !' + hidden('article')), 'Maximum Protection catches nested prompts and ad buttons while preserving the article and ad hiding');
+    check(await b.evaluate('document.documentElement.scrollWidth <= innerWidth && document.getElementById("maximumScope").textContent.includes("127.0.0.1")'), 'popup shows the exact host without overflow');
+    await capture('maximum', b.popup);
+    const maximumList = await b.open(await b.evaluate('api.runtime.getURL("src/ui/lists/lists.html#listMaximum")'));
+    await until(b, 'document.querySelector("#listMaximum tbody")?.textContent.includes("127.0.0.1") && !busy', maximumList);
+    await b.evaluate('document.getElementById("listMaximum").scrollIntoView()', maximumList);
+    await capture('maximum-list', maximumList);
+    await b.evaluate('document.querySelector("#listMaximum tbody button").click()', maximumList);
+    await until(b, '!busy && !toggleMaximum.checked && !currentSettings.maximumProtectionHosts.length');
+    await wait(hidden('positive') + ' && !' + hidden('deep'));
+    check(await playAllowed(), 'removing a host in Rules restores standard checks in the open page and popup');
+    await b.closePage(maximumList);
     await control('tabAllSites');
     await control('toggleNotificationPrompts');
     await until(b, '!busy && !currentSettings.notificationPromptBlocking');
@@ -246,7 +270,7 @@ async function verify({ browser: b, page: existing, send, state, until, check, t
   } finally {
     if (page) await b.closePage(page);
     await patch(saved);
-    await b.evaluate(`(activeHostname=${JSON.stringify(originalHostname)}, currentDomainEl.textContent=activeHostname||'Browser / unsupported page', renderUI(), true)`);
+    await b.evaluate(`([activeHostname,exactHostname]=${JSON.stringify(originalHosts)}, currentDomainEl.textContent=activeHostname||'Browser / unsupported page', renderUI(), true)`);
     if (b.send) await b.send('Emulation.clearDeviceMetricsOverride', {}, b.popup);
   }
 }

@@ -1494,6 +1494,51 @@ test('with the expiry switch on, crossing expiry during an edit and storage roll
   assert.equal((await h.send({ type: 'GET_STATE' })).threatStatus.available, false);
 });
 
+test('Maximum Protection follows the exact selected top host, exceptions and verified backup state', async () => {
+  const h = harness(); await h.ready;
+  const page = (host, top = null) => h.send({ type: 'GET_COSMETIC_STATE', maximumProtection: true }, {
+    id: 'test', url: 'https://' + host + '/', frameId: top ? 1 : 0, tab: { id: 2, url: 'https://' + (top || 'stale.example') + '/' }
+  });
+  const host = 'www.watch.example', toggle = { type: 'SET_SITE_MAXIMUM', domain: host, enabled: true };
+  const old = await backupExport(h), rules = clone(h.state.dynamic);
+  assert.equal(Boolean((await page(host)).maximumProtection), false);
+  assert.equal((await h.send(toggle, { id: 'test', url: 'https://watch.example/', tab: { id: 2 } })).ok, false);
+  assert.equal((await h.send({ ...toggle, enabled: 'yes' })).ok, false);
+  assert.equal((await h.send({ ...toggle, domain: '*.watch.example' })).ok, false);
+  assert.equal((await h.send({ ...toggle, domain: 'https://WWW.watch.example./movie' })).ok, true);
+  assert.deepEqual(h.state.storage.maximumProtectionHosts, [host]);
+  assert.equal((await page(host)).maximumProtection, true);
+  assert.equal((await page('embedded.example', host)).maximumProtection, true);
+  for (const other of ['watch.example', 'child.' + host, 'elsewhere.example']) {
+    assert.equal(Boolean((await page(other)).maximumProtection), false);
+    assert.equal(Boolean((await page(host, other)).maximumProtection), false);
+  }
+  assert.deepEqual(h.state.dynamic, rules);
+  for (const enabled of [false, true]) {
+    const patch = { notificationPromptBlocking: enabled, deceptivePromptBlocking: enabled, deceptiveButtonBlocking: enabled };
+    assert.ok((await h.send({ type: 'UPDATE_SETTINGS', patch })).ok);
+    assert.equal(Boolean((await page(host)).maximumProtection), enabled);
+  }
+  const saved = await backupExport(h);
+  assert.deepEqual(JSON.parse(saved).data.settings.maximumProtectionHosts, [host]);
+  await h.send({ type: 'SET_SITE_PROMPTS', domain: host, allowed: true });
+  assert.equal(Boolean((await page(host)).maximumProtection), false);
+  assert.equal((await page(host)).ads, true);
+  await h.send({ type: 'SET_SITE_PROMPTS', domain: host, allowed: false });
+  await h.send({ type: 'SET_SITE_PAUSED', domain: 'watch.example', paused: true });
+  assert.equal(Boolean((await page(host)).maximumProtection), false);
+  await h.send({ type: 'SET_SITE_PAUSED', domain: host, paused: false });
+  assert.equal((await page(host)).maximumProtection, true);
+  const preview = await backupPreview(h, old);
+  assert.ok(preview.changes.some(line => line.includes(host) && line.includes('Maximum Protection')));
+  assert.ok((await backupRestore(h, old, preview)).ok);
+  assert.deepEqual(h.state.storage.maximumProtectionHosts, []);
+  assert.ok((await backupRestore(h, saved, await backupPreview(h, saved))).ok);
+  assert.equal((await page(host)).maximumProtection, true);
+  assert.ok((await h.send({ ...toggle, enabled: false })).ok);
+  assert.equal(Boolean((await page(host)).maximumProtection), false);
+});
+
 test('prompt protection migrates on without changing ad preferences and registers only the top document', async () => {
   const h = harness({ rulesets: { ads_ruleset: false }, cosmeticFiltering: false });
   const result = await h.send({ type: 'GET_STATE' });

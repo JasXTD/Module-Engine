@@ -6,10 +6,11 @@ const vm = require('node:vm');
 const { Document, h } = require('./mini-dom.cjs');
 
 // The packaged overlay engine and prompt policies over the offline DOM stub.
-function setup() {
+function setup(configure) {
   const timers = new Set();
+  const delays = [];
   let mutated = () => {}, watching = false, alive = true;
-  const context = vm.createContext({ crypto: globalThis.crypto, setTimeout: callback => { timers.add(callback); return callback; },
+  const context = vm.createContext({ crypto: globalThis.crypto, setTimeout: (callback, delay) => { delays.push(delay); timers.add(callback); return callback; },
     clearTimeout: callback => timers.delete(callback),
     MutationObserver: class {
       constructor(callback) { mutated = callback; }
@@ -21,6 +22,7 @@ function setup() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
   }
   const doc = new Document(), problems = [];
+  configure?.(doc);
   const engine = context.BlockAdsOverlays.create({ document: doc, isAlive: () => alive, onProblem: error => problems.push(error.message) });
   const notify = (...records) => { if (watching) mutated(records); };
   const tick = () => {
@@ -37,20 +39,28 @@ function setup() {
   const rescan = (...records) => { notify(...records); drain(); };
   const isHidden = element => [...element.attributes.keys()].some(name => name.startsWith('data-module-engine-overlay-'));
   return { context, doc, engine, problems, rescan, isHidden, prompts: context.BlockAdsPrompts,
-    notify, tick, drain, timers, invalidate() { alive = false; } };
+    notify, tick, drain, timers, delays, invalidate() { alive = false; } };
 }
 const inline = (element, property) => [element.style.getPropertyValue(property), element.style.getPropertyPriority(property)];
 const notification = doc => h(doc, 'div', { role: 'dialog', rect: { x: 400, y: 100, width: 420, height: 180 }, stylesheet: { position: 'fixed' } },
   h(doc, 'p', {}, 'Turn on notifications to receive breaking news'), h(doc, 'button', {}, 'Allow'), h(doc, 'button', {}, 'No thanks'));
 
-test('a form with a named matches control does not stop prompt protection', () => {
-  const { doc, engine, prompts, drain, problems, isHidden } = setup();
+test('named form controls cannot replace selector or ancestor traversal methods', () => {
+  const { doc, engine, prompts, drain, rescan, problems, isHidden } = setup();
   const form = h(doc, 'form', {}), popup = notification(doc);
   form.matches = h(doc, 'input', { name: 'matches' });
   doc.body.append(form, popup);
   engine.setRules([prompts.notification]); drain();
   assert.deepEqual(problems, []);
   assert.ok(isHidden(popup));
+  const field = h(doc, 'input', { name: 'parentElement' }), next = notification(doc);
+  form.append(field);
+  Object.defineProperty(form, 'parentElement', { value: field });
+  doc.body.append(next);
+  rescan({ type: 'childList', target: form, addedNodes: [field] },
+    { type: 'childList', target: doc.body, addedNodes: [next] });
+  assert.ok(isHidden(next));
+  assert.deepEqual(problems, []);
 });
 
 test('the two prompt policies read an ordinary action label once per reindex', () => {
@@ -63,6 +73,199 @@ test('the two prompt policies read an ordinary action label once per reindex', (
   assert.equal(reads, 1);
   rescan({ type: 'attributes', target: link, attributeName: 'aria-label' });
   assert.equal(reads, 2);
+  assert.deepEqual(problems, []);
+});
+
+test('a progress update walks only newly inserted branches, including the inserted element itself', () => {
+  const { doc, engine, prompts, problems, rescan, isHidden, drain } = setup();
+  const player = h(doc, 'section'), progress = h(doc, 'span', {}, '0:00');
+  player.append(progress);
+  doc.body.append(largeSection(doc), player);
+  engine.setRules([prompts.notification, prompts.install]);
+  drain();
+  const roots = [], iterate = doc.createNodeIterator.bind(doc);
+  doc.createNodeIterator = (root, mask) => { roots.push(root); return iterate(root, mask); };
+  progress.childNodes[0].data = '0:01';
+  rescan({ type: 'characterData', target: progress.childNodes[0] },
+    ...Array.from({ length: 300 }, () => ({ type: 'attributes', attributeName: 'style', target: player })));
+  assert.equal(roots.length, 0);
+  const popup = notification(doc), allow = popup.children[1];
+  allow.remove();
+  player.append(popup);
+  rescan({ type: 'childList', target: player, addedNodes: [popup] },
+    { type: 'childList', target: popup, addedNodes: popup.children });
+  assert.equal(isHidden(popup), false);
+  popup.append(allow);
+  rescan({ type: 'childList', target: popup, addedNodes: [allow] });
+  assert.ok(isHidden(popup));
+  assert.ok(roots.length === 2 && roots[0] === popup && roots[1] === allow);
+  assert.deepEqual(problems, []);
+});
+
+test('detached shadow hosts leave the scan and reinserted hosts are indexed again', () => {
+  const { doc, engine, prompts, rescan, isHidden, problems } = setup();
+  const host = h(doc, 'app-panel');
+  let shadow = null, reads = 0;
+  Object.defineProperty(host, 'shadowRoot', { get() { reads++; return shadow; } });
+  doc.body.append(host);
+  engine.setRules([prompts.notification]);
+  host.remove();
+  rescan({ type: 'childList', target: doc.body, addedNodes: [], removedNodes: [host] });
+  const before = reads;
+  rescan({ type: 'attributes', target: doc.body, attributeName: 'style' });
+  assert.equal(reads, before);
+  const popup = notification(doc);
+  shadow = Object.assign(h(doc, 'section', {}, popup), { host, nodeType: 11 });
+  doc.body.append(host);
+  rescan({ type: 'childList', target: doc.body, addedNodes: [host] });
+  assert.ok(isHidden(popup));
+  assert.deepEqual(problems, []);
+});
+
+test('a removal checks light DOM once and drops cached elements inside disconnected shadow roots', () => {
+  const { doc, engine, prompts, problems, rescan } = setup();
+  const card = h(doc, 'section'), host = h(doc, 'video-panel'), nested = h(doc, 'div');
+  host.shadowRoot = Object.assign(h(doc, 'section', {}, nested), { host, nodeType: 11 });
+  doc.body.append(card, host);
+  engine.setRules([prompts.notification]);
+  let nestedReads = 0, connectionReads = 0;
+  Object.defineProperty(nested, 'shadowRoot', { get() { nestedReads++; return null; } });
+  Object.defineProperty(card, 'isConnected', { get() { connectionReads++; return true; } });
+  rescan({ type: 'attributes', attributeName: 'class', target: doc.body });
+  assert.equal(nestedReads, 1);
+  host.remove();
+  rescan({ type: 'childList', target: doc.body, addedNodes: [], removedNodes: [host] });
+  rescan({ type: 'attributes', attributeName: 'class', target: doc.body });
+  assert.equal(nestedReads, 1, 'the cached shadow child was pruned with its host');
+  assert.equal(connectionReads, 0, 'a document root establishes connection without an extra property read');
+  assert.deepEqual(problems, []);
+});
+
+test('a changing time label skips plain wrappers but a new button role is checked immediately', () => {
+  let track, matches = 0;
+  const { doc, engine, prompts, rescan, isHidden, problems } = setup(doc => {
+    const original = doc.defaultView.Element.prototype.matches;
+    doc.defaultView.Element = class extends doc.defaultView.Element {
+      matches(selector) {
+        if (this === track) matches++;
+        return original.call(this, selector);
+      }
+    };
+  });
+  const prompt = notification(doc), label = h(doc, 'span', {}, '0:01');
+  prompt.children[1].remove();
+  track = h(doc, 'div', {}, label);
+  prompt.append(track);
+  doc.body.append(prompt);
+  engine.setRules([prompts.notification, prompts.install]);
+  assert.ok(matches > 0);
+  matches = 0;
+  label.childNodes[0].data = 'Allow';
+  rescan({ type: 'characterData', target: label.childNodes[0] });
+  assert.equal(matches, 0);
+  assert.equal(isHidden(prompt), false);
+  track.setAttribute('role', 'button');
+  rescan({ type: 'attributes', attributeName: 'role', target: track });
+  assert.ok(isHidden(prompt));
+  track.removeAttribute('role');
+  rescan({ type: 'attributes', attributeName: 'role', target: track });
+  assert.equal(isHidden(prompt), false);
+  assert.deepEqual(problems, []);
+});
+
+test('a playback update checks a late shadow root once even past the host batch boundary', () => {
+  const { doc, engine, prompts, problems, notify, tick, drain, isHidden } = setup();
+  const progress = h(doc, 'span', {}, '0:00'), host = h(doc, 'article');
+  doc.body.append(progress, ...Array.from({ length: 4100 }, () => h(doc, 'div')), host);
+  engine.setRules([prompts.notification]); drain();
+  const popup = notification(doc);
+  const root = Object.assign(h(doc, 'section', {}, popup), { host, nodeType: 11 });
+  let reads = 0;
+  Object.defineProperty(host, 'shadowRoot', { get() { reads++; return root; } });
+  progress.childNodes[0].data = '0:01';
+  notify({ type: 'characterData', target: progress.childNodes[0] });
+  tick();
+  assert.equal(reads, 0, 'the first turn must yield before the final host');
+  drain();
+  assert.ok(isHidden(popup));
+  assert.equal(reads, 1);
+  assert.deepEqual(problems, []);
+});
+
+test('a mid-sized feed yields before finishing and never drops the last prompt', () => {
+  const { doc, engine, prompts, problems, timers, drain, isHidden } = setup();
+  const popup = notification(doc);
+  for (let i = 0; i < 2000; i++) doc.body.append(h(doc, 'span'));
+  doc.body.append(popup);
+  engine.setRules([prompts.notification]);
+  assert.equal(timers.size, 1);
+  drain();
+  assert.ok(isHidden(popup));
+  assert.deepEqual(problems, []);
+});
+
+test('Maximum Protection coalesces bursts and changing the mode cancels pending scans', () => {
+  const { doc, engine, prompts, tick, notify, timers, delays, isHidden } = setup();
+  engine.setRules([prompts.notification]);
+  const popup = notification(doc);
+  doc.body.append(popup);
+  for (let i = 0; i < 100; i++) notify();
+  assert.deepEqual(delays, [50]);
+  engine.setRules([prompts.notification], true);
+  assert.equal(timers.size, 0);
+  assert.ok(isHidden(popup));
+  for (let i = 0; i < 100; i++) notify();
+  assert.deepEqual(delays, [50, 25]);
+  tick();
+  assert.equal(timers.size, 0);
+  engine.setRules([prompts.notification]);
+  notify();
+  assert.deepEqual(delays, [50, 25, 50]);
+  engine.clear();
+  assert.equal(timers.size, 0);
+});
+
+test('expensive controls yield on elapsed time and a pause cancels the unfinished work', () => {
+  const { doc, engine, prompts, timers, drain, problems, isHidden } = setup();
+  let elapsed = 0;
+  doc.defaultView.performance = { now: () => elapsed };
+  for (let i = 0; i < 120; i++) {
+    const link = h(doc, 'a');
+    Object.defineProperty(link, 'textContent', { get() { elapsed++; return 'Watch'; } });
+    doc.body.append(link);
+  }
+  const popup = notification(doc);
+  doc.body.append(popup);
+  engine.setRules([prompts.install, prompts.notification]);
+  assert.equal(timers.size, 1);
+  assert.ok(elapsed < 120);
+  assert.ok(!isHidden(popup));
+  drain();
+  assert.ok(isHidden(popup));
+  engine.setRules([prompts.notification]);
+  assert.equal(timers.size, 1);
+  engine.clear();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(problems, []);
+});
+
+test('Maximum Protection reaches deep prompt controls without hiding protected article content', () => {
+  const { doc, engine, prompts, isHidden, problems, drain } = setup();
+  const popup = notification(doc), article = notification(doc);
+  for (const node of [popup, article]) {
+    let button = node.children[1];
+    for (let i = 0; i < 12; i++) button = h(doc, 'div', {}, button);
+    node.append(button);
+  }
+  article.append(h(doc, 'article', {}, 'Ordinary text'));
+  doc.body.append(popup, article);
+  engine.setRules([prompts.notification]); drain();
+  assert.ok(!isHidden(popup));
+  engine.setRules([prompts.notification], true); drain();
+  assert.ok(isHidden(popup));
+  assert.ok(!isHidden(article));
+  engine.setRules([prompts.notification], false); drain();
+  assert.ok(!isHidden(popup));
   assert.deepEqual(problems, []);
 });
 
@@ -112,6 +315,76 @@ test('prompts are reconsidered when only layout or a scripted input value change
   box.stylesheet = { position: 'fixed' };
   rescan(changed);
   assert.equal(isHidden(box), true);
+  assert.deepEqual(problems, []);
+});
+
+test('player startup bursts never revisit unrelated controls and still catch inserted and relabelled prompts', () => {
+  const { doc, engine, prompts, isHidden, problems, drain, notify } = setup();
+  const untouched = h(doc, 'a'), panel = h(doc, 'section'), existing = notification(doc);
+  let reads = 0;
+  Object.defineProperty(untouched, 'textContent', { get() { reads++; return 'Browse'; } });
+  existing.children[1].textContent = 'Later';
+  const rows = Array.from({ length: 400 }, () => h(doc, 'div', {}, h(doc, 'span', {}, 'Title')));
+  doc.body.append(untouched, panel, existing, ...rows);
+  engine.setRules([prompts.notification, prompts.install]); drain();
+  assert.equal(reads, 1);
+  const group = h(doc, 'section'), popup = notification(doc);
+  panel.append(group);
+  group.append(...Array.from({ length: 600 }, () => h(doc, 'div')), popup);
+  notify({ type: 'childList', target: panel, addedNodes: [group] },
+    { type: 'childList', target: group, addedNodes: group.children });
+  drain();
+  assert.ok(isHidden(popup));
+  assert.equal(reads, 1, 'nested additions should not restart a document walk');
+  const records = rows.map(row => {
+    const title = row.children[0];
+    title.textContent = 'Updated';
+    return { type: 'childList', target: title, addedNodes: title.childNodes };
+  });
+  const button = existing.children[1];
+  button.textContent = 'Allow';
+  notify(...records, { type: 'childList', target: button, addedNodes: button.childNodes });
+  drain();
+  assert.ok(isHidden(existing));
+  assert.equal(reads, 1, 'many relabelled controls should not restart a document walk');
+  assert.deepEqual(problems, []);
+});
+
+test('a prompt inserted while preparing a burst survives the next pass, and a pause cancels preparation', () => {
+  const { doc, engine, prompts, notify, tick, drain, timers, isHidden, problems } = setup();
+  const rows = Array.from({ length: 350 }, () => h(doc, 'div'));
+  doc.body.append(...rows);
+  engine.setRules([prompts.notification]);
+  let time = 0;
+  doc.defaultView.performance = { now: () => time += 4 };
+  const burst = () => notify(...rows.map(target => ({ type: 'attributes', target, attributeName: 'role' })));
+  burst(); tick();
+  assert.equal(timers.size, 1);
+  const popup = notification(doc);
+  doc.body.append(popup);
+  notify({ type: 'childList', target: doc.body, addedNodes: [popup] });
+  drain();
+  assert.ok(isHidden(popup));
+  burst(); tick();
+  assert.equal(timers.size, 1);
+  engine.clear();
+  assert.equal(timers.size, 0);
+  assert.ok(!isHidden(popup));
+  assert.deepEqual(problems, []);
+});
+
+test('queue overflow falls back to the entire document and still finds the last prompt', () => {
+  const { doc, engine, prompts, rescan, isHidden, problems } = setup();
+  const early = notification(doc), last = notification(doc);
+  early.children[1].textContent = 'Later';
+  doc.body.append(early);
+  engine.setRules([prompts.notification]);
+  const nodes = [...Array.from({ length: 2100 }, () => h(doc, 'span')), last];
+  doc.body.append(...nodes);
+  early.children[1].textContent = 'Allow';
+  rescan({ type: 'childList', target: doc.body, addedNodes: nodes },
+    { type: 'childList', target: early.children[1], addedNodes: early.children[1].childNodes });
+  assert.ok(isHidden(early) && isHidden(last));
   assert.deepEqual(problems, []);
 });
 
@@ -177,7 +450,7 @@ test('open shadow roots past the first batch are visited and remain observable',
   doc.createTreeWalker = (root, what) => { if (what === 1 && root.host) visited.add(root); return walk(root, what); };
   for (let i = 0; i < 140; i++) {
     const host = h(doc, 'div');
-    host.shadowRoot = Object.assign(h(doc, 'section'), { host });
+    host.shadowRoot = Object.assign(h(doc, 'section'), { host, nodeType: 11 });
     doc.body.append(host);
   }
   engine.setRules([prompts.notification]);

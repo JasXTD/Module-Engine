@@ -10,11 +10,13 @@
   const AD_KEYS = ["adPlacements", "adSlots", "playerAds"];
   const markers = AD_KEYS.map(key => '"' + key + '"');
   const includes = Function.prototype.call.bind(String.prototype.includes);
+  const escapedLetter = RegExp.prototype.exec.bind(/\\u00[4-7]/);
   function mayContainAds(text) {
-    // A JSON key can spell any of its letters with a Unicode escape.
-    if (includes(text, "\\u")) return true;
     for (const marker of markers) if (includes(text, marker)) return true;
-    return false;
+    // Every letter in AD_KEYS is ASCII (U+0041..U+007A). Escaped URL
+    // punctuation like \u0026 alone cannot hide a key. Keep a conservative
+    // match for any escaped letter, even in a partly escaped key.
+    return includes(text, "\\u00") && escapedLetter(text) !== null;
   }
 
   const own = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;

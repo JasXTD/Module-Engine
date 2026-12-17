@@ -27,6 +27,7 @@ const toggleNotificationPrompts = byId("toggleNotificationPrompts");
 const toggleInstallPrompts = byId("toggleInstallPrompts");
 const toggleDeceptiveButtons = byId("toggleDeceptiveButtons");
 const toggleSitePrompts = byId("toggleSitePrompts");
+const toggleMaximum = byId("toggleMaximum");
 const togglePopups = byId("togglePopups");
 const toggleStrictGuard = byId("toggleStrictGuard");
 const toggleCommunity = byId("toggleCommunity");
@@ -47,6 +48,7 @@ const allowDomainInput = byId("allowDomainInput");
 const allowDomainList = byId("allowDomainList");
 let currentSettings = null;
 let activeHostname = "";
+let exactHostname = "";
 let activeTabId = null;
 let activeTabPrivate = false;
 let strictStatusFor = null;
@@ -62,7 +64,10 @@ let communityStatus = null;
 async function detectActiveTabDomain() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (tab?.url && /^https?:\/\//i.test(tab.url)) {
-    try { activeHostname = normalizeDomain(tab.url); } catch { activeHostname = ""; }
+    try {
+      activeHostname = normalizeDomain(tab.url);
+      exactHostname = BlockAds.normalizeRequestHost(tab.url);
+    } catch { activeHostname = exactHostname = ""; }
     activeTabId = tab.id;
     activeTabPrivate = tab.incognito;
   }
@@ -205,6 +210,12 @@ function renderUI() {
   const promptsEnabled = settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking;
   toggleSitePrompts.checked = !promptScope;
   toggleSitePrompts.disabled = busy || !settings.enabled || !activeHostname || Boolean(scope) || !promptsEnabled;
+  toggleMaximum.checked = Boolean(exactHostname && settings.maximumProtectionHosts?.includes(exactHostname));
+  toggleMaximum.disabled = !exactHostname || toggleSitePrompts.disabled || Boolean(promptScope);
+  byId("maximumScope").textContent = !exactHostname ? "Available on HTTP(S) pages"
+    : !settings.enabled || scope ? "Inactive while protection is paused"
+    : !promptsEnabled || promptScope ? "Requires prompt or button protection on this site"
+    : `Deeper prompt and button checks on ${exactHostname} only. Uses more CPU.`;
   // The site note below these switches asks for a reload, so they do not repeat it.
   byId('promptScope').textContent = !activeHostname ? "Available on HTTP(S) pages"
     : scope ? "Inactive while this site is paused"
@@ -245,7 +256,7 @@ function renderUI() {
   siteWhitelistBtn.title = scope ? `Resume filtering for ${scope} and its subdomains` : "Pause filtering for this domain and its subdomains";
   siteScope.textContent = scope
     ? `Paused for ${scope} and its subdomains. Resume removes the matching exceptions for this whole scope. Reload the page after changing this setting.`
-    : activeHostname ? "Site settings include subdomains. Reload the page after changing them." : "Site controls are available on supported HTTP(S) pages.";
+    : activeHostname ? "Only Maximum Protection excludes subdomains. Reload after changes." : "Site controls are available on supported HTTP(S) pages.";
   renderDomainList(customDomainList, settings.customBlockedDomains, "Unblock", "REMOVE_CUSTOM_DOMAIN");
   renderDomainList(allowDomainList, settings.allowedDomains, "Stop always allowing", "REMOVE_ALLOWED_DOMAIN");
   domainCountEl.textContent = (settings.customBlockedDomains.length + settings.allowedDomains.length) || "";
@@ -353,6 +364,9 @@ toggleDeceptiveButtons.addEventListener("change", () => updateSettings({ decepti
 toggleSitePrompts.addEventListener("change", () => {
   if (currentSettings && activeHostname) runCommand({ type: "SET_SITE_PROMPTS", domain: activeHostname, allowed: !toggleSitePrompts.checked });
 });
+toggleMaximum.addEventListener("change", () => {
+  if (currentSettings && exactHostname) runCommand({ type: "SET_SITE_MAXIMUM", domain: exactHostname, enabled: toggleMaximum.checked });
+});
 toggleCommunity.addEventListener("change", () => updateSettings({ rulesets: { community_ruleset: toggleCommunity.checked } }));
 toggleFlags.addEventListener("change", () => updateSettings({ flagSuspects: toggleFlags.checked }));
 
@@ -459,7 +473,7 @@ allowForm.addEventListener("submit", async event => {
 });
 retryButton.addEventListener("click", () => runCommand({ type: "GET_STATE" }));
 api.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"].some(key => key in changes)) return;
+  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains", "maximumProtectionHosts"].some(key => key in changes)) return;
   if (busy) refreshPending = true;
   else void runCommand({ type: "GET_STATE" }, true);
 });

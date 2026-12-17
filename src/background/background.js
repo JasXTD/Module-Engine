@@ -88,6 +88,7 @@ const DEFAULT_SETTINGS = {
   deceptivePromptBlocking: true,
   deceptiveButtonBlocking: true,
   promptAllowedDomains: [],
+  maximumProtectionHosts: [],
   customCosmeticFilters: "",
   customNetworkFilters: "",
   cosmeticPausedDomains: [],
@@ -104,8 +105,8 @@ const DEFAULT_SETTINGS = {
   strictGuardDomains: [],
   allowedDomains: []
 };
-const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains"];
-const domainNormalizer = key => key === "customBlockedDomains" || key === "allowedDomains" ? normalizeRequestHost : normalizeDomain;
+const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains", "maximumProtectionHosts"];
+const domainNormalizer = key => ["customBlockedDomains", "allowedDomains", "maximumProtectionHosts"].includes(key) ? normalizeRequestHost : normalizeDomain;
 // Always-allowed domains override every list rule (1-3, including community
 // $important) but not reported threats (5) or custom blocks (50).
 const ALLOWED_DOMAIN_PRIORITY = 4;
@@ -1163,6 +1164,7 @@ function describeChanges(before, after, includeFilterCounts = true) {
   const lists = [["customBlockedDomains", "Custom block added", "Custom block removed"],
     ["cosmeticPausedDomains", "Hiding disabled on", "Hiding enabled on"],
     ["promptAllowedDomains", "Prompts and buttons allowed on", "Prompt and button protection restored on"],
+    ["maximumProtectionHosts", "Maximum Protection saved for", "Maximum Protection removed for"],
     ["whitelistedDomains", "Paused on", "Resumed on"],
     ["allowedDomains", "Always allowed", "No longer always allowed"]];
   for (const [key, added, removed] of lists) {
@@ -1883,6 +1885,12 @@ function editSettings(current, message) {
   } else if (message.type === "REMOVE_COSMETIC_SITE") {
     const domain = normalizeDomain(message.domain);
     next.cosmeticPausedDomains = current.cosmeticPausedDomains.filter(item => item !== domain);
+  } else if (message.type === "SET_SITE_MAXIMUM") {
+    const host = normalizeRequestHost(message.domain);
+    if (typeof message.enabled !== "boolean") throw new Error("Invalid Maximum Protection setting.");
+    next.maximumProtectionHosts = message.enabled
+      ? [...current.maximumProtectionHosts, host]
+      : current.maximumProtectionHosts.filter(item => item !== host);
   } else if (message.type === "SET_SITE_PROMPTS") {
     const domain = normalizeDomain(message.domain);
     if (typeof message.allowed !== "boolean") throw new Error("Invalid prompt permission setting.");
@@ -2085,7 +2093,7 @@ function websiteTheme(value, url) {
 // raw storage changes, full exception lists, server settings or credentials.
 const PAGE_KEYS = ["enabled", "rulesets", "cosmeticFiltering", "flagSuspects", "whitelistedDomains", "popupBlockedDomains",
   "genericCosmeticFiltering", "proceduralFiltering", "customCosmeticFilters", "cosmeticPausedDomains",
-  "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains"];
+  "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains", "maximumProtectionHosts"];
 let pageTabQuery;
 async function notifyPages(changes) {
   const status = changes.communityStatus;
@@ -2609,6 +2617,11 @@ function answerPageSettings(message, sender, sendResponse, activeRequest = () =>
     const paused = hosts.some(host => settings.whitelistedDomains.some(domain => domainMatches(host, domain)));
     const active = settings.enabled && !paused;
     const promptsActive = active && !hosts.some(host => settings.promptAllowedDomains.some(domain => domainMatches(host, domain)));
+    // Use the browser's top document, never the frame or a host supplied in the request.
+    const top = topPageURL(sender);
+    const maximumProtection = promptsActive && settings.maximumProtectionHosts.length > 0 &&
+      (settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking) &&
+      /^https?:\/\//i.test(top || "") && settings.maximumProtectionHosts.includes(urlParts(top).host);
     const enabled = active && settings.cosmeticFiltering &&
       !hosts.some(host => settings.cosmeticPausedDomains.some(domain => domainMatches(host, domain)));
     const popupGuard = message.installPopupGuard === true && await injectPopupFrame(sender, settings, active);
@@ -2645,6 +2658,7 @@ function answerPageSettings(message, sender, sendResponse, activeRequest = () =>
       procedural: settings.proceduralFiltering, enabled: enabled && !cosmetic.disableAll, ads: active && settings.rulesets.ads_ruleset,
       notificationPrompts: promptsActive && settings.notificationPromptBlocking, installPrompts: promptsActive && settings.deceptivePromptBlocking,
       deceptiveButtons: promptsActive && settings.deceptiveButtonBlocking,
+      ...(maximumProtection ? { maximumProtection: true } : {}),
       flag: active && settings.flagSuspects, ...(popupGuard ? { popupGuard: true } : {}), ...(scriptlets ? { scriptlets: true } : {}) });
   }).catch(() => sendResponse({ ok: false, error: "Could not read cosmetic filtering settings." }));
   return true;
@@ -2858,7 +2872,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (!message || !["GET_STATE", "UPDATE_SETTINGS", "ADD_CUSTOM_DOMAIN", "REMOVE_CUSTOM_DOMAIN",
     "ADD_ALLOWED_DOMAIN", "REMOVE_ALLOWED_DOMAIN", "SET_SITE_PAUSED", "SET_SITE_POPUPS",
-    "REMOVE_PAUSED_SITE", "REMOVE_POPUP_SITE", "SET_SITE_STRICT", "REMOVE_STRICT_SITE", "SET_SITE_COSMETICS", "REMOVE_COSMETIC_SITE", "SET_SITE_PROMPTS", "REMOVE_PROMPT_SITE", "SAVE_COSMETIC_FILTERS", "SAVE_NETWORK_FILTERS"].includes(message.type)) return false;
+    "REMOVE_PAUSED_SITE", "REMOVE_POPUP_SITE", "SET_SITE_STRICT", "REMOVE_STRICT_SITE", "SET_SITE_COSMETICS", "REMOVE_COSMETIC_SITE", "SET_SITE_MAXIMUM", "SET_SITE_PROMPTS", "REMOVE_PROMPT_SITE", "SAVE_COSMETIC_FILTERS", "SAVE_NETWORK_FILTERS"].includes(message.type)) return false;
   if (!fromExtensionPage(sender)) {
     sendResponse({ ok: false, error: "Settings can only be changed from the extension interface." });
     return false;

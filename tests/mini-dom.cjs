@@ -45,7 +45,10 @@ function compile(selector) {
 class Node {
   constructor(doc) { this.ownerDocument = doc; this.parentNode = null; this.childNodes = []; }
   get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
-  get isConnected() { return this.getRootNode() === this.ownerDocument; }
+  get isConnected() {
+    const root = this.getRootNode();
+    return root === this.ownerDocument || Boolean(root.host?.isConnected);
+  }
   getRootNode() { let node = this; while (node.parentNode) node = node.parentNode; return node; }
   contains(other) { for (let node = other; node; node = node.parentNode) if (node === this) return true; return false; }
   get textContent() { return this.childNodes.map(node => node.textContent).join(''); }
@@ -105,7 +108,7 @@ class Document extends Node {
     this.location = { hostname: 'page.example', href: 'https://page.example/' }; this.baseURI = this.location.href;
     this.hits = []; // elementsFromPoint result, topmost first
     this.defaultView = {
-      Element, HTMLElement: Element,
+      Node, Element, HTMLElement: Element,
       innerWidth: 1280, innerHeight: 800, scrollX: 0, scrollY: 0, scrollTo() {}, setTimeout: () => 0, clearTimeout() {},
       // Listeners by type, for tests that dispatch synthetic events themselves.
       listeners: new Map(), addEventListener(type, listener) { this.listeners.set(type, [...this.listeners.get(type) || [], listener]); },
@@ -122,9 +125,12 @@ class Document extends Node {
   createElement(tag) { return new Element(this, tag); }
   elementsFromPoint() { return this.hits; }
   createTextNode(data) { return new Text(this, data); }
-  // Test roots are documents or shadow fragments. Real iterator behavior
-  // across DOM changes is exercised by the native browser fixtures.
-  createNodeIterator(root, filter) { return this.createTreeWalker(root, filter); }
+  // Unlike TreeWalker, NodeIterator includes a matching root in nextNode().
+  createNodeIterator(root, filter) {
+    const walker = this.createTreeWalker(root, filter);
+    let first = filter & 1 && root.nodeType === 1;
+    return { nextNode() { if (first) { first = false; return root; } return walker.nextNode(); } };
+  }
   createTreeWalker(root, filter) {
     // NodeFilter.SHOW_ELEMENT (1) and SHOW_TEXT (4).
     const nodes = [...root.descendants()].filter(node => filter & 1 && node.nodeType === 1 || filter & 4 && node.nodeType === 3);

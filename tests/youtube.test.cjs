@@ -91,6 +91,22 @@ test('ordinary JSON skips the player walk but escaped keys, revivers and coercio
   assert.ok(context.walks > 0);
 });
 
+test('escaped punctuation in clean player text skips repeat walks without trusting a reused player object', async () => {
+  const context = page('var walks = 0; const keys = Object.keys; Object.keys = value => { walks++; return keys(value); };');
+  context.input = String.raw`{"videoDetails":{"title":"A\u0026B\u003c\u4eba"},"streamingData":{"formats":[]}}`;
+  assert.equal(await vm.runInContext('new Response(input).text()', context), context.input);
+  assert.equal(vm.runInContext('JSON.parse(input).videoDetails.title', context), 'A&B<人');
+  assert.equal(context.walks, 0);
+  for (const key of ['adSlots', 'playerAds', 'adPlacements']) {
+    const encoded = [...key].map(c => '\\u00' + c.charCodeAt(0).toString(16).toUpperCase()).join('');
+    context.input = '{"playerResponse":{"' + encoded + '":[1],"keep":true}}';
+    assert.deepEqual(plain(vm.runInContext('JSON.parse(input).playerResponse', context)), { keep: true });
+    assert.deepEqual(JSON.parse(await vm.runInContext('new Response(input).text()', context)).playerResponse, { keep: true });
+  }
+  const result = vm.runInContext('var reused = { videoDetails: {} }; ytInitialPlayerResponse = reused; reused.adSlots = [1]; ytInitialPlayerResponse = reused; reused', context);
+  assert.equal(result.adSlots, undefined);
+});
+
 test('fetch Response.json removes ad schedules and keeps video data', async () => {
   const context = page();
   const data = await vm.runInContext(`new Response(${JSON.stringify(JSON.stringify(ads()))}).json()`, context);

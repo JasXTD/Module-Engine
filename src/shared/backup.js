@@ -3,6 +3,7 @@
   'use strict';
   const FORMAT = 'module-engine-backup', VERSION = 1, MAX_BYTES = 8 * 1024 * 1024;
   const core = globalThis.BlockAdsUserScriptCore;
+  const optionalSiteLists = ['strictGuardDomains', 'maximumProtectionHosts'];
   const fail = message => { throw new Error(message); };
   const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
@@ -27,8 +28,11 @@
         typeof backup.extensionVersion !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(backup.extensionVersion)) fail('Invalid backup version or date.');
     const data = backup.data;
     fields(data, ['settings', 'appearance', 'updates', 'userscripts'], 'backup data');
-    // Version 1 backups created before Strict mode have no strict site entries.
-    const savedSettings = settingKeys.includes('strictGuardDomains') ? { strictGuardDomains: [], ...data.settings } : data.settings;
+    // Older version 1 backups predate these opt-in site lists.
+    const savedSettings = { ...data.settings };
+    for (const key of optionalSiteLists) {
+      if (settingKeys.includes(key) && !Object.hasOwn(savedSettings, key)) savedSettings[key] = [];
+    }
     fields(savedSettings, settingKeys, 'protection settings');
     fields(savedSettings.rulesets, ['ads_ruleset', 'trackers_ruleset', 'threats_ruleset', 'community_ruleset'], 'filter layers');
     const settings = validateSettings(savedSettings);
@@ -58,8 +62,9 @@
   }
   function serialize(data, extensionVersion) {
     // Older readers can still import a setup that uses only the standard guard.
-    const { strictGuardDomains, ...standardSettings } = data.settings;
-    if (Array.isArray(strictGuardDomains) && !strictGuardDomains.length) data = { ...data, settings: standardSettings };
+    const settings = { ...data.settings };
+    for (const key of optionalSiteLists) if (Array.isArray(settings[key]) && !settings[key].length) delete settings[key];
+    data = { ...data, settings };
     // Compact JSON keeps deeply nested, valid GM values inside the file budget.
     const text = JSON.stringify({ format: FORMAT, version: VERSION, createdAt: new Date().toISOString(), extensionVersion, data }) + '\n';
     if (core.bytes(text) > MAX_BYTES) fail('The backup exceeds the 8 MiB file limit.');
