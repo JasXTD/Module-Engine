@@ -4,38 +4,38 @@
     {
       "id": "easylist",
       "title": "EasyList",
-      "version": "202612180920",
-      "lastModified": "18 Dec 2026 09:20 UTC",
+      "version": "202612180952",
+      "lastModified": "18 Dec 2026 09:52 UTC",
       "source": "https://easylist.to/easylist/easylist.txt",
       "updates": "download",
       "file": "community/easylist.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-18T09:27:30Z",
-      "sha256": "986cd7165f47ae099f14ea20cddae5da8c07793f4b5aff501d21f6b3c8c258ae"
+      "downloadedAtUtc": "2026-12-18T09:55:35Z",
+      "sha256": "61361ebdebcb2bd63f41b95264f365a08364d68b1902c193a88b0babc3b24aba"
     },
     {
       "id": "easylist-china",
       "title": "EasyList China",
-      "version": "202612180922",
-      "lastModified": "18 Dec 2026 09:22 UTC",
+      "version": "202612180942",
+      "lastModified": "18 Dec 2026 09:42 UTC",
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "file": "community/easylistchina.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-18T09:27:30Z",
-      "sha256": "c8fe492bd1ea0e165ce9a97736884014901ef9038f4ed69370d16ab13d689a06"
+      "downloadedAtUtc": "2026-12-18T09:55:35Z",
+      "sha256": "87ce0c0e4b0d28f94222af5e79fb4ea4de102d5555b4d9a96d4232f7fc07176b"
     },
     {
       "id": "easyprivacy",
       "title": "EasyPrivacy",
-      "version": "202612180920",
-      "lastModified": "18 Dec 2026 09:20 UTC",
+      "version": "202612180949",
+      "lastModified": "18 Dec 2026 09:49 UTC",
       "source": "https://easylist.to/easylist/easyprivacy.txt",
       "updates": "download",
       "file": "community/easyprivacy.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-18T09:27:30Z",
-      "sha256": "cc04118ad145cae6c07d149feb663eba3813b7467e7c2084a75bf3d9720ce4d6"
+      "downloadedAtUtc": "2026-12-18T09:55:35Z",
+      "sha256": "3f57a98c8b0684888426888a24ae75b2ee3b8f46e16b2894d185b8d7534374c7"
     },
     {
       "id": "ublock-filters",
@@ -87,7 +87,7 @@
     }
   ],
   "networkRules": 22113,
-  "groupedDomains": 111419,
+  "groupedDomains": 111436,
   "cosmeticSites": 13239,
   "cosmeticSelectors": 30680,
   "exceptionsLimitedForBlockAdsRules": 427,
