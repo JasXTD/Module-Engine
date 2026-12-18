@@ -193,7 +193,8 @@
     }
   }
   globalThis.BlockAdsCosmeticShield = Object.freeze({
-    staticReady() { staticSheets = staticKnown = true; syncStaticSheets(); }
+    staticReady() { staticSheets = staticKnown = true; syncStaticSheets(); },
+    themeRemoved() { overlayShield.flush(); }
   });
 
   let shieldStyle = null, siblingObserver = null;
@@ -379,10 +380,31 @@
     domReady = staticKnown = true;
     void evaluateAndApply();
   }, { once: true });
-  window.addEventListener('pagehide', event => {
-    if (event.isTrusted) { pageSuspended = true; evaluation++; rootObserver.disconnect(); watchedRoot = null; stopSiblingWatch(); youtubeFallback?.setEnabled(false); proceduralShield.clear(); overlayShield.clear(); buttonShield.clear(); }
+  function suspend() {
+    pageSuspended = true;
+    evaluation++;
+    rootObserver.disconnect();
+    watchedRoot = null;
+    stopSiblingWatch();
+    youtubeFallback?.setEnabled(false);
+    proceduralShield.clear();
+    overlayShield.clear();
+    buttonShield.clear();
+  }
+  // Gecko can interrupt pagehide handlers as a tab closes. On Firefox 162+
+  // release owned changes before a document swap instead. Pending requests
+  // still cancel on pagehide, including frame removal without navigation.
+  const leaveEvent = ModuleEnginePageRequests.cancelsOnPageHide && typeof PageSwapEvent === 'function' ? 'pageswap' : 'pagehide';
+  window.addEventListener(leaveEvent, event => {
+    if (event.isTrusted) suspend();
   });
-  window.addEventListener('pageshow', event => { if (event.isTrusted) { pageSuspended = false; void evaluateAndApply(); } });
+  window.addEventListener('pageshow', event => {
+    if (!event.isTrusted) return;
+    // A child restored with its parent may not have navigated itself.
+    if (event.persisted && !pageSuspended) suspend();
+    pageSuspended = false;
+    void evaluateAndApply();
+  });
 
   api.runtime.onMessage.addListener((message, sender) => {
     if (sender.id === api.runtime.id && message?.type === "PAGE_SETTINGS_CHANGED" && message.cosmetic) void evaluateAndApply();

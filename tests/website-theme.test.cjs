@@ -42,7 +42,7 @@ test('exceptions cover subdomains, and websites follow the theme only while swit
 
 // An offline frame: just enough DOM for the content script, with controllable
 // styles, boxes, hit testing, colour scheme, frames, timers and extension storage.
-function page({ host = 'news.example.com', userAgent = CHROME, frame = null, html = true, systemDark = false } = {}) {
+function page({ host = 'news.example.com', userAgent = CHROME, frame = null, html = true, systemDark = false, blank = false, opener = null } = {}) {
   const calls = [], messages = [], frames = [], observers = new Set(), mediaListeners = [], timers = [];
   const events = new Map();
   const styles = new Map(), boxes = new Map();
@@ -84,10 +84,11 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
   };
   const context = {
     document, HTMLHtmlElement, navigator: { userAgent }, innerWidth: 800, innerHeight: 600, console,
-    location: { hostname: host },
+    location: { hostname: host, href: blank ? 'about:blank' : 'https://' + host + '/' }, opener,
     getComputedStyle: node => ({ backgroundColor: 'rgba(0, 0, 0, 0)', colorScheme: 'normal', position: 'static', opacity: '1', zIndex: 'auto', ...styles.get(node) }),
     matchMedia: () => media,
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
+    cancelAnimationFrame: id => { frames.splice(id - 1, 1); },
     performance: { now: () => clock },
     setTimeout: (callback, delay = 0) => { timers.push({ id: ++timerIds, callback, at: clock + Math.max(0, delay) }); return timerIds; },
     clearTimeout: id => { const index = timers.findIndex(timer => timer.id === id); if (index >= 0) timers.splice(index, 1); },
@@ -150,6 +151,17 @@ function page({ host = 'news.example.com', userAgent = CHROME, frame = null, htm
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('an empty new tab skips theme work while an inherited blank page can still be themed', async () => {
+  const empty = page({ blank:true });
+  assert.deepEqual(empty.calls, []);
+  assert.equal(empty.queued(), 0);
+  for (const view of [page({ blank:true, frame:{} }), page({ blank:true, opener:{} })]) {
+    assert.deepEqual(view.calls, ['GET_WEBSITE_THEME']);
+    view.answer({ mode:'dark', websites:true }); await settle();
+    assert.equal(view.state(), 'on');
+  }
+});
+
 test('a late initial theme reply cannot paint a suspended page and a real restore fetches fresh settings', async () => {
   const view = page();
   const dark = { mode: 'dark', websites: true, excluded: false };
@@ -166,11 +178,21 @@ test('a late initial theme reply cannot paint a suspended page and a real restor
 
 test('nothing changes on a page while websites are off', async () => {
   const view = page();
+  let removals = 0;
+  view.context.BlockAdsCosmeticShield = { themeRemoved() { removals++; } };
   assert.deepEqual(view.calls, ['GET_WEBSITE_THEME'], 'one scoped request at document start');
-  view.answer(undefined); await settle(); view.flush();
+  view.answer(undefined); await settle();
+  assert.equal(view.queued(), 0, 'a disabled theme does not queue a frame on every new document');
+  assert.equal(removals, 0);
+  view.flush();
   assert.equal(view.state(), null);
   assert.equal(view.style(), null);
-  view.change({ mode: 'dark' }); view.flush();
+  view.change({ mode: 'dark', websites: true });
+  assert.ok(view.queued());
+  view.change({ mode: 'dark' });
+  assert.equal(view.queued(), 0, 'turning the theme off cancels pending rendering');
+  assert.equal(removals, 1);
+  view.flush();
   assert.equal(view.style(), null, 'a dark theme alone does not reach websites');
 });
 

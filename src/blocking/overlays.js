@@ -585,6 +585,13 @@
       if (scanJob) rescan = true;
       else if (timer === null) timer = setTimeout(scan, maximum ? 25 : 50);
     }
+    function flush() {
+      if (!enabled || scanJob) return;
+      // discover() drains pending observer records, including unrelated page
+      // changes. Keep the normal work budget and never restart a yielded scan.
+      if (timer !== null) clearTimeout(timer);
+      scan();
+    }
     function reset(next) {
       enabled = false;
       if (guardFrames) {
@@ -628,7 +635,7 @@
       enabled = rules.length > 0 || guardFrames;
       if (enabled) scan();
     }
-    return Object.freeze({ setRules, clear });
+    return Object.freeze({ setRules, clear, flush });
   }
   globalThis.BlockAdsOverlays = Object.freeze({ create });
 })();

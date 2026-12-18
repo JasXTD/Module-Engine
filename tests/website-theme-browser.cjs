@@ -269,7 +269,11 @@ async function verify({ browser, until, check, temporary, origin, url, popup }) 
     await wait('!document.querySelector("#exceptionList li") && !document.getElementById("exceptionEmpty").hidden && getComputedStyle(document.getElementById("exceptionEmpty")).display !== "none"', appearance);
     check(JSON.stringify((await stored(appearance)).websiteExceptions) === '[]', 'Remove takes a site off the list');
     await click(appearance, '.website-switch');
-    await wait('!document.documentElement.hasAttribute("data-module-engine-dark") && !document.getElementById("module-engine-website-theme")', light);
+    // A broadcast reaches each tab independently. Verify every content page
+    // has finished undoing the theme before closing any of them.
+    for (const target of opened) if (target !== appearance) {
+      await wait('!document.documentElement.hasAttribute("data-module-engine-dark") && !document.getElementById("module-engine-website-theme")', target);
+    }
     check(true, 'switching websites off removes every trace from open pages');
   } finally {
     await browser.evaluate(`(activeHostname = ${JSON.stringify(popupSite)}, renderWebsiteTheme(), true)`, popup).catch(() => {});

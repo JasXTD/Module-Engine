@@ -8,6 +8,7 @@ const { Document, h } = require('./mini-dom.cjs');
 // The packaged overlay engine and prompt policies over the offline DOM stub.
 function setup(configure) {
   const timers = new Set();
+  const pending = [];
   const delays = [];
   let mutated = () => {}, watching = false, alive = true;
   const context = vm.createContext({ crypto: globalThis.crypto, setTimeout: (callback, delay) => { delays.push(delay); timers.add(callback); return callback; },
@@ -16,7 +17,7 @@ function setup(configure) {
       constructor(callback) { mutated = callback; }
       observe() { watching = true; }
       disconnect() { watching = false; }
-      takeRecords() { return []; }
+      takeRecords() { return pending.splice(0); }
     } });
   for (const file of ['src/blocking/overlays.js', 'src/blocking/prompts.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
@@ -39,7 +40,7 @@ function setup(configure) {
   const rescan = (...records) => { notify(...records); drain(); };
   const isHidden = element => [...element.attributes.keys()].some(name => name.startsWith('data-module-engine-overlay-'));
   return { context, doc, engine, problems, rescan, isHidden, prompts: context.BlockAdsPrompts,
-    notify, tick, drain, timers, delays, invalidate() { alive = false; } };
+    notify, tick, drain, timers, pending, delays, invalidate() { alive = false; } };
 }
 const inline = (element, property) => [element.style.getPropertyValue(property), element.style.getPropertyPriority(property)];
 const notification = doc => h(doc, 'div', { role: 'dialog', rect: { x: 400, y: 100, width: 420, height: 180 }, stylesheet: { position: 'fixed' } },
@@ -199,9 +200,28 @@ test('a mid-sized feed yields before finishing and never drops the last prompt',
   doc.body.append(popup);
   engine.setRules([prompts.notification]);
   assert.equal(timers.size, 1);
+  engine.flush();
+  assert.equal(timers.size, 1, 'theme removal preserves the unfinished batch');
   drain();
   assert.ok(isHidden(popup));
   assert.deepEqual(problems, []);
+});
+
+test('removing the theme consumes queued page changes without a stale prompt timer', () => {
+  const { doc, engine, prompts, pending, timers, notify, isHidden } = setup();
+  engine.setRules([prompts.notification]);
+  notify({ type: 'attributes', attributeName: 'class', target: doc.body });
+  assert.equal(timers.size, 1);
+  const popup = notification(doc);
+  doc.body.append(popup);
+  pending.push({ type: 'childList', target: doc.body, addedNodes: [popup], removedNodes: [] });
+  engine.flush();
+  assert.equal(timers.size, 0);
+  assert.equal(pending.length, 0);
+  assert.ok(isHidden(popup));
+  engine.clear();
+  engine.flush();
+  assert.equal(isHidden(popup), false, 'a paused shield stays paused');
 });
 
 test('transparent frame checks preserve authored locks, release retired frames and skip Normal', () => {

@@ -58,7 +58,7 @@ test('Firefox page reads release their ports on reply, trusted navigation, disco
   assert.equal(timers.size, 0);
 });
 
-function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering = false } = {}) {
+function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering = false, firefox = false } = {}) {
   const attributes = new Map(), nodes = [], listeners = {}, requests = [];
   const element = () => ({ id: '', ownerDocument:document, textContent: '', isConnected: false,
     append(text) { this.textContent += text; },
@@ -78,6 +78,17 @@ function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering 
   const shield = () => ({ setRules() {}, setEnabled() {}, clear() {} });
   const chrome = { runtime: { id: 'test', sendMessage: message => new Promise((resolve, reject) => requests.push({ message, resolve, reject })),
     onMessage: { addListener: listener => { listeners.message = listener; } } } };
+  if (firefox) {
+    chrome.runtime.getURL = () => 'moz-extension://fixture/';
+    chrome.runtime.connect = () => {
+      const request = {};
+      return {
+        onMessage: { addListener(fn) { request.resolve = fn; } }, onDisconnect: { addListener() {} },
+        postMessage(message) { request.message = message; requests.push(request); },
+        disconnect() { request.closed = true; }
+      };
+    };
+  }
   const context = vm.createContext({ chrome, document, location: { hostname: 'news.test' }, console: { warn() {}, error() {} },
     setTimeout, clearTimeout, BlockAdsProcedural: { create: shield }, BlockAdsReddit: { policiesFor: () => [] },
     BlockAdsButtons: { create: shield }, BlockAdsOverlays: { create: shield }, BlockAdsPrompts: { notification: {}, install: {} } });
@@ -88,8 +99,11 @@ function load({ readyState = 'loading', compatMode = 'CSS1Compat', prerendering 
     disconnect() { if (watching === this.callback) watching = null; }
   };
   context.window = context;
+  if (firefox) context.PageSwapEvent = class {};
   context.addEventListener = (type, listener) => { listeners['window-' + type] = listener; };
-  context.removeEventListener = () => {};
+  context.removeEventListener = (type, listener) => {
+    if (listeners['window-' + type] === listener) delete listeners['window-' + type];
+  };
   for (const file of ['src/shared/page-requests.js', 'src/blocking/cosmetic.js', 'src/blocking/content.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return {
@@ -133,6 +147,42 @@ test('sibling filters follow insertion, exceptions, pauses and page suspension',
   assert.ok(page.watcher());
   page.listeners['window-pagehide']({isTrusted:true});
   assert.equal(page.watcher(), null);
+});
+
+test('Firefox cancels pending reads, drops the idle hide listener and renews observers on a real restore', async () => {
+  const page = load({ firefox:true });
+  const show = page.listeners['window-pageshow'];
+  const rules = { genericSelectors:['#late ~ *'] };
+  await page.reply(rules);
+  assert.equal(page.listeners['window-pagehide'], undefined);
+  const previous = page.watcher();
+  assert.ok(previous);
+  page.listeners['window-pageswap']({ isTrusted:false });
+  show({ isTrusted:false, persisted:true });
+  assert.equal(page.watcher(), previous);
+  assert.equal(page.requests.length, 1);
+  await page.changed();
+  page.listeners['window-pagehide']({ isTrusted:true, persisted:true });
+  assert.ok(page.requests[1].closed);
+  show({ isTrusted:true, persisted:true });
+  assert.equal(page.watcher(), null);
+  await page.reply({ enabled:false }, 1);
+  assert.ok(page.style().includes('ins.adsbygoogle'), 'cancelled reply is ignored');
+  await page.reply(rules, 2);
+  assert.equal(page.listeners['window-pagehide'], undefined);
+  assert.notEqual(page.watcher(), previous);
+  page.insert('late');
+  assert.ok(page.style().includes('#late ~ *'));
+  await page.changed();
+  await page.reply({ genericSelectors:['#second ~ *'] });
+  assert.ok(page.watcher());
+  page.listeners['window-pageswap']({ isTrusted:true });
+  assert.equal(page.watcher(), null, 'real swaps clean up before pagehide');
+  await page.changed();
+  assert.equal(page.requests.length, 4, 'settings messages do not reactivate a suspended page');
+  show({ isTrusted:true, persisted:true });
+  await page.reply({ enabled:false });
+  assert.equal(page.style(), '');
 });
 
 test('quirks mode and selectors over the lookup budget retain native matching', async () => {

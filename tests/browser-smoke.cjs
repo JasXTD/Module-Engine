@@ -1450,12 +1450,23 @@ if (require.main === module) (async () => {
     process.exitCode = 1;
   } finally {
     if (browser) {
-      evidence.stderr = browser.stderr();
       try {
         evidence.cleanup = await browser.close();
         if (browser.launch) check(evidence.cleanup.closed, 'isolated browser process is closed after testing');
       } catch (error) {
         evidence.success = false; evidence.cleanupError = error.stack; process.exitCode = 1;
+      }
+      evidence.stderr = browser.stderr();
+      if (browserName === 'firefox') {
+        // Gecko reports interrupted content scripts as warnings, outside the
+        // uncaught-error feed. Include messages from closing the last tabs.
+        evidence.scriptTimeouts = evidence.stderr.split(/\r?\n/).filter(line =>
+          line.includes(`moz-extension://${browser.id}/`) && line.includes('Script terminated by timeout'));
+        if (evidence.scriptTimeouts.length) {
+          evidence.success = false;
+          evidence.error ||= `${evidence.scriptTimeouts.length} Firefox extension script timeouts: ${evidence.scriptTimeouts[0]}`;
+          process.exitCode = 1;
+        }
       }
     }
     await new Promise(resolve => server.close(resolve));

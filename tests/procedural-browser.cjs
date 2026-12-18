@@ -33,7 +33,7 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   })()`);
   await save(filters);
   await hidden('ba-match'); await hidden('ba-nested'); await hidden('ba-ancestor');
-  await evaluate("(window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})), true)");
+  await evaluate("(window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})), window.dispatchEvent(new Event('pageswap')), true)");
   check(await evaluate(`${display('ba-match')} === 'none'`), 'a synthetic page lifecycle event cannot disable advanced hiding');
   check(await evaluate(`${display('ba-neighbor')} !== 'none' && ${display('ba-deeper')} !== 'none'`),
     'procedures match split text, direct-child Unicode text and ancestors while preserving neighboring content');
@@ -246,5 +246,14 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await wait(`location.href === ${JSON.stringify(originalUrl)} && document.readyState === 'complete' && typeof window.frameDisplay === 'function'`);
   await hidden('normal');
   check(true, 'procedures activate again after real navigation');
+  if (browser.version?.browserName === 'firefox') {
+    // Closing a filtered tab is distinct from the navigation above. The
+    // browser suite also checks stderr for interruptions during this close.
+    const tab = await browser.open(nextUrl);
+    try {
+      await until(browser, `${display('normal')} === 'none'`, tab);
+    } finally { await browser.closePage(tab); }
+    check(await evaluate(`${display('normal')} === 'none'`), 'closing a tab with active filters preserves the original tab');
+  }
   await save(''); await visible('normal');
 };

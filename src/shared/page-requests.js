@@ -35,6 +35,7 @@
     });
   }
   globalThis.ModuleEnginePageRequests = Object.freeze({
+    cancelsOnPageHide: firefox,
     settings: message => send('ME_PAGE_SETTINGS', message),
     picker: message => send('ME_PICKER', message),
     rules: message => send('ME_RULES_READ', message)

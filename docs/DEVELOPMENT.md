@@ -149,6 +149,10 @@ Two browser modules run inside `node tests/browser-smoke.cjs <browser>`:
 
 Firefox can report a pending `runtime.sendMessage` reply after a frame unloads, before the caller can handle it. For theme and cosmetic settings, element picker requests and Rules refreshes, `src/shared/page-requests.js` opens a fresh [runtime.Port](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port) per Firefox request. It closes the port on reply, timeout or a browser-generated `pagehide`. A restored page reads its settings again. Chrome and Edge still use `runtime.sendMessage`.
 
+Firefox can interrupt even a short `pagehide` handler when closing a tab. Where Firefox supports [`pageswap`](https://developer.mozilla.org/en-US/docs/Web/API/Window/pageswap_event), the blocker restores its markers, overlays and media changes during that event before navigation. Older Firefox versions and Chromium use `pagehide`. A document restored with its parent resets any remaining observers before reading fresh settings. The website theme relies on the pending Firefox port for cancellation and schedules no rendering while disabled.
+
+The Firefox smoke test checks the browser process output for extension script timeout warnings through shutdown. These warnings can be absent from the uncaught-error feed.
+
 Each channel accepts just one request. The background checks the browser-supplied sender, restricts the picker to the top frame with its original session checks, and allows only the packaged Rules page to read settings and flags through the Rules channel.
 
 Run `node tests/userscripts-firefox.cjs firefox --lifecycle-only` to discard twelve frames while their settings are pending, navigate away from an open picker and close Rules during two refreshes. The test checks the Firefox extension console, confirms that a surviving frame receives both settings and blocks the local test ad, and verifies that the picker session ends. The regular headless userscript suite includes this check too.

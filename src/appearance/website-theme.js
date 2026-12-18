@@ -10,6 +10,9 @@
    not change in computed styles, and left alone. */
 (() => {
   'use strict';
+  // match_about_blank also reaches Firefox's transient new tab. Only an
+  // embedded or opener-owned blank document has a site to inherit from.
+  if (location.href === 'about:blank' && window === window.top && !window.opener) return;
   const root = document.documentElement;
   // XML, SVG and other non-HTML documents keep their own rendering.
   if (!(root instanceof HTMLHtmlElement) || globalThis.ModuleEngineWebsiteTheme) return;
@@ -135,9 +138,15 @@
   // Leaves no trace when the setting is off.
   function stop() {
     observer?.disconnect(); observer = null;
+    if (pending) cancelAnimationFrame(pending);
+    pending = 0;
     clearTimeout(timer); timer = 0; touched.clear(); overflow = false;
+    const removed = style?.isConnected;
     style?.remove(); style = null;
     root.removeAttribute(ATTRIBUTE);
+    // Removing the sheet can reposition fixed prompts. Reconcile that change
+    // now instead of leaving a throttled background-tab timer for teardown.
+    if (removed) globalThis.BlockAdsCosmeticShield?.themeRemoved();
   }
   function check() {
     pending = 0; touched.clear(); overflow = false; lastCheck = performance.now();
@@ -147,7 +156,7 @@
     // Keep checking while the page loads its own styles and theme scripts.
     if (document.readyState !== 'complete' && ++frames < 600) schedule();
   }
-  function schedule() { if (!pending) pending = requestAnimationFrame(check); }
+  function schedule() { if (value?.websites && !pending) pending = requestAnimationFrame(check); }
   // Pages switch their own themes on <html> or <body>, checked on the next
   // frame, or on a wrapper spanning the whole page, such as an app's root,
   // checked at most every RECHECK_MS. A page that removes the style or
@@ -209,7 +218,11 @@
   }
 
   systemDark.addEventListener('change', () => { if (value?.websites) { render(); schedule(); } });
-  addEventListener('pagehide', event => { if (event.isTrusted) generation++; });
+  // Firefox's short-lived request port already cancels a late reply. An idle
+  // tab needs no theme script running as its content process shuts down.
+  if (!ModuleEnginePageRequests.cancelsOnPageHide) {
+    addEventListener('pagehide', event => { if (event.isTrusted) generation++; });
+  }
   addEventListener('pageshow', event => { if (event.isTrusted && event.persisted) void read(); });
   api.runtime.onMessage.addListener((message, sender) => {
     if (sender.id === api.runtime.id && message?.type === 'PAGE_SETTINGS_CHANGED' && message.theme) receive(message.theme);
