@@ -21,23 +21,54 @@ const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const names = { chromium: `module-engine-${manifest.version}-chromium.zip`, firefox: `module-engine-${manifest.version}-firefox.zip` };
 const nextVersion = manifest.version.replace(/\d+$/, digits => String(Number(digits) + 1));
 
-let built = null;
-function buildOnce() {
-  if (built) return built;
+const builds = new Map();
+function buildOnce(listed = false) {
+  if (builds.has(listed)) return builds.get(listed);
   const out = temp('module-engine-package-');
-  run(script, 'build', '--out', out, '--firefox-update-url', UPDATE_URL);
-  built = { out, read: name => fs.readFileSync(path.join(out, name)) };
+  run(script, 'build', '--out', out, ...(listed ? [] : ['--firefox-update-url', UPDATE_URL]));
+  const built = { out, read: name => fs.readFileSync(path.join(out, name)) };
+  builds.set(listed, built);
   return built;
 }
 
-test('packages hold exactly the files the browser tests load, byte for byte except the manifest', () => {
+test('Firefox store archives fit the per-file parse limit and retain every signed and native rule', () => {
+  const entries = packaging.unzip(buildOnce(true).read(names.firefox));
+  const oversized = [...entries].filter(([, read]) => read().length > 5_000_000).map(([name]) => name);
+  assert.deepEqual(oversized, [], 'Mozilla checks uncompressed files, independently of ZIP size');
+  const resources = JSON.parse(entries.get('manifest.json')()).declarative_net_request.rule_resources;
+  const parts = resources.filter(r => /^community_ruleset(?:_\d+)?$/.test(r.id));
+  assert.ok(parts.length >= 2);
+  assert.equal(entries.has('rules/community.json'), false);
+  const source = parts.flatMap((_, i) => JSON.parse(entries.get(`rules/community-part-${i + 1}.json`)()));
+  const bytes = Buffer.from('[\n' + source.map(r => JSON.stringify(r)).join(',\n') + '\n]\n');
+  assert.equal(sha(bytes), require('../rules/ad-list-update.json').payload.files['community.json']);
+  require('../src/blocking/network.js');
+  BlockAdsNetwork.protectExceptions(source, require('../rules/reviewed-domains.json'), require('../rules/site-ad-hosts-info.json'));
+  const expected = BlockAdsNetwork.firefoxStatic(source).rules;
+  const actual = parts.flatMap((part, i) => {
+    const rules = JSON.parse(entries.get(part.path)());
+    assert.equal(part.enabled, false);
+    assert.ok(rules.length && rules.every(rule => (rule.id - 1) % parts.length === i));
+    return rules;
+  });
+  const byId = (a, b) => a.id - b.id;
+  assert.deepEqual(actual.sort(byId), expected.sort(byId));
+});
+
+test('Firefox packaging rejects any remaining oversized file before writing an upload', () => {
+  const tooLarge = { ...manifest, description: 'x'.repeat(5_000_000) };
+  assert.throws(() => packaging.entriesFor('firefox', tooLarge), /exceed 5 MB: manifest\.json/);
+});
+
+test('packages hold exactly the shared files and derived browser resources', () => {
   const { read } = buildOnce();
   for (const target of ['chromium', 'firefox']) {
     const entries = packaging.unzip(read(names[target]));
     const derived = packaging.nativeResources(target, structuredClone(manifest), file => fs.readFileSync(path.join(root, file)));
-    assert.deepEqual([...entries.keys()].sort(), [...files, ...derived.map(entry => entry.name)].sort(), target);
+    const inputs = files.filter(file => target !== 'firefox' || file !== 'rules/community.json');
+    assert.deepEqual([...entries.keys()].sort(), [...inputs, ...derived.map(entry => entry.name)].sort(), target);
     for (const entry of derived) assert.ok(entries.get(entry.name)().equals(entry.data));
-    for (const file of files) if (file !== 'manifest.json') assert.ok(entries.get(file)().equals(fs.readFileSync(path.join(root, file))), `${target}: ${file}`);
+    for (const file of inputs) if (file !== 'manifest.json') assert.ok(entries.get(file)().equals(fs.readFileSync(path.join(root, file))), `${target}: ${file}`);
   }
 });
 
@@ -94,10 +125,15 @@ test('both browser manifests activate protected exceptions and retain the signed
   for (const target of ['chromium', 'firefox']) {
     const entries = packaging.unzip(read(names[target]));
     const resources = JSON.parse(entries.get('manifest.json')()).declarative_net_request.rule_resources;
-    const rules = JSON.parse(entries.get(resources.find(item => item.id === 'community_ruleset').path)());
+    const parts = resources.filter(item => /^community_ruleset(?:_\d+)?$/.test(item.id));
+    const rules = parts.flatMap(item => JSON.parse(entries.get(item.path)()));
     const byId = new Map(rules.map(rule => [rule.id, rule]));
     assert.equal(byId.size, rules.length);
-    assert.equal(sha(entries.get('rules/community.json')()), require('../rules/ad-list-update.json').payload.files['community.json']);
+    const signed = target === 'firefox'
+      ? parts.map((_, i) => entries.get(`rules/community-part-${i + 1}.json`)().toString().slice(2, -3)).join(',\n')
+      : null;
+    const baseline = signed === null ? entries.get('rules/community.json')() : Buffer.from('[\n' + signed + '\n]\n');
+    assert.equal(sha(baseline), require('../rules/ad-list-update.json').payload.files['community.json']);
     for (const { id } of exceptions) {
       const excluded = new Set(byId.get(id).condition.excludedRequestDomains);
       for (const { domain } of [...reviewed, ...sites]) {
@@ -120,9 +156,7 @@ test('archives are reproducible and SHA256SUMS lists them', () => {
 });
 
 test('the default Firefox upload uses AMO updates and declares optional MCP data sharing', () => {
-  const out = temp('module-engine-listed-');
-  run(script, 'build', '--out', out);
-  const entries = packaging.unzip(fs.readFileSync(path.join(out, names.firefox)));
+  const entries = packaging.unzip(buildOnce(true).read(names.firefox));
   const gecko = JSON.parse(entries.get('manifest.json')()).browser_specific_settings.gecko;
   assert.equal(gecko.update_url, undefined);
   assert.equal(gecko.strict_min_version, '142.0');

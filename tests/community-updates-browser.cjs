@@ -10,18 +10,15 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const browserName = (process.argv[2] || 'chrome').toLowerCase();
-const { chromium, firefox, prepareNativeRules } = require('./browser-smoke.cjs');
-const { files: extensionFiles } = require('../scripts/extension-files.cjs');
+const { chromium, firefox, prepareNativeExtension } = require('./browser-smoke.cjs');
 const fixture = require('./community-update-fixture.cjs');
-const root = path.resolve(__dirname, '..');
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const NEWER = fixture.easyListVersion(1);
 
 (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-list-updates-${browserName}-`));
   const extension = path.join(temporary, 'extension');
-  for (const file of extensionFiles) await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
-  await prepareNativeRules(extension, browserName);
+  await prepareNativeExtension(extension, browserName);
   const key = require('./threat-update-fixture.cjs').keyPair();
   const easylist = fixture.upstream('easylist', { version: NEWER }) + '\n127.0.0.1##.fresh-ad-slot\n127.0.0.1#@#.ADBAR\n';
   let served = fixture.feed(key, { texts: { easylist } });
@@ -84,7 +81,12 @@ const NEWER = fixture.easyListVersion(1);
     const state = () => send({ type: 'GET_STATE' });
     const match = url => browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type: 'script', initiator: 'https://fixture.example' })})`);
     const matched = async url => (await match(url)).matchedRules.map(rule => `${rule.rulesetId}:${rule.ruleId}`);
-    const disabled = async () => [...await browser.evaluate("api.declarativeNetRequest.getDisabledRuleIds({ rulesetId: 'community_ruleset' })")].sort((a, b) => a - b);
+    const communityIds = (await browser.evaluate('api.runtime.getManifest().declarative_net_request.rule_resources.map(r => r.id)'))
+      .filter(id => /^community_ruleset(?:_\d+)?$/.test(id));
+    const communityMatch = match => communityIds.includes(match.split(':')[0]);
+    const matchesRule = (matches, id) => matches.some(match => communityMatch(match) && match.endsWith(':' + id));
+    const disabled = async () => (await Promise.all(communityIds.map(id =>
+      browser.evaluate(`api.declarativeNetRequest.getDisabledRuleIds({ rulesetId: ${JSON.stringify(id)} })`)))).flat().sort((a, b) => a - b);
     const listIds = async () => (await browser.evaluate('api.declarativeNetRequest.getDynamicRules()')).filter(rule => rule.id > 1000000).map(rule => rule.id);
 
     const openPage = await browser.open(origin + '/before-update');
@@ -98,7 +100,7 @@ const NEWER = fixture.easyListVersion(1);
       const groups = await Promise.all(paths.map(matched));
       const ordinary = await matched('https://amazonaws.com/ordinary');
       evidence.groupedPathMatches = { groups, ordinary };
-      const row = groups[0].find(id => id.startsWith('community_ruleset:') && !ordinary.includes(id) && groups.every(group => group.includes(id)));
+      const row = groups[0].find(id => communityMatch(id) && !ordinary.includes(id) && groups.every(group => group.includes(id)));
       check(row, 'two paths and both DNS spellings share a native rule before the update');
       const id = Number(row.split(':')[1]);
       switchedOff.push(id);
@@ -114,21 +116,22 @@ const NEWER = fixture.easyListVersion(1);
     evidence.switchedOff = await disabled();
     check(JSON.stringify(evidence.switchedOff) === JSON.stringify(switchedOff), 'the browser switched off exactly the bundled rules the new list dropped');
     check(JSON.stringify((await listIds()).sort((a, b) => a - b)) === JSON.stringify(added), 'the browser holds the added rules in their own ID range');
-    check((await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).includes('community_ruleset'), 'the bundled community ruleset stays on');
+    const enabled = await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()');
+    check(communityIds.includes('community_ruleset') && communityIds.every(id => enabled.includes(id)), 'every bundled community ruleset stays on');
     const neighbour = fixture.bundledRules[0].condition.requestDomains.find(host => host !== fixture.REMOVED_HOST), elsewhere = fixture.bundledRules[1].condition.requestDomains[0];
     check((await matched(`https://${fixture.ADDED_HOST}/ad.js`)).includes('_dynamic:1000002'), 'a domain added upstream is blocked');
     if (browserName === 'firefox') {
       const groups = await Promise.all(paths.map(matched));
       check(groups.every((matches, i) => matches.includes('_dynamic:' + added.at(-1)) === (i >= 2) &&
-        !matches.includes('community_ruleset:' + switchedOff.at(-1))), 'both spellings of the removed path disappear and its neighbor stays blocked');
+        !matchesRule(matches, switchedOff.at(-1))), 'both spellings of the removed path disappear and its neighbor stays blocked');
       check((await matched(`https://${fixture.ADDED_HOST}./ad.js`)).includes('_dynamic:1000002'), 'a signed addition also blocks the dotted hostname');
-      check(!(await matched(`https://${fixture.REMOVED_HOST}./ad.js`)).some(id => id.startsWith('community_ruleset:') || id.startsWith('_dynamic:100000')),
+      check(!(await matched(`https://${fixture.REMOVED_HOST}./ad.js`)).some(id => communityMatch(id) || id.startsWith('_dynamic:100000')),
         'the removed dotted hostname is no longer blocked');
     }
-    check(!(await matched(`https://${fixture.REMOVED_HOST}/ad.js`)).some(rule => rule.startsWith('community_ruleset:') || rule.startsWith('_dynamic:100000')), 'a domain removed upstream is no longer blocked by the lists');
+    check(!(await matched(`https://${fixture.REMOVED_HOST}/ad.js`)).some(rule => communityMatch(rule) || rule.startsWith('_dynamic:100000')), 'a domain removed upstream is no longer blocked by the lists');
     check((await matched(`https://${neighbour}/ad.js`)).includes('_dynamic:1000001'), 'the rest of its bundled chunk stays blocked through the re-added rule');
-    check((await matched(`https://${elsewhere}/ad.js`)).includes('community_ruleset:2'), 'untouched bundled rules still block');
-    check(!(await matched(`https://pattern.example/x${fixture.removedSingle.condition.urlFilter}1`)).includes(`community_ruleset:${fixture.removedSingle.id}`), 'a pattern removed upstream no longer matches');
+    check(matchesRule(await matched(`https://${elsewhere}/ad.js`), 2), 'untouched bundled rules still block');
+    check(!matchesRule(await matched(`https://pattern.example/x${fixture.removedSingle.condition.urlFilter}1`), fixture.removedSingle.id), 'a pattern removed upstream no longer matches');
     check((await matched(`https://pattern.example/x${fixture.ADDED_PATTERN}gif`)).includes('_dynamic:1000003'), 'a pattern added upstream matches');
 
     const page = await browser.open(origin + '/page');

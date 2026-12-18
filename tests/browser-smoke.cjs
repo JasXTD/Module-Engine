@@ -560,33 +560,32 @@ function userScriptsToggle(browser) {
   return '(' + locate.toString() + ')(' + (browser === 'edge') + ')';
 }
 
-async function prepareNativeRules(extension, target) {
-  const file = path.join(extension, 'manifest.json');
-  const manifest = JSON.parse(await fs.readFile(file));
-  const extra = require('../scripts/package-extension.cjs').nativeResources(target, manifest,
-    name => require('node:fs').readFileSync(path.join(extension, name)));
-  for (const { name, data } of extra) await fs.writeFile(path.join(extension, name), data);
-  await fs.writeFile(file, JSON.stringify(manifest));
+async function prepareNativeExtension(extension, target) {
+  const entries = require('../scripts/package-extension.cjs').entriesFor(target === 'firefox' ? 'firefox' : 'chromium-unpacked');
+  for (const { name, data } of entries) {
+    const file = path.join(extension, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, data, { flag: 'wx' });
+  }
+  return entries.map(entry => entry.name);
 }
 
-module.exports = { chromium, firefox, navigationContextError, userScriptsToggle, prepareNativeRules };
+module.exports = { chromium, firefox, navigationContextError, userScriptsToggle, prepareNativeExtension };
 
 if (require.main === module) (async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `blockads-verify-${browserName}-`));
   const extension = path.join(temporary, 'extension');
+  let packagedFiles = extensionFiles;
   if (browserName === 'firefox') {
-    await fs.mkdir(extension);
-    for (const file of extensionFiles) {
-      await fs.cp(path.join(root, file), path.join(extension, file), { recursive: true });
-    }
-    await prepareNativeRules(extension, 'firefox');
+    packagedFiles = await prepareNativeExtension(extension, 'firefox');
   } else {
     // Exercise the same manifest a developer loads, including rule feedback.
     execFileSync(process.execPath, [path.join(root, 'scripts/package-extension.cjs'), 'unpacked', '--out', extension]);
   }
   const sourceHashes = {};
   const manifest = JSON.parse(await fs.readFile(path.join(extension, 'manifest.json')));
-  for (const file of new Set([...extensionFiles, ...manifest.declarative_net_request.rule_resources.map(rule => rule.path)])) {
+  const communityIds = manifest.declarative_net_request.rule_resources.map(rule => rule.id).filter(id => /^community_ruleset(?:_\d+)?$/.test(id));
+  for (const file of new Set([...packagedFiles, ...manifest.declarative_net_request.rule_resources.map(rule => rule.path)])) {
     sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
   }
   const strictGuardOnly = process.argv.includes('--strict-guard-only');
@@ -731,7 +730,7 @@ if (require.main === module) (async () => {
       results.neighbor = (await match('https://amazonaws.com./ordinary')).matchedRules;
       evidence.dns = results;
       check(results.before.loaded && results.before.received && !results.block.loaded && !results.block.received, 'Firefox blocks the root-dot loopback request before it reaches the server');
-      check(results.path.some(rule => rule.rulesetId === 'community_ruleset' && rule.ruleId > 500000 &&
+      check(results.path.some(rule => communityIds.includes(rule.rulesetId) && rule.ruleId > 500000 &&
         results.normalPath.some(normal => normal.rulesetId === rule.rulesetId && normal.ruleId === rule.ruleId)) &&
         !results.neighbor.some(rule => results.path.some(other => other.rulesetId === rule.rulesetId && other.ruleId === rule.ruleId && rule.ruleId > 500000)),
         'Firefox dotted path groups preserve the path boundary');
@@ -844,8 +843,9 @@ if (require.main === module) (async () => {
       Object.keys(rule.condition).length === 1);
     check(Boolean(plainRule), 'community snapshot contains plain domain-list rules');
     const communityHost = plainRule.condition.requestDomains[0];
-    const communityHit = async () => (await match(`https://${communityHost}/fixture.js`)).matchedRules.some(rule => rule.rulesetId === 'community_ruleset');
-    check((await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).includes('community_ruleset'), 'community ruleset is enabled by default');
+    const communityHit = async () => (await match(`https://${communityHost}/fixture.js`)).matchedRules.some(rule => communityIds.includes(rule.rulesetId));
+    const enabledIds = await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()');
+    check(communityIds.includes('community_ruleset') && communityIds.every(id => enabledIds.includes(id)), 'every community ruleset is enabled by default');
     check(await communityHit(), 'community list domain is blocked');
     // Exercise a host from the packaged Badware list in the native rules
     // engine. testMatchOutcome is a dry run and sends no traffic to the host.
@@ -853,7 +853,7 @@ if (require.main === module) (async () => {
     const host = /^\|\|([a-z0-9.-]+\.[a-z]+)\^\$all$/m.exec(badware)?.[1];
     check(Boolean(host), 'Badware snapshot includes host-scoped all rules');
     const badwareHit = async type => (await match('https://' + host + '/fixture', type)).matchedRules
-      .some(rule => rule.rulesetId === 'community_ruleset' && communityRules[rule.ruleId-1].action.type === 'block');
+      .some(rule => communityIds.includes(rule.rulesetId) && communityRules[rule.ruleId-1].action.type === 'block');
     check(await badwareHit('main_frame') && await badwareHit('script'), 'Badware blocks the listed navigation and script');
     await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: false } } });
     check(!await badwareHit('main_frame'), 'Badware follows the community switch independently of Reported Threats');

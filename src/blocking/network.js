@@ -245,5 +245,8 @@
     flush();
     return { rules: output, disable: [...disable] };
   }
-  globalThis.BlockAdsNetwork = Object.freeze({parse, summary, protectExceptions, dnsNames, firefoxRules, firefoxStatic, DNS_OFFSET, setDynamic, labels, LIMITS, TYPES, PRIORITY});
+  // Firefox package builds and later signed updates must route the same native
+  // ID to the same ruleset, including grouped and dotted-host replacements.
+  const communityPart = (id, count) => (id - 1) % count;
+  globalThis.BlockAdsNetwork = Object.freeze({parse, summary, protectExceptions, dnsNames, firefoxRules, firefoxStatic, communityPart, DNS_OFFSET, setDynamic, labels, LIMITS, TYPES, PRIORITY});
 })();

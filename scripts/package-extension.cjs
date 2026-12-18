@@ -157,25 +157,81 @@ function manifestFor(target, manifest, firefoxUpdateUrl) {
   return copy;
 }
 
-// Keep the original signed inputs byte-for-byte for feed verification and
-// computing deltas. Firefox DNR reads its own derived files at install time.
+// AMO inspects uncompressed files. Use the smaller decimal interpretation of 5 MB.
+const FIREFOX_FILE_LIMIT = 5_000_000;
+
+// The signed input is one rule per line. Cut only between rules so concatenating
+// the arrays restores the exact original order, including Firefox regex groups.
+// The native rules instead use the ID to route later per-rule enable/disable calls.
+function firefoxCommunity(resource, source, rules) {
+  const text = source.toString('utf8');
+  for (let count = 2; count <= 8; count++) {
+    const groups = Array.from({ length: count }, () => []);
+    for (const rule of rules) groups[BlockAdsNetwork.communityPart(rule.id, count)].push(rule);
+    const entries = [], resources = [];
+    let start = 0;
+    for (let i = 0; i < count; i++) {
+      const last = i === count - 1;
+      const end = last ? text.length : text.indexOf(',\n', Math.floor(text.length * (i + 1) / count));
+      if (end <= start || !groups[i].length) throw new Error('Cannot partition Firefox community rules.');
+      const part = (i ? '[\n' : '') + text.slice(start, end) + (last ? '' : '\n]\n');
+      const id = i ? resource.id + '_' + (i + 1) : resource.id;
+      const file = `rules/firefox-community-${i + 1}.json`;
+      resources.push({ ...resource, id, path: file });
+      entries.push({ name: file, data: Buffer.from(JSON.stringify(groups[i])) },
+        { name: `rules/community-part-${i + 1}.json`, data: Buffer.from(part) });
+      start = end + 2;
+    }
+    if (entries.every(entry => entry.data.length <= FIREFOX_FILE_LIMIT)) return { entries, resources };
+  }
+  throw new Error('Firefox community rules exceed the per-file size budget.');
+}
+
+// Keep the original signed inputs for feed verification and computing deltas.
+// Firefox DNR reads its own derived files at install time.
 function nativeResources(target, manifest, read) {
   require('../src/blocking/network.js');
   const entries = [];
   const firefox = target === 'firefox';
   let total = 0;
-  for (const resource of manifest.declarative_net_request.rule_resources) {
+  const resources = manifest.declarative_net_request.rule_resources;
+  for (const resource of [...resources]) {
     if (!['rules/ads.json', 'rules/community.json', 'rules/trackers.json'].includes(resource.path)) continue;
     if (!firefox && resource.id !== 'community_ruleset') continue;
-    const rules = JSON.parse(read(resource.path));
+    const source = read(resource.path);
+    const rules = JSON.parse(source);
     const hardened = resource.id === 'community_ruleset' && BlockAdsNetwork.protectExceptions(rules,
       JSON.parse(read('rules/reviewed-domains.json')), JSON.parse(read('rules/site-ad-hosts-info.json')));
     if (!firefox && !hardened) continue;
     const expanded = firefox ? BlockAdsNetwork.firefoxStatic(rules).rules : rules;
     total += expanded.length;
     if (total > 29000) throw new Error('Static rule budget exceeded for ' + resource.path);
+    if (firefox && resource.id === 'community_ruleset') {
+      const split = firefoxCommunity(resource, source, expanded);
+      resources.splice(resources.indexOf(resource), 1, ...split.resources);
+      entries.push(...split.entries);
+      continue;
+    }
     resource.path = resource.path.replace('rules/', firefox ? 'rules/firefox-' : 'rules/guarded-');
     entries.push({ name: resource.path, data: Buffer.from(JSON.stringify(expanded)) });
+  }
+  return entries;
+}
+
+function entriesFor(target, manifest = readManifest(), updateUrl) {
+  // Check each listed input and its parents for links on every build.
+  delete require.cache[require.resolve('./extension-files.cjs')];
+  const { files } = require('./extension-files.cjs');
+  if (!files.includes('manifest.json')) throw new Error('The inventory has no manifest.json.');
+  const targetManifest = manifestFor(target, manifest, updateUrl);
+  const extra = nativeResources(target, targetManifest, file => fs.readFileSync(path.join(root, file)));
+  const inputs = target === 'firefox' ? files.filter(file => file !== 'rules/community.json') : files;
+  const entries = inputs.map(file => ({ name: file, data: file === 'manifest.json'
+    ? Buffer.from(JSON.stringify(targetManifest, null, 2) + '\n') : fs.readFileSync(path.join(root, file)) })).concat(extra);
+  checkReferences(targetManifest, entries.map(entry => entry.name));
+  if (target === 'firefox') {
+    const oversized = entries.filter(entry => entry.data.length > FIREFOX_FILE_LIMIT);
+    if (oversized.length) throw new Error('Firefox files exceed 5 MB: ' + oversized.map(entry => entry.name).join(', '));
   }
   return entries;
 }
@@ -185,20 +241,9 @@ function build(args, unpacked) {
   const manifest = readManifest();
   versionParts(manifest.version);
   const out = path.resolve(option(args, '--out') || path.join(root, 'dist', unpacked ? `v${manifest.version}/chrome-unpacked` : ''));
-  // Check each listed input and its parents for links on every build.
-  delete require.cache[require.resolve('./extension-files.cjs')];
-  const { files } = require('./extension-files.cjs');
-  if (!files.includes('manifest.json')) throw new Error('The inventory has no manifest.json.');
-  function entriesFor(target) {
-    const targetManifest = manifestFor(target, manifest, updateUrl);
-    const extra = nativeResources(target, targetManifest, file => fs.readFileSync(path.join(root, file)));
-    checkReferences(targetManifest, [...files, ...extra.map(entry => entry.name)]);
-    return files.map(file => ({ name: file, data: file === 'manifest.json'
-      ? Buffer.from(JSON.stringify(targetManifest, null, 2) + '\n') : fs.readFileSync(path.join(root, file)) })).concat(extra);
-  }
   if (unpacked) {
     if (updateUrl) throw new Error('--firefox-update-url cannot be used with unpacked Chromium.');
-    const entries = entriesFor('chromium-unpacked');
+    const entries = entriesFor('chromium-unpacked', manifest);
     if (!fs.mkdirSync(out, { recursive: true })) throw new Error(`${out} already exists. Choose a new folder with --out.`);
     for (const { name, data } of entries) {
       const file = path.join(out, name);
@@ -210,7 +255,7 @@ function build(args, unpacked) {
   }
   const results = [];
   for (const target of ['chromium', 'firefox']) {
-    const entries = entriesFor(target);
+    const entries = entriesFor(target, manifest, updateUrl);
     const name = `module-engine-${manifest.version}-${target}.zip`, archive = zip(entries);
     results.push({ name, archive, sha256: crypto.createHash('sha256').update(archive).digest('hex'), files: entries.length });
   }
@@ -265,7 +310,7 @@ function firefoxUpdate(args) {
   return entry;
 }
 
-module.exports = { zip, unzip, crc32, compareVersions, manifestFor, checkReferences, nativeResources };
+module.exports = { zip, unzip, crc32, compareVersions, manifestFor, checkReferences, nativeResources, entriesFor };
 
 if (require.main === module) {
   try {

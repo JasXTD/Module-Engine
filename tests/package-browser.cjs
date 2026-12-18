@@ -106,7 +106,8 @@ async function verifyStoreLog(browser, send, until, check, temporary) {
   const manifest = JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8'));
   const target = browserName === 'firefox' ? 'firefox' : 'chromium';
   const archive = path.join(dist, `module-engine-${manifest.version}-${target}.zip`);
-  for (const [name, read] of unzip(await fs.readFile(archive))) {
+  const entries = unzip(await fs.readFile(archive));
+  for (const [name, read] of entries) {
     await fs.mkdir(path.dirname(path.join(extension, name)), { recursive: true });
     await fs.writeFile(path.join(extension, name), read());
   }
@@ -157,7 +158,30 @@ async function verifyStoreLog(browser, send, until, check, temporary) {
     const state = await send({ type: 'GET_STATE' });
     check(state.ok && !state.error, 'the packaged background verifies its protection state');
     const enabled = (await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).sort();
-    check(JSON.stringify(enabled) === JSON.stringify(['ads_ruleset', 'community_ruleset', 'trackers_ruleset']), 'a new profile enables the ad, tracker and community rulesets, with Reported Threats off');
+    const community = installed.declarative_net_request.rule_resources.filter(item => /^community_ruleset(?:_\d+)?$/.test(item.id));
+    const expected = ['ads_ruleset', 'trackers_ruleset', ...community.map(item => item.id)].sort();
+    check(community[0]?.id === 'community_ruleset' && JSON.stringify(enabled) === JSON.stringify(expected), 'a new profile enables ads, trackers and all community rulesets, with Reported Threats off');
+    if (target === 'firefox') {
+      check(community.length >= 2, 'the listed Firefox build uses split community rules');
+      // Firefox reports absolute moz-extension: URLs in the installed manifest.
+      const packaged = JSON.parse(entries.get('manifest.json')()).declarative_net_request.rule_resources;
+      const probes = community.map(({ id }) => {
+        const rules = JSON.parse(entries.get(packaged.find(item => item.id === id).path)());
+        const rule = rules.find(r => r.action.type === 'block' && r.condition.requestDomains && Object.keys(r.condition).length === 1);
+        const url = 'https://' + rule.condition.requestDomains[0] + '/fixture.js';
+        return async () => {
+          const result = await browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url, type:'script', initiator:'https://fixture.example' })})`);
+          return result.matchedRules.some(match => match.rulesetId === id && match.ruleId === rule.id);
+        };
+      });
+      for (const value of [false, true]) {
+        const result = await send({ type: 'UPDATE_SETTINGS', patch: { rulesets: { community_ruleset: value } } });
+        const active = (await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()')).sort();
+        assert.deepEqual(active, value ? expected : ['ads_ruleset', 'trackers_ruleset']);
+        const matches = await Promise.all(probes.map(probe => probe()));
+        check(result.ok && matches.every(hit => hit === value), 'community switch controls a real block in every Firefox part: ' + value);
+      }
+    }
     const match = await browser.evaluate(`api.declarativeNetRequest.testMatchOutcome(${JSON.stringify({ url: 'https://doubleclick.net/test.js', type: 'script', initiator: 'https://fixture.example' })})`);
     check(match.matchedRules.length > 0, 'packaged rules block a bundled ad host');
     if (target === 'chromium') await verifyStoreLog(browser, send, until, check, temporary);

@@ -460,6 +460,8 @@ The extension reads the small manifest once per browser launch or reload and on 
 
 Keep the signed JSON files intact. Packaging derives the browser's active rules from them and adds protected-domain exclusions to older wildcard exceptions. On Firefox it also expands DNS host fields and combines simple literal block paths into bounded groups covering both hostname spellings. If an update drops a group member, the extension disables the native group and restores its surviving paths as a dynamic rule. The Rules page counts changes to source rules. Native rule IDs and counts can differ.
 
+Firefox packaging splits the signed community input into ordered JSON arrays and the native rules into separate static rulesets. Both sets of files must fit the Mozilla Add-ons per-file limit. The extension reads the ordered input only when it needs the original rules for an update. Native rule IDs determine which ruleset receives each change. All parts share the Community lists switch. A failed update restores the previous disabled IDs for each part.
+
 Use the generated packages for browser checks. The project-root manifest skips this step. In the Rules page, the age warning uses the oldest source capture date authenticated by the signed list hashes. Missing or future dates also trigger a warning. No extra poll runs.
 
 Run `python -I -B tests/check-ad-lists.test.py` for the publisher-to-signature fixtures and `node tests/community-updates-browser.cjs chrome|edge|firefox` for the loopback browser checks.

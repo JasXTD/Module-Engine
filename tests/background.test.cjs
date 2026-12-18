@@ -40,7 +40,7 @@ function harness(initial = {}, limit = 5000, now = '2026-10-18T04:00:00Z', sessi
       async update(id, patch) { await tick(); Object.assign(state.tabs[id], patch); return clone(state.tabs[id]); },
       async remove(id) { await fault('tabRemove'); state.removedTabs.push(id); delete state.tabs[id]; listeners.tabRemoved?.(id); }
     },
-    runtime: { id: 'test', getURL: value => `chrome-extension://test/${value}`, getManifest: () => manifest,
+    runtime: { id: 'test', getURL: value => `chrome-extension://test/${value}`, getManifest: () => options.manifest || manifest,
       onInstalled: event('installed'), onStartup: event('startup'), onMessage: event('message') },
     alarms: {
       onAlarm: event('alarm'),
@@ -1305,6 +1305,40 @@ test('cosmetic state respects a cross-origin top-page exception using browser se
   assert.deepEqual(await h.send({ type: 'GET_COSMETIC_STATE' }, other), { ok: true, enabled: true, ads: false, siteSelectors: [], genericSelectors: [], exceptions: [], procedural: true, proceduralRules: [], disableAll: false, disableGeneric: false, flag: true, notificationPrompts: true, installPrompts: true, deceptiveButtons: true, ...sheets });
   assert.equal((await h.send({ type: 'GET_COSMETIC_STATE' }, { ...frame, id: 'external' })).ok, false);
   assert.equal((await h.send({ type: 'UPDATE_SETTINGS', patch: { enabled: false } }, frame)).ok, false);
+});
+
+test('Firefox treats split community resources as one setting and rolls back a partial static update', async () => {
+  const packaged = clone(manifest);
+  packaged.declarative_net_request.rule_resources.push({ id:'community_ruleset_2', enabled:false, path:'rules/firefox-community-2.json' });
+  const h = harness({}, 5000, undefined, {}, { firefox:true, manifest:packaged });
+  await h.ready;
+  const settings = value => h.send({ type:'UPDATE_SETTINGS', patch:{rulesets:{community_ruleset:value}} });
+  const parts = ['community_ruleset', 'community_ruleset_2'];
+  assert.ok(parts.every(id => h.state.enabled.includes(id)));
+  assert.deepEqual(Object.keys(h.state.storage.rulesets).sort(), [...ids].sort());
+  assert.equal((await h.send({type:'UPDATE_SETTINGS', patch:{rulesets:{community_ruleset_2:false}}})).ok, false);
+
+  // A matching rule number in another part is not a substitute for restoring
+  // the disabled IDs of the exact ruleset that accepted the first write.
+  const initial = { community_ruleset:[1], community_ruleset_2:[2] };
+  h.state.disabledRules = clone(initial);
+  const dnr = h.api.declarativeNetRequest, update = dnr.updateStaticRules, writes = [];
+  dnr.updateStaticRules = async options => {
+    writes.push(options.rulesetId);
+    if (writes.length === 2) throw new Error('second part refused');
+    return update(options);
+  };
+  const failed = await settings(false);
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /second part refused/);
+  assert.deepEqual(writes, [...parts, parts[0]]);
+  assert.deepEqual(h.state.disabledRules, initial);
+  assert.ok(parts.every(id => h.state.enabled.includes(id)));
+  assert.equal(h.state.storage.rulesets.community_ruleset, true);
+  assert.ok((await settings(false)).ok);
+  assert.ok(parts.every(id => !h.state.enabled.includes(id)));
+  assert.ok((await settings(true)).ok);
+  assert.ok(parts.every(id => h.state.enabled.includes(id)));
 });
 
 test('upgrading to the reviewed catalog retires the old malware toggle and preserves valid preferences', async () => {

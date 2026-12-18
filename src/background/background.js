@@ -142,6 +142,12 @@ let operationQueue = Promise.resolve();
 const LOG_KEY = "activityLog";
 const LOG_LIMIT = 1000;
 const isFirefox = typeof api.runtime.getBrowserInfo === "function";
+// The Firefox store package splits Community lists into several native
+// rulesets. Settings, backups and the activity log still use one layer.
+const COMMUNITY_RULESETS = isFirefox ? api.runtime.getManifest().declarative_net_request.rule_resources
+  .map(resource => resource.id).filter(id => /^community_ruleset(?:_\d+)?$/.test(id)) : ["community_ruleset"];
+const NATIVE_RULESETS = RULESET_IDS.flatMap(id => id === "community_ruleset" ? COMMUNITY_RULESETS : [id]);
+const layerId = id => COMMUNITY_RULESETS.includes(id) ? "community_ruleset" : id;
 const tabRuleLogging = !isFirefox && !api.declarativeNetRequest.onRuleMatchedDebug &&
   typeof api.declarativeNetRequest.getMatchedRules === "function";
 const clientLogging = tabRuleLogging && networkLog.available;
@@ -430,6 +436,11 @@ function loadBundledCommunityInfo() {
 }
 
 async function readBundledAdFile(name) {
+  if (name === "community.json" && COMMUNITY_RULESETS.length > 1) {
+    const parts = await Promise.all(COMMUNITY_RULESETS.map((_, i) => readBundledAdFile(`community-part-${i + 1}.json`)));
+    if (!parts.every(Array.isArray)) throw new Error("Invalid packaged community rules.");
+    return parts.flat();
+  }
   const response = await fetch(api.runtime.getURL("rules/" + name));
   if (!response.ok) throw new Error("Could not read packaged " + name + ".");
   return response.json();
@@ -850,7 +861,7 @@ async function matchedBlockLayer(rule) {
     }
   }
   const resource = api.runtime.getManifest().declarative_net_request.rule_resources.find(item => item.id === rule.rulesetId);
-  return resource && (await readPackagedPopupRules(resource)).blockIds.has(rule.ruleId) ? LAYER_NAMES[resource.id] || resource.id : null;
+  return resource && (await readPackagedPopupRules(resource)).blockIds.has(rule.ruleId) ? LAYER_NAMES[layerId(resource.id)] || resource.id : null;
 }
 
 // A toolbar invocation grants activeTab for one tab. Unlike debug events,
@@ -1811,6 +1822,12 @@ function canonicalText(value) {
 }
 const same = (a, b) => canonicalText(a) === canonicalText(b);
 
+function disabledByRuleset(ids) {
+  const parts = Object.fromEntries(COMMUNITY_RULESETS.map(id => [id, []]));
+  for (const id of ids) parts[COMMUNITY_RULESETS[BlockAdsNetwork.communityPart(id, COMMUNITY_RULESETS.length)]].push(id);
+  return parts;
+}
+
 async function readRules() {
   const dynamic = await api.declarativeNetRequest.getDynamicRules();
   return {
@@ -1820,8 +1837,9 @@ async function readRules() {
     dynamic: JSON.parse(JSON.stringify(dynamic, (_key, value) => value === null ? undefined : value)),
     scripts: (await api.scripting.getRegisteredContentScripts()).map(normalizeScript),
     // Bundled community rules a filter-list update switched off.
-    disabled: typeof api.declarativeNetRequest.getDisabledRuleIds === "function"
-      ? [...await api.declarativeNetRequest.getDisabledRuleIds({ rulesetId: "community_ruleset" })].sort((a, b) => a - b) : []
+    disabled: Object.fromEntries(await Promise.all(COMMUNITY_RULESETS.map(async rulesetId => [rulesetId,
+      typeof api.declarativeNetRequest.getDisabledRuleIds === "function"
+        ? await api.declarativeNetRequest.getDisabledRuleIds({ rulesetId }) : []])))
   };
 }
 
@@ -1851,18 +1869,20 @@ async function applyRules(target, threatStatus) {
       })));
     }
   }
-  if (!same(current.disabled, target.disabled)) {
+  for (const rulesetId of COMMUNITY_RULESETS) {
+    const oldIds = current.disabled[rulesetId], nextIds = target.disabled[rulesetId];
+    if (same(oldIds, nextIds)) continue;
     // After the dynamic rules, so replacement rules exist before their bundled
-    // originals are switched off. Browsers persist this until an extension update.
-    const before = new Set(current.disabled), after = new Set(target.disabled);
-    await changeNetworkRules(() => api.declarativeNetRequest.updateStaticRules({ rulesetId: "community_ruleset",
-      disableRuleIds: target.disabled.filter(id => !before.has(id)), enableRuleIds: current.disabled.filter(id => !after.has(id)) }));
+    // originals are switched off. Finish each write before a possible rollback.
+    const before = new Set(oldIds), after = new Set(nextIds);
+    await changeNetworkRules(() => api.declarativeNetRequest.updateStaticRules({ rulesetId,
+      disableRuleIds: nextIds.filter(id => !before.has(id)), enableRuleIds: oldIds.filter(id => !after.has(id)) }));
   }
   target = constrainThreatRules(target, threatStatus);
   if (!same(current.enabled, target.enabled)) {
     await changeNetworkRules(() => api.declarativeNetRequest.updateEnabledRulesets({
       enableRulesetIds: target.enabled,
-      disableRulesetIds: RULESET_IDS.filter(id => !target.enabled.includes(id))
+      disableRulesetIds: NATIVE_RULESETS.filter(id => !target.enabled.includes(id))
     }));
   }
   // A slow browser write may cross the expiry boundary. Never restore expired
@@ -2030,10 +2050,10 @@ async function processRequest(message, transaction) {
       listChange = null;
     }
     const target = {
-      enabled: RULESET_IDS.filter(id => desired.enabled && desired.rulesets[id] && !(id === "threats_ruleset" && threats.rules) && !(id === "ads_ruleset" && listChange?.core)),
+      enabled: NATIVE_RULESETS.filter(id => desired.enabled && desired.rulesets[layerId(id)] && !(id === "threats_ruleset" && threats.rules) && !(id === "ads_ruleset" && listChange?.core)),
       dynamic: [...own, ...updatedThreats, ...(listChange ? listRules : [])],
       scripts: makePageScripts(desired, cosmetic),
-      disabled: listChange ? [...replacements.disable].sort((a, b) => a - b) : []
+      disabled: disabledByRuleset(listChange ? replacements.disable : [])
     };
     beforeRules = await readRules();
     await applyRules(target, threatStatus);

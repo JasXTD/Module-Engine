@@ -56,6 +56,8 @@ These are the publisher's decisions; nothing in the code makes them.
 
 The command-line alternative to the Developer Hub upload is Mozilla's `web-ext sign`, which needs a separate install and the publisher's API keys.
 
+The Firefox build checks the uncompressed size of each packaged file against a 5,000,000-byte ceiling. It splits the community rules automatically. Keep the original signed `rules/community.json` in the reviewer source archive so the reviewer can reproduce the parts. Upload the Firefox ZIP as the extension and provide the source ZIP separately.
+
 ## Reviewer source archive
 
 Commit the release changes before archiving so the source matches the upload. Use the version from the committed manifest for the archive name.
