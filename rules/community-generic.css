@@ -13603,15 +13603,14 @@ IMG[onclick*="bucd.lol"]:not(:where(:root[data-me-generic-off] *)),
 [data-ad-manager-id]:not([style$="left: -10000px !important; top: -1000px !important;"]):not(.adsbygoogle):not(:where(:root[data-me-generic-off] *)),
 [data-ad-module]:not([style$="left: -10000px !important; top: -1000px !important;"]):not(.adsbygoogle):not(:where(:root[data-me-generic-off] *)),
 [data-ad-width]:not([style$="left: -10000px !important; top: -1000px !important;"]):not(.adsbygoogle):not(:where(:root[data-me-generic-off] *)),
-[data-asg-ins]:not(:where(:root[data-me-generic-off] *)),
 [data-block-type="ad"]:not(:where(:root[data-me-generic-off] *)),
 [data-cl-spot-id]:not(:where(:root[data-me-generic-off] *)),
 [data-css-class="dfp-inarticle"]:not(:where(:root[data-me-generic-off] *)),
 [data-d-ad-id]:not(:where(:root[data-me-generic-off] *)),
 [data-desktop-ad-id]:not(:where(:root[data-me-generic-off] *)),
 [data-dynamic-ads]:not(:where(:root[data-me-generic-off] *)),
-[data-freestar-ad][id]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-[data-id^="div-gpt-ad"]:not(:where(:root[data-me-generic-off] *)),
+[data-freestar-ad][id]:not(:where(:root[data-me-generic-off] *)),
+[data-id^="div-gpt-ad"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 [data-identity="adhesive-ad"]:not(:where(:root[data-me-generic-off] *)),
 [data-lnguri*="vipbox"]:not(:where(:root[data-me-generic-off] *)),
 [data-lnguri^="https://s3.amazonaws.com"]:not(:where(:root[data-me-generic-off] *)),
@@ -13713,8 +13712,8 @@ a[clickmode="ad"]:not(:where(:root[data-me-generic-off] *)),
 a[clickmode="cpt"]:not(:where(:root[data-me-generic-off] *)),
 a[data-ad_type="1"]:not(:where(:root[data-me-generic-off] *)),
 a[data-oburl^="https://paid.outbrain.com/network/redir?"]:not(:where(:root[data-me-generic-off] *)),
-a[data-redirect^="https://paid.outbrain.com/network/redir?"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-a[dontfo=""][style$="position: absolute; z-index: 2147483647;"]:not(:where(:root[data-me-generic-off] *)),
+a[data-redirect^="https://paid.outbrain.com/network/redir?"]:not(:where(:root[data-me-generic-off] *)),
+a[dontfo=""][style$="position: absolute; z-index: 2147483647;"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 a[href$=".xyz:8443"]:not(:where(:root[data-me-generic-off] *)),
 a[href*="&maxads="]:not(:where(:root[data-me-generic-off] *)),
 a[href*=".1699ai.top"]:not(:where(:root[data-me-generic-off] *)),
@@ -13820,8 +13819,8 @@ a[href^="http://www.poweredbyliquidfire.mobi/"]:not(:where(:root[data-me-generic
 a[href^="http://yunbofangbt."]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://123-stream.org/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://1betandgonow.com/"]:not(:where(:root[data-me-generic-off] *)),
-a[href^="https://1winpb.com/"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-a[href^="https://6-partner.com/"]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://1winpb.com/"]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://6-partner.com/"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 a[href^="https://Click.ggpickaff.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://a-ads.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://a.adtng.com/"]:not(:where(:root[data-me-generic-off] *)),
@@ -13920,8 +13919,8 @@ a[href^="https://hot-growngames.life/"]:not(:where(:root[data-me-generic-off] *)
 a[href^="https://identicaldrench.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://in.rabbtrk.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://iqbroker.com/"][href*="?aff="]:not(:where(:root[data-me-generic-off] *)),
-a[href^="https://ismlks.com/"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-a[href^="https://italarizege.xyz/"]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://ismlks.com/"]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://italarizege.xyz/"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 a[href^="https://jaxofuna.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://join.bannedsextapes.com/track/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://join.dreamsexworld.com/"]:not(:where(:root[data-me-generic-off] *)),
@@ -14017,8 +14016,8 @@ a[href^="https://www.adxsrve.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://www.bang.com/?aff="]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://www.bet365.com/"][href*="affiliate="]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://www.brazzersnetwork.com/landing/"]:not(:where(:root[data-me-generic-off] *)),
-a[href^="https://www.dating-finder.com/?ai_d="]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-a[href^="https://www.dating-finder.com/signup/?ai_d="]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://www.dating-finder.com/?ai_d="]:not(:where(:root[data-me-generic-off] *)),
+a[href^="https://www.dating-finder.com/signup/?ai_d="]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 a[href^="https://www.dql2clk.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://www.effectiveratecpm.com/"]:not(:where(:root[data-me-generic-off] *)),
 a[href^="https://www.financeads.net/tc.php?"]:not(:where(:root[data-me-generic-off] *)),
@@ -14104,8 +14103,8 @@ body > meta[name="robots"] + script + #__nuxt + #teleports ~ div[class] > span[a
 body > meta[name="robots"] + script + #__nuxt > div > .container > .top-menu + div[class]:not(:where(:root[data-me-generic-off] *)),
 body > meta[name="robots"] + script + #__nuxt > div > .container > div[class^="menu-"] + div + div[class^="pg-v-sec-"][style*="important"]:not(:where(:root[data-me-generic-off] *)),
 body > meta[name="robots"] + script + #__nuxt > div > .footer > .floatWindow + div[data-tag]:not(:where(:root[data-me-generic-off] *)),
-body > noscript + #root > div > div > .grid + div[role] + div:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
-body > noscript + #root > div > div > .grid + div[role] + div + div[class]:not(:where(:root[data-me-generic-off] *)),
+body > noscript + #root > div > div > .grid + div[role] + div:not(:where(:root[data-me-generic-off] *)),
+body > noscript + #root > div > div > .grid + div[role] + div + div[class]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 body > noscript + #root > div > div > .grid > .m0auto > div > div:last-child:not(:where(:root[data-me-generic-off] *)),
 body.glue-body > #cf-modal-overlay:not(:where(:root[data-me-generic-off] *)),
 body.user-clicked[style="cursor: auto;"] > #root > .app-container:not(:where(:root[data-me-generic-off] *)),
@@ -14198,9 +14197,9 @@ html > body > div.container > form#unsubscribe-form[onsubmit="submitUnsubscribeF
 html > body > div.container.m-p > #checkbox-window.checkbox-window:not(:where(:root[data-me-generic-off] *)),
 html > body > div.content > dl > dd.dd1 > div.min_sider > form#form1[action="unsubscribe.php"]:not(:where(:root[data-me-generic-off] *)),
 html > body.body > div.container > div.content > form > table.optoutForm:not(:where(:root[data-me-generic-off] *)),
-html > body.hold-transition.theme-primary.bg-img[style^="background-image"][style*="wallpaperaccess.com"][style*="background-repeat"][style*="background-size"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
+html > body.hold-transition.theme-primary.bg-img[style^="background-image"][style*="wallpaperaccess.com"][style*="background-repeat"][style*="background-size"]:not(:where(:root[data-me-generic-off] *)),
 html#html[sti][vic][lang] > body#allbody:not(:where(:root[data-me-generic-off] *)),
-html.canvas > body.wp-singular + div[popover="manual"]:not(:where(:root[data-me-generic-off] *)),
+html.canvas > body.wp-singular + div[popover="manual"]:not(:where(:root[data-me-generic-off] *)) { display: none !important; }
 html[data-page="macos-download"] > body[data-platform="macos"] > .app_wrap:not(:where(:root[data-me-generic-off] *)),
 html[data-scrapbook-source][data-scrapbook-create][data-scrapbook-title] > body.no-js > div.main-wrapper[role="main"] > div.main-content:not(:where(:root[data-me-generic-off] *)),
 html[lang="tr"] #aa-wp + .fixed-footer .footer-ad-container:not(:where(:root[data-me-generic-off] *)),
