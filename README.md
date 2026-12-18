@@ -24,6 +24,7 @@
   <a href="#install-from-source-for-development">Test locally</a> ·
   <a href="#using-the-modules">Quick start</a> ·
   <a href="#translator">Translator</a> ·
+  <a href="#lockdown">Lockdown</a> ·
   <a href="#strict-mode">Strict mode</a> ·
   <a href="docs/USER_GUIDE.md">User guide</a> ·
   <a href="#how-it-compares">Comparison</a> ·
@@ -50,6 +51,7 @@ To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module E
 
 ## Recent changes
 
+- **[Lockdown](#lockdown)** is a new optional mode for unfamiliar sites. You can turn it on before your first visit to block third-party scripts and frames, form submissions, new windows and downloads. It’s off by default.
 - **Firefox filtering** now covers hostnames with a trailing dot, such as `example.com.`. Wildcard exceptions in community lists also respect Module Engine's protected domains across all three browsers.
 - **Page protection** covers more pop-ups from embedded frames. The [Strict mode](#strict-mode) warning now appears on `www` sites when a service worker may limit protection.
 - **Userscript reviews** flag broad `@connect` permissions and make hidden Unicode characters visible in names and warnings.
@@ -74,7 +76,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
-- **Page protection** recognizes deceptive play and download buttons, fake verification instructions, support scams and browser update traps. It also warns about some sensitive account access requests. [Maximum Protection](docs/USER_GUIDE.md#maximum-protection) adds clipboard and invisible frame guards on selected hosts. [Lockdown](#lockdown) adds stricter site restrictions.
+- **Page protection** recognizes deceptive play and download buttons, fake verification instructions, support scams and browser update traps. It also warns about some sensitive account access requests. [Compare protection settings](#lockdown)
 - **Signed list updates** check once on browser launch or extension reload when enabled. Open **Rules** to check manually or change the settings for ad filters and the optional Reported Threats list. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
@@ -140,9 +142,19 @@ The site and its scripts can change the source text and read translations displa
 
 ### Lockdown
 
-Add a site under **Rules → Lockdown** before visiting it, or switch on **This site → Lockdown** in the popup and reload. The site and its subdomains get Maximum Protection and Strict mode. Lockdown blocks third-party scripts and frames, form submissions, new windows and downloads. The site's own scripts can still run. Players that rely on external scripts or embedded frames, sign-in and checkout may break.
+**Lockdown is off by default.** Use it when you want to read an unfamiliar site with fewer ways for the page to open tabs, start downloads or submit forms.
 
-Lockdown starts off. You can turn it off and reload to return to your saved settings. [Coverage, exceptions and service worker limits](docs/USER_GUIDE.md#lockdown)
+| Setting | What it does |
+| --- | --- |
+| Default protection | Blocks ads and trackers and checks for common scam prompts and deceptive buttons. |
+| [Maximum Protection](docs/USER_GUIDE.md#maximum-protection) | Checks more deeply on one exact hostname. With **Deceptive actions** enabled, it also blocks scripted clipboard writes and clicks on nearly invisible frames. |
+| [Strict mode](#strict-mode) | Restricts new tabs, windows and downloads. You can enable it independently of Maximum Protection. |
+| **Lockdown** | Combines Strict mode and enabled Maximum Protection checks. It also blocks third-party scripts and frames and restricts form submissions. |
+
+- **Before visiting**, add the domain under **Rules → Lockdown**. It covers the displayed domain and its subdomains.
+- **On an open page**, turn on **This site → Lockdown** in the popup and reload. Turn it off and reload to return to your previous settings.
+
+Lockdown can add loading time or break embedded videos, sign-in and checkout. The site's own scripts can still run and read what you type. If the popup shows **Limited protection**, some actions may still get through. [Coverage, exceptions and service worker limits](docs/USER_GUIDE.md#lockdown)
 
 ### Strict mode
 
