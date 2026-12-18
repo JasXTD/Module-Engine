@@ -29,8 +29,8 @@
       "source": "https://easylist.to/easylist/easyprivacy.txt",
       "updates": "download",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-18T11:06:55Z",
-      "sha256": "011f55d79e733cd62079aef055446040f71b539acc9d5d6433e5c0d14303c452"
+      "downloadedAtUtc": "2026-12-18T11:13:07Z",
+      "sha256": "6cbc62f5f860e42b660986322ba796bc66d2ffddfa9262a9ae03a43c869547ad"
     },
     {
       "id": "ublock-filters",
