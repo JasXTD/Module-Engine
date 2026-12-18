@@ -39,6 +39,29 @@ test('the signup offer needs its own headline and both actions, without a form o
   assert.equal(matches(offer()), false);
 });
 
+test('an opaque Reddit upsell needs the exact host and a scroll lock and never claims a login form', () => {
+  const doc = new Document();
+  doc.getElementById = id => doc.querySelector('#' + id);
+  const signup = policiesFor({ document: doc, hostname: 'www.reddit.com' }).find(rule => rule.findDialog);
+  const host = h(doc, 'div', { id: 'desktop-dynamic-upsell-dialog', class: 'rpl-dialog' });
+  doc.body.append(host);
+  assert.equal(signup.findDialog(), null);
+  doc.body.setAttribute('class', 'rpl-scroll-lock');
+  assert.equal(signup.findDialog(), host);
+  host.setAttribute('id', 'desktop-login-dialog');
+  assert.equal(signup.findDialog(), null);
+  host.setAttribute('id', 'desktop-dynamic-upsell-dialog');
+  host.append(h(doc, 'form', {}, h(doc, 'input', { type: 'password' })));
+  assert.equal(signup.findDialog(), null);
+  host.children[0].remove();
+  host.shadowRoot = h(doc, 'div', {}, h(doc, 'div', { class: 'dialog' }));
+  assert.equal(signup.findDialog(), null);
+  host.shadowRoot.children[0].setAttribute('class', 'dialog dialog-open');
+  assert.equal(signup.findDialog(), host);
+  host.shadowRoot.append(h(doc, 'input'));
+  assert.equal(signup.findDialog(), null);
+});
+
 test('a Reddit account gesture expires if unused and preserves just the requested opening until dismissal', () => {
   const doc = new Document(), win = doc.defaultView;
   let now = 1;

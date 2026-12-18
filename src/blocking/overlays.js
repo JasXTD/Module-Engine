@@ -459,6 +459,15 @@
         // Its marker still suppresses layout until we release ownership.
         let manual = false;
         for (const rule of rules) if (rule.keepOpen) {
+          // Treat a site's known dialog host and any matching card inside
+          // it as one popup, including for the manual-open exemption.
+          const host = rule.findDialog?.();
+          if (host && safe(host)) {
+            for (const [element, owner] of desired) {
+              if (owner === rule && contains(host, element)) desired.delete(element);
+            }
+            if (desired.size < maxHidden) desired.set(host, rule);
+          }
           const candidates = [];
           for (const [element, owner] of desired) if (owner === rule &&
             (!hidden.has(element) || nativeMatches.call(element, 'dialog[open],:popover-open'))) candidates.push(element);

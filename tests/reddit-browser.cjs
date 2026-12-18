@@ -51,8 +51,12 @@ async function verify({ browser, page: existing, send, state, until, check, temp
     })()`);
   };
   const hidden = () => wait('getComputedStyle(document.getElementById("app-promo")).display === "none"');
-  const clickComment = async () => {
+  const clickComment = async (verifyTarget = false) => {
     await evaluate('(scrollTo(0,0), true)');
+    if (verifyTarget) await wait(`(() => {
+      const button = document.getElementById('read'), r = button.getBoundingClientRect();
+      return scrollY === 0 && document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) === button;
+    })()`);
     const point = await evaluate('(() => { const r = document.getElementById("read").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()');
     await browser.clickAt(point.x, point.y, page);
   };
@@ -228,6 +232,70 @@ async function verify({ browser, page: existing, send, state, until, check, temp
     await evaluate('(document.getElementById("signup").click(),true)');
     await wait(closed);
     check(true, 'A scripted signup click cannot exempt an automatic reopening after manual dismissal');
+
+    // Reddit's desktop upsell can have no box of its own. Its actions are
+    // light-DOM children displayed through a slot in the open shadow dialog.
+    await setup('fixed', `
+      app.remove(); document.getElementById('content').inert=false;
+      document.documentElement.style.overflow = document.body.style.overflow = '';
+      const shell = document.createElement('shreddit-app'); document.body.append(shell);
+      const locks = document.createElement('style');
+      locks.textContent = 'body.rpl-scroll-lock {overflow:hidden!important} .rpl-dialog {display:contents}';
+      document.body.append(locks);
+      window.firstScrollDone = false;
+      window.addEventListener('scroll', function showOffer() {
+        // setup() also scrolls back to the top after the preceding fixture.
+        if (scrollY <= 0) return;
+        window.removeEventListener('scroll', showOffer);
+        document.addEventListener('scrollend', () => { window.firstScrollDone = true; }, {once:true});
+        const offer = document.createElement('div');
+        offer.id = 'desktop-dynamic-upsell-dialog'; offer.className = 'rpl-dialog';
+        offer.innerHTML = ${JSON.stringify(signup)};
+        offer.attachShadow({mode:'open'}).innerHTML =
+          '<div role="dialog" class="dialog dialog-open" style="position:fixed;inset:0;background:#000a;z-index:20"><slot></slot></div>';
+        shell.append(offer); window.offer = offer;
+        document.body.classList.add('rpl-scroll-lock'); document.getElementById('content').inert = true;
+      });
+    `);
+    await patch({ cosmeticFiltering: true });
+    await wait('getComputedStyle(document.getElementById("reddit-ad")).display === "none"');
+    check(await evaluate('scrollY === 0 && !window.offer'), 'The Reddit upsell only mounts after scrolling down');
+    await browser.pressKey('PageDown', page);
+    await wait('!!window.offer');
+    const unlocked = 'getComputedStyle(offer).display === "none" && getComputedStyle(document.body).overflowY !== "hidden" && !document.getElementById("content").inert';
+    await wait(unlocked);
+    // The prompt can disappear before PageDown finishes moving the target.
+    await wait('window.firstScrollDone');
+    await evaluate(`(document.addEventListener('click', e => {window.landing = [e.target.id, e.clientY, scrollY];}, {capture:true, once:true}),true)`);
+    await clickComment(true);
+    const result = await evaluate('({reads:window.reads,landing:window.landing,y:scrollY,top:document.getElementById("read").getBoundingClientRect().top})');
+    check(result.reads === 1, 'A slotted desktop signup prompt inserted on scroll releases clicks' +
+      (result.reads === 1 ? '' : ' ' + JSON.stringify(result)));
+    check(await evaluate('document.body.classList.contains("rpl-scroll-lock")'), 'Reddit keeps its original page lock class');
+    await browser.pressKey('PageDown', page); await wait('scrollY > 100');
+    check(true, 'A second scroll works after the desktop upsell appears');
+    await patch({ cosmeticFiltering: false });
+    await wait('getComputedStyle(offer).display === "contents" && getComputedStyle(document.body).overflowY === "hidden"');
+    await patch({ cosmeticFiltering: true }); await wait(unlocked);
+    check(true, 'Page hiding reversibly releases the desktop upsell and its scroll lock');
+    await evaluate(`(offer.shadowRoot.querySelector('.dialog').classList.remove('dialog-open'),
+      document.body.classList.remove('rpl-scroll-lock'), true)`);
+    await wait('getComputedStyle(offer).display === "contents" && !document.body.style.overflowY');
+    check(true, 'A closed upsell host is released when Reddit retires the prompt');
+    await evaluate(`(() => {
+      const button = document.createElement('button'); button.textContent = 'Sign Up';
+      button.onclick = () => {
+        offer.shadowRoot.querySelector('.dialog').classList.add('dialog-open');
+        document.body.classList.add('rpl-scroll-lock');
+        const app = document.createElement('div'); app.className = 'promotion'; app.id = 'app-promo';
+        app.innerHTML = ${JSON.stringify(promo)}; document.body.append(app);
+      };
+      document.body.prepend(button); button.focus(); return true;
+    })()`);
+    await browser.pressKey('Enter', page); await hidden();
+    check(await evaluate('getComputedStyle(offer).display === "contents" && offer.querySelector("button").getClientRects().length && getComputedStyle(document.body).overflowY === "hidden"'),
+      'A deliberate signup in the same desktop dialog stays open and keeps its own scroll lock');
+    await evaluate('(document.body.classList.remove("rpl-scroll-lock"), true)');
 
     await setup('fixed', `
       app.removeAttribute('role'); app.innerHTML=${JSON.stringify(signup)};

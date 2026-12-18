@@ -15,6 +15,7 @@
   const account = 'i already have an account';
   const authPath = /^\/(?:login|register|signup|signin)(?:[/?#]|$)/i;
   const sidebar = 'aside,[role="complementary"]';
+  const excluded = sidebar + ',form,input,select,textarea,[contenteditable="true"]';
   const signupTitle = /\bjoin the most real place on the internet\b/i;
   const authAction = /^(?:(?:log|sign) ?in(?: to reddit)?|sign ?up(?: for reddit)?|register|join reddit|create (?:an )?account|get started|i already have an account|continue with (?:google|apple|phone number|email))$/i;
   function signupPolicy(doc) {
@@ -37,10 +38,20 @@
       // the permanent signup rail repeats it without the two dialog actions.
       selector, label, small: true, centered: true,
       anchor: (element, value = label(element)) => value === account,
+      // Reddit projects the signup card into a shadow dialog. Its host uses
+      // display:contents and the shadow dialog may contain only a slot.
+      findDialog() {
+        const host = doc.getElementById('desktop-dynamic-upsell-dialog');
+        if (host?.localName !== 'div' || !host.classList.contains('rpl-dialog') || host.hidden || host.getAttribute('aria-hidden') === 'true' ||
+            authPath.test(doc.location.pathname) || host.closest(sidebar + ',article,shreddit-post,shreddit-comment,form') ||
+            host.querySelector(excluded) || host.shadowRoot?.querySelector(excluded)) return null;
+        const open = host.shadowRoot ? host.shadowRoot.querySelector('.dialog.dialog-open,dialog[open]') :
+          doc.body?.classList.contains('rpl-scroll-lock');
+        return open ? host : null;
+      },
       matches(scope) {
         const container = scope.nodeType === 11 ? scope.host : scope;
-        if (authPath.test(doc.location.pathname) || container.closest(sidebar) ||
-            scope.querySelector(sidebar + ',form,input,select,textarea,[contenteditable="true"]')) return false;
+        if (authPath.test(doc.location.pathname) || container.closest(sidebar) || scope.querySelector(excluded)) return false;
         const buttons = scope.querySelectorAll(selector);
         if (buttons.length < 2 || buttons.length > 16) return false;
         const labels = Array.from(buttons, label);
