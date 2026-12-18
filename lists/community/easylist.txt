@@ -1,9 +1,9 @@
 [Adblock Plus 2.0]
-! Version: 202612180952
+! Version: 202612181101
 ! Title: EasyList
-! Last modified: 18 Dec 2026 09:52 UTC
+! Last modified: 18 Dec 2026 11:01 UTC
 ! Expires: 4 days (update frequency)
-! Commit: 825dc8240e62b4644bf006a89bef31c6892ca4ff
+! Commit: 6bf0bdd313b57eba712747b6a96d6b39cea9bbe7
 ! *** easylist:template_header.txt ***
 ! 
 ! Please report any unblocked adverts or problems
@@ -17899,6 +17899,7 @@ browsershots.org#@#.advert_area
 ||airbornvolente.cfd^
 ||airconditionstrodefist.com^
 ||aircraftairliner.com^
+||airdatecully.com^
 ||aireencurl.com^
 ||airersalkyls.cfd^
 ||airlesscalmnesssuppose.com^
@@ -20915,6 +20916,7 @@ browsershots.org#@#.advert_area
 ||bnr.sys.lv^
 ||bnrdom.com^
 ||bnrhzqmmenger.site^
+||bnrotrulbejmt.space^
 ||bnrs.it^
 ||bnrsis.com^
 ||bnrslks.com^
@@ -21027,6 +21029,7 @@ browsershots.org#@#.advert_area
 ||bonnettaking.com^
 ||bonnilyfurnish.qpon^
 ||bonnneranli.qpon^
+||bonnneschirker.com^
 ||bonokeepubylu.site^
 ||bonosbevvy.com^
 ||bonsaigoolstrees.cyou^
@@ -29636,6 +29639,7 @@ browsershots.org#@#.advert_area
 ||fofauctddfpfo.website^
 ||foflf.com^
 ||fofwpusk.com^
+||fogavokygysypa.com^
 ||fogegtcddjlsi.site^
 ||foghorndash.com^
 ||foghug.site^
@@ -30229,6 +30233,7 @@ browsershots.org#@#.advert_area
 ||fwgoogxackrqd.online^
 ||fwhiygzlhmklt.website^
 ||fwhpmbyhxazcj.space^
+||fwimuevmitnib.site^
 ||fwiynlqbypfmt.site^
 ||fwlpazuvbhmkg.online^
 ||fwlyluvwhurli.space^
@@ -31511,6 +31516,7 @@ browsershots.org#@#.advert_area
 ||granddaughterapexeuropean.com^
 ||granddaughterfeminist.com^
 ||grandeurtamper.com^
+||grandiose-object.com^
 ||grandiosepride.pro^
 ||granestweagill.cyou^
 ||granetmanurersirens.cfd^
@@ -32828,6 +32834,7 @@ browsershots.org#@#.advert_area
 ||hjxajf.com^
 ||hjyhqbgodfdzg.website^
 ||hjyhvxdzawlwv.site^
+||hjyidtdtpxhan.space^
 ||hjyqemsysixzs.site^
 ||hjyumtm65zzv4pc5bytjf.rest^
 ||hjzfncxfojt.com^
@@ -34357,6 +34364,7 @@ browsershots.org#@#.advert_area
 ||ineemotbptecd.online^
 ||ineoocqxztbzj.site^
 ||inermimudrocksaut.cfd^
+||inesitebecalm.com^
 ||inestimablereddencloset.com^
 ||inetoe.xyz^
 ||inexeyxzouqzh.space^
@@ -34637,6 +34645,7 @@ browsershots.org#@#.advert_area
 ||iodoxyupstaff.com^
 ||iodprdzbjnqup.space^
 ||ioefusyvpeavo.space^
+||iofbraula.com^
 ||iofeguoyhemey.space^
 ||iofeptcygxixs.space^
 ||iofifoybjqkow.online^
@@ -34804,6 +34813,7 @@ browsershots.org#@#.advert_area
 ||isariabong.qpon^
 ||isawthenews.com^
 ||isazoxyeshin.com^
+||isbcnxwhogfqj.site^
 ||isbdgundjlqjy.site^
 ||isboost.co.jp^
 ||ischarmusicotarn.cfd^
@@ -35476,6 +35486,7 @@ browsershots.org#@#.advert_area
 ||jfzcoyulqblry.space^
 ||jfzgxkkgnpilo.online^
 ||jfzobolqyt.com^
+||jfzzoysbkgbyb.space^
 ||jg43iqqd.xyz^
 ||jgafrwlycdgtv.site^
 ||jgaxcxbbdbsuy.space^
@@ -38199,6 +38210,7 @@ browsershots.org#@#.advert_area
 ||libsunakite.cfd^
 ||libtl.com^
 ||licfmjuqoatiz.website^
+||licuplhrpbvsc.online^
 ||lidburger.com^
 ||lidtcctobkneu.website^
 ||liduvxoyivocr.space^
@@ -43963,6 +43975,7 @@ browsershots.org#@#.advert_area
 ||owzdrtjsqapjl.space^
 ||oxado.com^
 ||oxamiccista.qpon^
+||oxamidekinsmenfloc.cyou^
 ||oxanrkzbcufst.space^
 ||oxauxgbuzyyae.online^
 ||oxbbzxqfnv.com^
@@ -44380,6 +44393,7 @@ browsershots.org#@#.advert_area
 ||patakaendymal.top^
 ||patekral.cfd^
 ||patencyviddhal.com^
+||pateraacaleph.com^
 ||paternitypassengersift.com^
 ||patesihobbet.com^
 ||patesizink.cfd^
@@ -56109,6 +56123,7 @@ browsershots.org#@#.advert_area
 ||vbnritbsiqqar.online^
 ||vbrwcskfihyeg.site^
 ||vbsrpojnzuktp.online^
+||vbtiorreimfsp.space^
 ||vbtrax.com^
 ||vbtshsllbrftg.space^
 ||vbtwegnwgvhpr.site^
@@ -59090,6 +59105,7 @@ browsershots.org#@#.advert_area
 ||xjssvmqlyreua.space^
 ||xjuasynfqqqcz.site^
 ||xjuoopnalaycv.site^
+||xjvucoorsbmrw.site^
 ||xjvuluvmtluxt.online^
 ||xjvwt2vr.xyz^
 ||xjwkmuaaleotc.space^
@@ -59625,6 +59641,7 @@ browsershots.org#@#.advert_area
 ||xzesmujr.in^
 ||xzgkarpqxpybo.site^
 ||xzgmenaqcdmbn.site^
+||xzhxilxynchxk.space^
 ||xzhzykhlrlisi.website^
 ||xziicydjexrii.online^
 ||xzikwwnrymtny.space^
@@ -60407,6 +60424,7 @@ browsershots.org#@#.advert_area
 ||ysmdgkfncqxko.online^
 ||ysmzgkqchwtkf.online^
 ||ysoarfptqslwc.website^
+||yswkllfhkyhih.site^
 ||yswrwlzzbhqjs.site^
 ||ysxbgquecngah.site^
 ||yt7ztgi0.xyz^
@@ -64999,6 +65017,7 @@ browsershots.org#@#.advert_area
 ||emotomalf.com^$popup
 ||endlessloveonline.online^$popup
 ||endorico.com^$popup
+||eng45.com^$popup
 ||enloweb.com^$popup
 ||enrtx.com^$popup
 ||entainpartners.com^$popup,third-party
@@ -69500,7 +69519,6 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||ad.norfolkbroads.com^
 ||ad.ymcdn.org^
 ||adblock-tester.com/banners/$~third-party
-||ads-api.stuff.co.nz^
 ||ads-api.videy.co^
 ||ads.ipfighter.com^
 ||ads.talksport.com^
@@ -70213,8 +70231,7 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||streamoupload.*/api/spots/$script
 ||streams.tv/js/slidingbanner.js
 ||strtpe.link/ppmain.js
-||stuff.co.nz/static/adnostic/
-||stuff.co.nz/static/stuff-adfliction/
+||stuff.co.nz/api/ads/
 ||sundayobserver.lk/sites/default/files/pictures/COVID19-Flash-1_0.gif
 ||supabase.co/rest/v1/prmos_$domain=eloshapes.com
 ||surfmusic.de/anz
