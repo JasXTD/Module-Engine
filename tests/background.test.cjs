@@ -2184,6 +2184,23 @@ test('only extension pages read or clear the log; content scripts add only fixed
   assert.deepEqual((await h.send({ type: 'GET_LOG' })).entries, []);
 });
 
+test('advanced hiding limits identify the budget without logging supplied messages or page text', async () => {
+  const h = harness();
+  await h.ready;
+  const budgets = ['rules', 'candidates', 'operations', 'characters', 'time', 'injected text', ['time'], undefined];
+  for (const budget of budgets) {
+    await h.send({ type: 'LOG_EVENT', event: 'procedural-filter-limit', budget, message: 'private text' }, youtubeTab);
+  }
+  await settle();
+  const { entries } = await h.send({ type: 'GET_LOG' });
+  assert.equal(entries.length, budgets.length);
+  for (const [index, entry] of entries.entries()) {
+    const label = index < 5 ? ` (${budgets[index]})` : '';
+    assert.ok(entry.message.includes('scan limit' + label + ';'));
+    assert.doesNotMatch(entry.message, /injected|private/);
+  }
+});
+
 const logSender = { id: 'test', url: 'chrome-extension://test/src/ui/log/log.html' };
 const checkRules = { type: 'LOG_TAB_RULES', tabId: 1 };
 const storeLogHarness = (session = {}) => harness({}, 5000, undefined, session, {

@@ -152,7 +152,10 @@ const lastTabMatch = new Map(), checkingRules = new Map();
 const LAYER_NAMES = { ads_ruleset: "Ads", trackers_ruleset: "Trackers", threats_ruleset: "Reported threat", community_ruleset: "Community lists" };
 // Fixed messages that content scripts may add; they never supply free text.
 const CONTENT_EVENTS = {
-  "procedural-filter-limit": () => "Advanced page hiding stopped on this page after reaching a scan limit; CSS and network filtering remain active",
+  "procedural-filter-limit": ({ budget }) => {
+    const reason = ["rules", "candidates", "operations", "characters", "time"].includes(budget) ? ` (${budget})` : "";
+    return `Advanced page hiding stopped in this frame after reaching a scan limit${reason}; CSS and network filtering remain active`;
+  },
   "procedural-filter-invalid": () => "Some advanced hiding filters are unsupported by this browser; other filters remain active",
   "procedural-filter-error": () => "Advanced page hiding stopped after an unexpected error; reload the page and inspect the extension console",
   "youtube-ad-skipped": () => "Skipped a YouTube video ad that reached the player"

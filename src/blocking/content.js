@@ -18,8 +18,13 @@
     isAlive: () => { try { return Boolean(api.runtime.id); } catch { return false; } },
     onProblem: (kind, error) => {
       if (kind === 'error') console.error('[Module Engine] Advanced page hiding failed:', error);
-      else console.warn('[Module Engine] Advanced page hiding:', kind === 'limit' ? 'Stopped for this page after reaching a scan limit; ordinary CSS and network filtering remain active.' : 'Some filters are unsupported by this browser.');
-      try { api.runtime.sendMessage({ type: 'LOG_EVENT', event: `procedural-filter-${kind}` }).catch(() => {}); } catch {}
+      else if (kind === 'limit') console.warn('[Module Engine] Advanced page hiding stopped for this frame.',
+        error.message, 'CSS and network filtering remain active.');
+      else console.warn('[Module Engine] Advanced page hiding: Some filters are unsupported by this browser.');
+      try {
+        api.runtime.sendMessage({ type: 'LOG_EVENT', event: `procedural-filter-${kind}`,
+          ...(kind === 'limit' ? { budget: error.budget } : {}) }).catch(() => {});
+      } catch {}
     }
   });
   const redditPolicies = BlockAdsReddit.policiesFor({ document });

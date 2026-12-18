@@ -106,7 +106,8 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await save(overLimit + '\n127.0.0.1###ba-deeper');
   await hidden('ba-deeper'); await visible('ba-match');
   await until(browser, `api.runtime.sendMessage({type:'GET_LOG'}).then(log => log.entries.filter(entry => /Advanced page hiding stopped.*scan limit/.test(entry.message)).length === ${before + 1})`);
-  check(true, 'exceeding the default procedural rule limit restores advanced hides, keeps CSS and reports a fixed activity event');
+  check((await send({ type: 'GET_LOG' })).entries.some(entry => entry.message?.includes('scan limit (rules)')),
+    'exceeding the default procedural rule limit restores advanced hides, keeps CSS and identifies the budget in the log');
   await patch({ flagSuspects: false });
   await until(browser, '!busy && !currentSettings.flagSuspects');
   check(await logCount() === before + 1, 'unrelated settings do not retry or repeat the warning for a suspended rule set');
@@ -135,6 +136,45 @@ module.exports = async function verifyProcedures({ browser, page, send, state, u
   await hidden('ba-playback');
   await save(''); await visible('ba-playback');
   check(true, 'class changes and later text edits keep player ad hiding active and reversible');
+
+  // Exercise the same subject and ancestor dependencies as Reddit's filters.
+  // The observer must widen as soon as a subject appears, even if the
+  // ancestor only starts matching in a later batch.
+  await evaluate(`(() => {
+    const card = document.createElement('article');
+    card.id = 'ba-feed';
+    card.innerHTML = '<div id="ba-slot"><div><div><div id="ba-sidebar">0</div></div></div></div>';
+    document.getElementById('ba-fixture').append(card);
+    return true;
+  })()`);
+  await save(['div[id*="sidebar"][data-before-content="advertisement"]:upward(3)',
+    '[id^="t3"].promotedlink:upward(.rpBJOHq2PR60pnwJlUyP0 > div)',
+    '.adLinkBar:upward(article[style="z-index: 1;"])'].map(selector => '127.0.0.1##' + selector).join('\n'));
+  await wait("[...document.getElementsByTagName('style')].some(s=>/^\\[data-[0-9]+-[0-9]+=/.test(s.textContent))");
+  await evaluate(`(() => {
+    const label = document.getElementById('ba-sidebar');
+    label.firstChild.data = '1';
+    label.style.opacity = '0.4';
+    label.setAttribute('data-before-content', 'advertisement');
+    return true;
+  })()`);
+  await hidden('ba-slot');
+  await evaluate("(document.getElementById('ba-sidebar').removeAttribute('data-before-content'), true)");
+  await visible('ba-slot');
+  await evaluate(`(() => {
+    const label = document.getElementById('ba-sidebar');
+    label.className = 'adLinkBar';
+    label.setAttribute('data-before-content', 'advertisement');
+    return true;
+  })()`);
+  await hidden('ba-slot'); await visible('ba-feed');
+  await evaluate("(document.getElementById('ba-feed').setAttribute('style','z-index: 1;'), true)");
+  await hidden('ba-feed');
+  await evaluate("(document.getElementById('ba-feed').removeAttribute('style'), true)");
+  await visible('ba-feed');
+  await save('');
+  await evaluate("(document.getElementById('ba-feed').remove(), true)");
+  check(true, 'Reddit-style filters still respond to subject and ancestor attributes after an empty scan');
 
   // The same source runs against a real browser DOM here, with smaller limits
   // to deterministically test each independent budget and lifecycle branch.

@@ -7,13 +7,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-test('empty class-based filters skip progress animations but still follow new matches and rule changes', () => {
+function scanHarness({ limits, onProblem = reason => assert.fail(reason) } = {}) {
   const { Document, h } = require('./mini-dom.cjs');
   const doc = new Document(), pending = new Set();
   doc.createDocumentFragment = () => doc.createElement('div');
-  let notify, watched;
+  let notify, watched, now = 0;
   const context = vm.createContext({
-    crypto, performance, NodeFilter: { SHOW_TEXT: 4 }, BlockAdsCosmetic: filters,
+    crypto, performance: { now: () => now }, NodeFilter: { SHOW_TEXT: 4 }, BlockAdsCosmetic: filters,
     MutationObserver: class {
       constructor(fn) { notify = fn; }
       observe(node, options) { watched = options.attributeFilter; }
@@ -22,25 +22,31 @@ test('empty class-based filters skip progress animations but still follow new ma
     setTimeout(task) { pending.add(task); return task; }, clearTimeout(task) { pending.delete(task); }
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/blocking/procedural.js'), 'utf8'), context);
-  const engine = context.BlockAdsProcedural.create({ document: doc, onProblem: reason => assert.fail(reason) });
+  const engine = context.BlockAdsProcedural.create({ document: doc, onProblem,
+    limits: { ...context.BlockAdsProcedural.DEFAULT_LIMITS, ...limits } });
   const step = () => {
     assert.equal(pending.size, 1);
     const [scan] = pending;
     pending.clear(); scan();
   };
+  return { doc, h, pending, notify, engine, step, watched: () => watched, advance: ms => { now += ms; } };
+}
+
+test('empty class-based filters skip progress animations but still follow new matches and rule changes', () => {
+  const { doc, h, pending, notify, engine, step, watched } = scanHarness();
   const tile = h(doc, 'span', {}, '0:10');
   doc.body.append(tile);
   const attr = attributeName => ({ type: 'attributes', attributeName, target: tile });
   const text = { type: 'characterData', target: tile.childNodes[0] };
   const labels = { selector: '.item.selected:has-text(Ad)' };
   engine.setRules([labels]); step();
-  assert.ok(watched?.includes('class') && !watched.includes('style'), 'skip progress styles at the observer');
+  assert.ok(watched()?.includes('class') && !watched().includes('style'), 'skip progress styles at the observer');
   notify([attr('style'), text, attr('aria-valuenow'),
     { type: 'childList', target: tile, addedNodes: tile.childNodes, removedNodes: [] }]);
   assert.equal(pending.size, 0, 'no CSS subject exists for the text to match');
   tile.setAttribute('class', 'item selected');
   notify([attr('style'), attr('class')]); step();
-  assert.equal(watched, undefined, 'a candidate restores ordinary observation before its label changes');
+  assert.equal(watched(), undefined, 'a candidate restores ordinary observation before its label changes');
   tile.childNodes[0].data = 'Ad';
   notify([text]); step();
   const marker = [...tile.attributes.keys()].find(name => name.startsWith('data-'));
@@ -57,11 +63,101 @@ test('empty class-based filters skip progress animations but still follow new ma
   assert.equal(other.getAttribute(marker), '1');
   engine.setRules([labels, { selector: '[aria-valuenow="8"]:has-text(Ad)' }]);
   other.remove(); step();
-  assert.equal(watched, undefined, 'the whole batch must be safe to narrow');
+  assert.equal(watched(), undefined, 'the whole batch must be safe to narrow');
   tile.setAttribute('aria-valuenow', '8');
   notify([attr('aria-valuenow')]); step();
   assert.equal(tile.getAttribute(marker), '1');
   engine.clear();
+});
+
+test('empty upward subjects skip counter and animation churn while watching all ways a subject can appear', () => {
+  const { doc, h, pending, notify, engine, step, watched } = scanHarness();
+  const label = h(doc, 'div', {}, '1');
+  const card = h(doc, 'article', {}, label);
+  doc.body.append(card);
+  const attr = attributeName => ({ type: 'attributes', target: label, attributeName });
+  const counter = { type: 'characterData', target: label.childNodes[0] };
+  const sidebar = { selector: 'div[id*="sidebar"][data-before-content="advertisement"]:upward(1)' };
+  const promoted = { selector: '[id^="t3"].promotedlink:upward(.card)' };
+  engine.setRules([sidebar, promoted, { selector: '.adLinkBar:upward(1)' }]); step();
+  for (const key of ['class', 'id', 'data-before-content']) assert.ok(watched()?.includes(key), key);
+  assert.ok(!watched().includes('style'));
+  notify([counter, attr('style'), attr('aria-valuenow')]);
+  assert.equal(pending.size, 0);
+  label.setAttribute('id', 'sidebar-post');
+  label.setAttribute('data-before-content', 'advertisement');
+  notify([counter, attr('data-before-content')]); step();
+  const marker = [...card.attributes.keys()].find(name => name.startsWith('data-'));
+  assert.ok(marker);
+  assert.equal(watched(), undefined, 'ancestor selectors can depend on other attributes');
+  label.setAttribute('id', 't3_card');
+  label.setAttribute('class', 'promotedlink');
+  notify([attr('id'), attr('class')]); step();
+  assert.ok(!card.hasAttribute(marker));
+  card.setAttribute('class', 'card');
+  notify([{ type: 'attributes', target: card, attributeName: 'class' }]); step();
+  assert.ok(card.hasAttribute(marker));
+  label.remove();
+  notify([{ type: 'childList', target: card, addedNodes: [], removedNodes: [label] }]); step();
+  assert.ok(!card.hasAttribute(marker));
+  const ad = h(doc, 'span', { class: 'adLinkBar' });
+  card.append(ad);
+  notify([counter, { type: 'childList', target: card, addedNodes: [ad], removedNodes: [] }]); step();
+  assert.ok(card.hasAttribute(marker));
+  engine.setRules([sidebar, { selector: '.label:modal:upward(1)' }]); step();
+  assert.equal(watched(), undefined, 'complex subjects keep full observation');
+  engine.clear();
+});
+
+test('one slow pass restores stale hides and retries from the current DOM only once per rule set', () => {
+  const issues = [];
+  const { doc, h, pending, notify, engine, step, watched, advance } =
+    scanHarness({ onProblem: (kind, error) => issues.push([kind, error?.budget]) });
+  const label = h(doc, 'span', { class: 'ad' }), first = h(doc, 'div', {}, label), second = h(doc, 'div');
+  doc.body.append(first, second);
+  const rules = [{ selector: '.ad:upward(1)' }];
+  const original = doc.querySelectorAll.bind(doc);
+  let slow = false;
+  doc.querySelectorAll = css => { if (slow) advance(33); return original(css); };
+  engine.setRules(rules); step();
+  const marker = [...first.attributes.keys()].find(name => name.startsWith('data-'));
+  assert.ok(marker);
+  const wake = () => notify([{ type: 'attributes', target: label, attributeName: 'class' }]);
+  slow = true; wake(); step();
+  assert.ok(!first.hasAttribute(marker));
+  assert.deepEqual(issues, []);
+  assert.equal(pending.size, 1);
+  second.append(label);
+  slow = false; wake(); step();
+  assert.ok(second.hasAttribute(marker));
+  assert.ok(!first.hasAttribute(marker));
+  slow = true; wake(); step();
+  assert.ok(!second.hasAttribute(marker));
+  engine.setRules(rules);
+  assert.deepEqual(issues, [['limit', 'time']]);
+  assert.equal(watched(), null);
+  assert.equal(pending.size, 0);
+  engine.setRules([{ selector: '.new:upward(1)' }]); step();
+  assert.equal(pending.size, 1);
+  engine.clear();
+  assert.equal(pending.size, 0, 'clearing cancels the delayed retry');
+});
+
+test('hard scan budgets never schedule a retry, even when the page keeps changing', () => {
+  for (const budget of ['rules', 'candidates', 'operations', 'characters']) {
+    const issues = [];
+    const { doc, h, pending, engine, step, watched } = scanHarness({
+      limits: { [budget]: 0 }, onProblem: (kind, error) => issues.push([kind, error?.budget])
+    });
+    doc.body.append(h(doc, 'div', { class: 'label' }, 'Sponsored'));
+    const rules = [{ selector: '.label:has-text(Sponsored)' }];
+    engine.setRules(rules);
+    if (budget !== 'rules') step();
+    engine.setRules(rules);
+    assert.deepEqual(issues, [['limit', budget]]);
+    assert.equal(watched(), null);
+    assert.equal(pending.size, 0);
+  }
 });
 
 test('offline compiler rejects malformed, non-UTF8 and excessive input without returning partial rules', () => {
