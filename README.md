@@ -51,6 +51,7 @@ To run userscripts on Chrome or Edge, turn on **Allow User Scripts** in Module E
 
 ## Recent changes
 
+- **[Scam protection](#scam-protection)** now detects common ClickFix fake CAPTCHA prompts, fake antivirus and tech support alerts, and deceptive browser updates. These checks are on by default.
 - **[Lockdown](#lockdown)** is a new optional mode for unfamiliar sites. You can turn it on before your first visit to block third-party scripts and frames, form submissions, new windows and downloads. It’s off by default.
 - **Firefox filtering** now covers hostnames with a trailing dot, such as `example.com.`. Wildcard exceptions in community lists also respect Module Engine's protected domains across all three browsers.
 - **Page protection** covers more pop-ups from embedded frames. The [Strict mode](#strict-mode) warning now appears on `www` sites when a service worker may limit protection.
@@ -76,7 +77,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
-- **Page protection** recognizes deceptive play and download buttons, fake verification instructions, support scams and browser update traps. It also warns about some sensitive account access requests. [Compare protection settings](#lockdown)
+- **Page protection** blocks deceptive play and download buttons, checks for [scam prompts](#scam-protection) and warns about some sensitive account access requests. [Compare protection settings](#lockdown)
 - **Signed list updates** check once on browser launch or extension reload when enabled. Open **Rules** to check manually or change the settings for ad filters and the optional Reported Threats list. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
@@ -139,6 +140,14 @@ If you [connect your own local LLM server](docs/USER_GUIDE.md#connect-your-own-l
 The site and its scripts can change the source text and read translations displayed on the page. Choose **Private translation** to keep the result off the site.
 
 **Review [userscript network access](docs/USER_GUIDE.md#userscript-http-requests) before connecting.** Allowing the extension's origin on your server can also allow requests from userscripts with HTTP or download access to that address. Those scripts can contact the server independently of Translator's site approvals.
+
+### Scam protection
+
+**Never paste a command into Windows Run or a terminal to prove you’re human.** A [ClickFix scam](https://www.microsoft.com/en-us/security/blog/2026/12/08/clickfix-campaign-targets-crypto-users-with-ai-coding-agent/) can disguise those instructions as a CAPTCHA.
+
+Module Engine hides matching popups and blocks suspicious buttons when it recognizes both the instructions and the action. It checks for fake verification steps, virus alerts that pressure you to call support, and urgent requests to install a browser update. On some sign-in pages, it also warns when an app requests sensitive access such as reading your email or files. You decide whether to approve.
+
+To manage these checks, open **All sites → Prompt & button protection**. Both **Install and scam prompts** and **Deceptive actions** are on by default. They can miss unfamiliar wording, other languages and permissions that don’t appear in the authorization URL. [How the checks work](docs/USER_GUIDE.md#notification-and-install-prompts)
 
 ### Lockdown
 
