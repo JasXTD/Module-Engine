@@ -1,13 +1,13 @@
 {
   "payload": {
     "format": "module-engine-ad-lists-v1",
-    "revision": 34,
+    "revision": 35,
     "files": {
       "ads.json": "9e824086797f284ed53f1149609cb8ca3cbf1ed4dc54f6cd62841adc20ef979f",
       "community.json": "ec46333960d37a52a09d71208e729f5fec621ebea96e17257aad0ef0fcdd51a5",
       "community-cosmetic.json": "b3d6476007a3a95e6ff8e6bf050cdbf59241b5d0a3dd43efc96a1a6c70301c73",
-      "community-info.json": "39887a76f1e1f2d85109d49363a1905d2aefbe490603e460c60e39e4f6f8c941"
+      "community-info.json": "555dd1e4d73056b9c654e249b50624a41f2f39553067f70d86a24d7a5ffba719"
     }
   },
-  "signature": "S2H1ahX50lTrCENG18tyvy/97sILFHU+DZ8AT/elJX+rCgUD6jKGoyCiuU00jZyRS7XTEhNQMz938qW8DVIjOw=="
+  "signature": "BRhSNy9+5gjEO8cHSXz8magAJB724qs82XxjlMie09UIQYwLrYTV8xp6L7lwCNjgL+xu8RNZNWX/zj/wlXaA3A=="
 }

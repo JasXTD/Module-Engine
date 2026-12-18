@@ -16,14 +16,14 @@
     {
       "id": "easylist-china",
       "title": "EasyList China",
-      "version": "202612181052",
-      "lastModified": "18 Dec 2026 10:52 UTC",
+      "version": "202612181102",
+      "lastModified": "18 Dec 2026 11:02 UTC",
       "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "updates": "download",
       "file": "community/easylistchina.txt",
       "license": "EasyList licence, https://easylist.to/pages/licence.html (GPL-3.0-or-later or CC BY-SA 3.0)",
-      "downloadedAtUtc": "2026-12-18T11:06:55Z",
-      "sha256": "d8976f7f88c0d98149263f6198b4a24d15c6d0a5be5f0531fa0d45dde4253ee7"
+      "downloadedAtUtc": "2026-12-18T11:11:27Z",
+      "sha256": "c42c72804ce2cd38501a6fb9bffd0759ba5abfa302fdb27a514fd45f602dc67e"
     },
     {
       "id": "easyprivacy",
