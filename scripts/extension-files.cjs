@@ -15,7 +15,7 @@ const files = Object.freeze([
     'community-info.json community.json malware.json reviewed-domains.json site-ad-hosts-info.json threat-evidence.json threat-policy.json threats.json trackers.json'),
   'src/appearance/website-theme.js',
   ...group('src/background', 'background.js backup-runtime.js community-updates.js debug-runtime.js modules.js network-log.js threat-updates.js'),
-  ...group('src/blocking', 'buttons.js community-lists.js content.js cosmetic.js evidence.js flags.js generic-static.js network.js notification-guard.js ' +
+  ...group('src/blocking', 'buttons.js clipboard-guard.js community-lists.js content.js cosmetic.js evidence.js flags.js generic-static.js lockdown.js network.js notification-guard.js ' +
     'overlays.js picker-core.js picker.js popups.js procedural.js prompts.js reddit.js scriptlets.js strict-guard.js youtube-fallback.js youtube.js'),
   ...group('src/shared', 'appearance-settings.js backup.js debug-protocol.js page-requests.js shared.js translator-server.js update-config.js'),
   ...group('src/translator', 'page.js translation.js'),

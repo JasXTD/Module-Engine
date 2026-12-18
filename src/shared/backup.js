@@ -3,7 +3,7 @@
   'use strict';
   const FORMAT = 'module-engine-backup', VERSION = 1, MAX_BYTES = 8 * 1024 * 1024;
   const core = globalThis.BlockAdsUserScriptCore;
-  const optionalSiteLists = ['strictGuardDomains', 'maximumProtectionHosts'];
+  const optionalSiteLists = ['strictGuardDomains', 'maximumProtectionHosts', 'lockdownDomains'];
   const fail = message => { throw new Error(message); };
   const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);

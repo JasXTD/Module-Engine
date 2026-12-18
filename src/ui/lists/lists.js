@@ -6,6 +6,7 @@ const api = typeof browser !== "undefined" ? browser : chrome;
 const byId = id => document.getElementById(id);
 // Removal is exact here: one row removes one entry, never a covering parent.
 const LISTS = {
+  lockdownDomains: { add: domain => ({ type: "SET_SITE_LOCKDOWN", domain, enabled: true }), remove: domain => ({ type: "REMOVE_LOCKDOWN_SITE", domain }), removeLabel: "Remove" },
   maximumProtectionHosts: { add: domain => ({ type: "SET_SITE_MAXIMUM", domain, enabled: true }), remove: domain => ({ type: "SET_SITE_MAXIMUM", domain, enabled: false }), removeLabel: "Remove" },
   promptAllowedDomains: { add: domain => ({ type: "SET_SITE_PROMPTS", domain, allowed: true }), remove: domain => ({ type: "REMOVE_PROMPT_SITE", domain }), removeLabel: "Protect" },
   cosmeticPausedDomains: { add: domain => ({ type: "SET_SITE_COSMETICS", domain, paused: true }), remove: domain => ({ type: "REMOVE_COSMETIC_SITE", domain }), removeLabel: "Enable hiding" },
@@ -417,6 +418,7 @@ function render() {
   const pauses = new Set(settings?.whitelistedDomains);
   const promptExceptions = new Set(settings?.promptAllowedDomains);
   const strictSites = new Set(settings?.strictGuardDomains);
+  const lockdownSites = new Set(settings?.lockdownDomains);
   const popupSites = new Set(settings?.popupBlockedDomains);
   for (const section of document.querySelectorAll("section[data-list]")) {
     const key = section.dataset.list;
@@ -428,10 +430,11 @@ function render() {
       const row = document.createElement("tr");
       const site = hostText(addCell(row, ""), domain);
       const maximum = key === "maximumProtectionHosts";
-      if (maximum || key === "strictGuardDomains" || key === "popupBlockedDomains") {
+      if (maximum || key === "lockdownDomains" || key === "strictGuardDomains" || key === "popupBlockedDomains") {
         const paused = BlockAds.whitelistScope(domain, pauses);
         const strict = BlockAds.whitelistScope(domain, strictSites);
-        const owner = strict || BlockAds.whitelistScope(domain, popupSites);
+        const lockdown = BlockAds.whitelistScope(domain, lockdownSites);
+        const owner = lockdown || strict || BlockAds.whitelistScope(domain, popupSites);
         const status = document.createElement("div");
         status.className = "muted";
         status.textContent = !protectionVerified ? "Protection not verified"
@@ -440,7 +443,7 @@ function render() {
           : maximum && BlockAds.whitelistScope(domain, promptExceptions) ? "Inactive · Site exception"
           : maximum && !(settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking) ? "Inactive · Filters off"
           : maximum ? "Deeper checks active"
-          : (strict ? "Strict mode" : "Standard mode") + (owner === domain ? " active" : ` via ${owner}`);
+          : (lockdown ? "Lockdown" : strict ? "Strict mode" : "Standard mode") + (owner === domain ? " active" : ` via ${owner}`);
         site.append(status);
       }
       addCell(row, maximum ? "This host only" : covers(domain));

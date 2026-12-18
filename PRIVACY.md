@@ -24,6 +24,10 @@ For tab-specific translation, extension session storage keeps the tab ID, site o
 
 If you choose **Always translate this site** or **Auto-translate this site with local LLM**, the extension saves that exact origin, engine and language pair in local browser storage for future visits. Server approvals also identify the saved connection. Private tabs neither save nor use these site defaults. **Restore original** pauses automatic translation in the current tab. Turn off the site switch or **Translator** to remove the saved site. The browser also stores your **Show translation notifications** preference locally. These settings exclude page paths, query strings and page text.
 
+## Page protection
+
+Scam and invisible frame checks run locally. The account access warning checks the requested permissions in the current authorization URL locally. These guards do not store or send the page text, account permission list or clipboard contents. The clipboard guard blocks scripted writes without reading your clipboard. Sites selected for Maximum Protection or Lockdown are stored with your extension settings and can be included in settings backups.
+
 ## Data kept in your browser
 
 With a tab data grant, an isolated userscript can store an object for each tab in browser session storage. With the separate getTabs grant, it can read its saved objects and their tab IDs across matching sites. Regular tabs, private tabs and Firefox containers stay separate. Tab data is excluded from backups and expires on tab close, script disable or replacement, module shutdown or browser session end.

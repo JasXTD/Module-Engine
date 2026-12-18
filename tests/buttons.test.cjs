@@ -49,6 +49,17 @@ test('disabled, cleared and invalidated documents do not inspect clicks; re-enab
   assert.deepEqual(problems,['fixture failure']);assert.equal(callbacks.size,11);
 });
 
+test('permission warnings distinguish sensitive consent from ordinary identity and unrelated query fields', () => {
+  const base = 'https://identity.example/';
+  const sensitive = context.BlockAdsButtons.sensitiveGrant;
+  for (const url of ['/oauth2/v2.0/authorize?client_id=demo&scope=openid+Mail.Read+offline_access',
+    '/o/oauth2/v2/auth?scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive&client_id=demo',
+    '/dialog/oauth?client_id=demo&scope=profile,contacts.readwrite']) assert.equal(sensitive(new URL(url, base)), true);
+  for (const url of ['/authorize?client_id=demo&scope=openid+email+profile', '/search?client_id=demo&scope=mail.read',
+    '/authorize?scope=mail.read', '/authorize?client_id=demo&scope=ordinary&redirect_uri=files.readwrite',
+    '/login?client_id=demo&scope=drive']) assert.equal(sensitive(new URL(url, base)), false);
+});
+
 test('only links that cover the player, or empty click traps, count as player overlays', () => {
   const { Document, h } = require('./mini-dom.cjs');
   const page = vm.createContext({ URL });

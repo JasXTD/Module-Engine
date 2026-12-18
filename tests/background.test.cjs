@@ -1494,6 +1494,45 @@ test('with the expiry switch on, crossing expiry during an edit and storage roll
   assert.equal((await h.send({ type: 'GET_STATE' })).threatStatus.available, false);
 });
 
+test('Lockdown adds independent site rules, respects pauses and survives backup and removal', async () => {
+  const h = harness(); await h.ready;
+  const host = 'watch.example', sub = 'shop.' + host;
+  const old = await backupExport(h);
+  const toggle = { type: 'SET_SITE_LOCKDOWN', domain: host, enabled: true };
+  assert.equal((await h.send({ ...toggle, enabled: 'true' })).ok, false);
+  assert.equal((await h.send(toggle, {id:'test', url:'https://watch.example/', tab:{id:2}})).ok, false);
+  assert.equal((await h.send(toggle)).ok, true);
+  const saved = await backupExport(h);
+  assert.deepEqual(JSON.parse(saved).data.settings.lockdownDomains, [host]);
+  assert.deepEqual(h.state.storage.strictGuardDomains, []);
+  assert.deepEqual(h.state.storage.popupBlockedDomains, []);
+  const policy = h.state.dynamic.find(rule => rule.action.type === 'modifyHeaders').action.responseHeaders[0];
+  assert.equal(policy.operation, 'append');
+  assert.match(policy.value, /sandbox allow-scripts allow-same-origin/);
+  assert.match(policy.value, /form-action 'none'/);
+  assert.doesNotMatch(policy.value, /allow-(forms|downloads|popups)/);
+  const thirdParty = h.state.dynamic.find(rule => rule.condition.domainType === 'thirdParty');
+  assert.equal(thirdParty.action.type, 'block');
+  assert.deepEqual(thirdParty.condition.initiatorDomains, [host]);
+  assert.deepEqual(thirdParty.condition.resourceTypes.sort(), ['script','sub_frame']);
+  assert.equal((await h.send({ type: 'SET_SITE_PAUSED', domain: sub, paused: true })).ok, true);
+  for (const id of ['popup-blocker', 'strict-guard', 'lockdown-guard', 'clipboard-guard']) {
+    const script = h.state.scripts.find(script => script.id === id);
+    assert.ok(script.matches.includes('*://*.' + host + '/*'));
+    assert.ok(script.excludeMatches.includes('*://*.' + sub + '/*'));
+  }
+  const preview = await backupPreview(h, old);
+  assert.ok(preview.changes.some(line => line.includes(host) && line.includes('Lockdown')));
+  assert.ok((await backupRestore(h, old, preview)).ok);
+  assert.deepEqual(h.state.storage.lockdownDomains, []);
+  assert.ok((await backupRestore(h, saved, await backupPreview(h, saved))).ok);
+  assert.equal((await h.send({type:'SET_SITE_STRICT',domain:host,enabled:true})).ok,true);
+  assert.equal((await h.send({...toggle, domain:sub, enabled:false})).ok,true);
+  assert.deepEqual(h.state.storage.lockdownDomains, []);
+  assert.deepEqual(h.state.storage.strictGuardDomains, [host]);
+  assert.equal(h.state.scripts.some(script => script.id === 'lockdown-guard'), false);
+});
+
 test('Maximum Protection follows the exact selected top host, exceptions and verified backup state', async () => {
   const h = harness(); await h.ready;
   const page = (host, top = null) => h.send({ type: 'GET_COSMETIC_STATE', maximumProtection: true }, {
@@ -1507,6 +1546,8 @@ test('Maximum Protection follows the exact selected top host, exceptions and ver
   assert.equal((await h.send({ ...toggle, domain: '*.watch.example' })).ok, false);
   assert.equal((await h.send({ ...toggle, domain: 'https://WWW.watch.example./movie' })).ok, true);
   assert.deepEqual(h.state.storage.maximumProtectionHosts, [host]);
+  const clipboard = () => h.state.scripts.find(script => script.id === 'clipboard-guard');
+  assert.deepEqual(clipboard().matches, ['*://www.watch.example/*']);
   assert.equal((await page(host)).maximumProtection, true);
   assert.equal((await page('embedded.example', host)).maximumProtection, true);
   for (const other of ['watch.example', 'child.' + host, 'elsewhere.example']) {
@@ -1518,11 +1559,13 @@ test('Maximum Protection follows the exact selected top host, exceptions and ver
     const patch = { notificationPromptBlocking: enabled, deceptivePromptBlocking: enabled, deceptiveButtonBlocking: enabled };
     assert.ok((await h.send({ type: 'UPDATE_SETTINGS', patch })).ok);
     assert.equal(Boolean((await page(host)).maximumProtection), enabled);
+    assert.equal(Boolean(clipboard()), enabled);
   }
   const saved = await backupExport(h);
   assert.deepEqual(JSON.parse(saved).data.settings.maximumProtectionHosts, [host]);
   await h.send({ type: 'SET_SITE_PROMPTS', domain: host, allowed: true });
   assert.equal(Boolean((await page(host)).maximumProtection), false);
+  assert.ok(clipboard().excludeMatches.includes('*://*.watch.example/*'));
   assert.equal((await page(host)).ads, true);
   await h.send({ type: 'SET_SITE_PROMPTS', domain: host, allowed: false });
   await h.send({ type: 'SET_SITE_PAUSED', domain: 'watch.example', paused: true });

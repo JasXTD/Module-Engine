@@ -42,6 +42,54 @@ test('a combined prompt matches both protections so either switch can cover it',
   assert.deepEqual(classify('Allow notifications and install this extension to watch', ['Allow', 'Install extension']), ['notification', 'install']);
 });
 
+test('scam prompts require both deceptive instructions and a matching action', () => {
+  const cases = [
+    ['Verify you are human. Press Windows + R, then Ctrl + V and press Enter.', 'Verify', 'verification'],
+    ['CAPTCHA check. Open PowerShell and paste the verification text.', 'Copy code', 'verification'],
+    ['Security alert! Your computer is infected. Call support immediately.', 'Call now', 'support'],
+    ['Windows Defender alert. Your PC has been locked.', 'Contact technical support', 'support'],
+    ['Your Chrome browser is out of date. Update now to continue.', 'Update Chrome', 'update'],
+    ['Critical Firefox update required', 'Download now', 'update']
+  ];
+  for (const [message, action, reason] of cases) {
+    assert.equal(BlockAdsPrompts.scamReason(message, action), reason);
+    assert.deepEqual(classify(message, [action]), ['scam']);
+    assert.deepEqual(classify(message, ['Dismiss']), []);
+    assert.deepEqual(classify('Beware of this scam. ' + message, [action]), []);
+  }
+  for (const [message, action] of [
+    ['Verify you are human', 'Verify'], ['Enter the code we emailed you', 'Copy code'],
+    ['Search the help center for Windows + R and Ctrl + V', 'Copy'],
+    ['Your browser is out of date', 'Update browser'], ['Get the newest release of Chrome', 'Download'],
+    ['Your PC is locked', 'Unlock'], ['Customer service is available now', 'Call support'],
+    ['Windows Defender detected a virus. Never call support.', 'Call now']
+  ]) assert.deepEqual(classify(message, [action]), [], message);
+});
+
+test('clipboard guard blocks replacements without reading data or cancelling native copy', async () => {
+  const calls = [], events = new Map();
+  class Clipboard {
+    write() { calls.push('write'); }
+    writeText() { calls.push('writeText'); }
+  }
+  class Document { execCommand(command) { calls.push(command); return true; } }
+  class HTMLIFrameElement {}
+  const window = { document: new Document(), Document, Clipboard, Event, HTMLIFrameElement, Promise, DOMException,
+    addEventListener(type, listener) { events.set(type,listener); } };
+  const script = fs.readFileSync(require.resolve('../src/blocking/clipboard-guard.js'), 'utf8');
+  vm.runInNewContext(script, {window});
+  const payload = new Proxy({}, {get(){throw Error('the page payload must not be read');}});
+  for (const method of ['writeText','write']) await assert.rejects(new Clipboard()[method](payload), {name:'NotAllowedError'});
+  for (const command of ['CoPy','cut']) assert.equal(window.document.execCommand(command),false);
+  assert.equal(window.document.execCommand('bold'),true);
+  assert.deepEqual(calls,['bold']);
+  for (const type of ['copy','cut']) {
+    const event=new Event(type,{cancelable:true});
+    events.get(type)(event);
+    assert.ok(event.cancelBubble && !event.defaultPrevented);
+  }
+});
+
 function realm(initial = 'default') {
   let permission = initial;
   const calls = { request: 0, subscribe: 0, events: [] };

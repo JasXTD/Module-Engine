@@ -1,7 +1,7 @@
-// node tests/page-load-browser.cjs chrome <unpacked> [other-unpacked]
+// node tests/page-load-browser.cjs <chrome|edge|firefox> <unpacked> [other-unpacked] [--lockdown-first|--lockdown-second]
 // Compare fresh profiles offline. Timing comes from the page, not CDP round trips.
 'use strict';
-const { chromium, navigationContextError } = require('./browser-smoke.cjs');
+const { chromium, firefox, navigationContextError } = require('./browser-smoke.cjs');
 const fs = require('node:fs/promises'), http = require('node:http'), os = require('node:os'), path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -20,19 +20,26 @@ function serve(req, res) {
 const server = http.createServer((req,res) => { if (!serve(req,res)) res.end(); });
 const deny = http.createServer((req, res) => { res.writeHead(403); res.end(); });
 deny.on('connect', (_, socket) => socket.destroy());
-async function withProfile(dir, port, proxy, run) {
+async function withProfile(dir, port, proxy, run, lockdown = false) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'module-load-'));
   let browser;
   try {
     const started = Date.now();
-    browser = await chromium(path.resolve(dir), path.join(temp,'profile'), proxy);
+    const launch = process.argv[2] === 'firefox' ? firefox : chromium;
+    browser = await launch(path.resolve(dir), path.join(temp,'profile'), proxy);
     // Loading an unpacked extension can return before Chromium has installed
     // its static rules. Wait for the same verified state as the smoke tests.
     while (!await browser.evaluate('typeof currentSettings !== "undefined" && currentSettings !== null && !busy')) {
       if (Date.now() - started > 60000) throw new Error('Extension settings unavailable');
       await wait(25);
     }
-    const enabled = await browser.evaluate('chrome.declarativeNetRequest.getEnabledRulesets()');
+    if (lockdown) {
+      const verified = await browser.evaluate(`api.runtime.sendMessage({
+        type:'SET_SITE_LOCKDOWN', domain:'127.0.0.1', enabled:true
+      }).then(response => response.ok && response.settings.lockdownDomains.includes('127.0.0.1'))`);
+      if (!verified) throw new Error('Lockdown was not enabled for the test site');
+    }
+    const enabled = await browser.evaluate('api.declarativeNetRequest.getEnabledRulesets()');
     if (['community_ruleset','ads_ruleset','trackers_ruleset'].some(id => !enabled.includes(id))) {
       throw new Error('Missing default rulesets ' + enabled);
     }
@@ -52,7 +59,7 @@ async function withProfile(dir, port, proxy, run) {
         await wait(10);
       }
     });
-    console.log(JSON.stringify({dir, enabled, readyMs, counts, samples:samples.map(times => times.map(t => +t.toFixed(1)))}));
+    console.log(JSON.stringify({dir, lockdown, version:browser.version.product || browser.version.browserVersion, enabled, readyMs, counts, samples:samples.map(times => times.map(t => +t.toFixed(1)))}));
   } finally {
     try { await browser?.close(); }
     finally { await fs.rm(temp, {recursive:true, force:true, maxRetries:5}); }
@@ -70,12 +77,14 @@ async function measure(first, second) {
 module.exports = { serve, counts, measure };
 if (require.main === module) (async () => {
   const dirs = process.argv.slice(3);
+  const lockdown = ['--lockdown-first', '--lockdown-second'].includes(dirs.at(-1)) ? dirs.pop() : null;
+  if (lockdown && dirs.length !== 2) throw new Error('Lockdown comparison requires two unpacked builds');
   if (!dirs.length || dirs.length > 2) throw new Error('Supply one or two unpacked extension directories');
   const port = await listen(server), proxy = await listen(deny);
   try {
     await withProfile(dirs[0], port, proxy, first => dirs[1]
-      ? withProfile(dirs[1], port, proxy, second => measure(first, second))
-      : measure(first));
+      ? withProfile(dirs[1], port, proxy, second => measure(first, second), lockdown === '--lockdown-second')
+      : measure(first), lockdown === '--lockdown-first');
   }
   finally { server.close(); deny.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

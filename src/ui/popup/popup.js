@@ -30,6 +30,7 @@ const toggleSitePrompts = byId("toggleSitePrompts");
 const toggleMaximum = byId("toggleMaximum");
 const togglePopups = byId("togglePopups");
 const toggleStrictGuard = byId("toggleStrictGuard");
+const toggleLockdown = byId("toggleLockdown");
 const toggleCommunity = byId("toggleCommunity");
 const communityStatusEl = byId("communityStatus");
 let communityInfo = null;
@@ -77,19 +78,19 @@ async function detectActiveTabDomain() {
 
 // A slow page must never hold up the popup controls. Ask the top document
 // once per settings snapshot and ignore replies after a new snapshot arrives.
-async function showStrictCoverage(settings, strictScope, paused) {
+async function showStrictCoverage(settings, strictScope, paused, locked) {
   if (strictStatusFor === settings) return;
   strictStatusFor = settings;
   const info = byId("strictGuardScope");
   const inherited = strictScope && strictScope !== activeHostname;
   function show(warning = "") {
-    const parent = inherited ? `Turning this off changes ${strictScope} and its subdomains` : "";
+    const parent = inherited && !locked ? `Turning this off changes ${strictScope} and its subdomains` : "";
     info.classList.toggle("warning", Boolean(warning));
     info.textContent = paused ? "Inactive while protection is paused"
       : [warning, parent].filter(Boolean).join(" ") || "Also blocks new tabs, windows and downloads from this page";
   }
   if (paused || !strictScope) return show();
-  show("Protection unconfirmed. Reload the page to apply Strict mode.");
+  show(locked ? "Protection unconfirmed. Reload the page to apply Lockdown." : "Protection unconfirmed. Reload the page to apply Strict mode.");
   if (activeTabId === null) return;
   let result;
   try {
@@ -104,6 +105,8 @@ async function showStrictCoverage(settings, strictScope, paused) {
     return;
   }
   if (settings !== currentSettings || typeof result.limited !== "boolean") return;
+  if (Boolean(locked) !== Boolean(result.locked)) return show("Protection unconfirmed. Reload the page after changing Lockdown.");
+  if (locked && result.limited) return show("Limited protection. A service worker may bypass Lockdown. Forms, frames or downloads may still work.");
   show(result.limited ? "Limited protection. A service worker may bypass the sandbox. Some tabs or downloads may still open." : "");
 }
 
@@ -210,12 +213,19 @@ function renderUI() {
   const promptsEnabled = settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking;
   toggleSitePrompts.checked = !promptScope;
   toggleSitePrompts.disabled = busy || !settings.enabled || !activeHostname || Boolean(scope) || !promptsEnabled;
-  toggleMaximum.checked = Boolean(exactHostname && settings.maximumProtectionHosts?.includes(exactHostname));
-  toggleMaximum.disabled = !exactHostname || toggleSitePrompts.disabled || Boolean(promptScope);
+  const locked = activeHostname && whitelistScope(activeHostname, settings.lockdownDomains || []);
+  toggleLockdown.checked = Boolean(locked);
+  toggleLockdown.disabled = busy || !settings.enabled || !activeHostname || Boolean(scope);
+  byId("lockdownScope").textContent = locked
+    ? "Covers " + locked + " and subdomains. Blocks third-party scripts and frames, forms, new windows and downloads. Reload after changing."
+    : "Blocks third-party scripts and frames, forms, new windows and downloads. May break videos or sign-in.";
+  toggleMaximum.checked = Boolean(locked || exactHostname && settings.maximumProtectionHosts?.includes(exactHostname));
+  toggleMaximum.disabled = !exactHostname || toggleSitePrompts.disabled || Boolean(promptScope) || Boolean(locked);
   byId("maximumScope").textContent = !exactHostname ? "Available on HTTP(S) pages"
     : !settings.enabled || scope ? "Inactive while protection is paused"
     : !promptsEnabled || promptScope ? "Requires prompt or button protection on this site"
-    : `Deeper prompt and button checks on ${exactHostname} only. Uses more CPU.`;
+    : (locked ? "Included in Lockdown." : `Deeper checks on ${exactHostname} only. Uses more CPU.`) +
+      (settings.deceptiveButtonBlocking ? " Guards invisible frames and blocks page clipboard writes after reload." : "");
   // The site note below these switches asks for a reload, so they do not repeat it.
   byId('promptScope').textContent = !activeHostname ? "Available on HTTP(S) pages"
     : scope ? "Inactive while this site is paused"
@@ -223,18 +233,18 @@ function renderUI() {
     : promptScope ? `Prompts and buttons allowed on ${promptScope} and its subdomains`
     : "Turn off to allow prompts and buttons on a trusted site";
   // The same "covered by this domain or a parent" lookup as site pauses.
-  const popupScope = activeHostname ? whitelistScope(activeHostname, settings.popupBlockedDomains) : "";
+  const popupScope = locked || (activeHostname ? whitelistScope(activeHostname, settings.popupBlockedDomains) : "");
   togglePopups.checked = Boolean(popupScope);
-  togglePopups.disabled = busy || !settings.enabled || !activeHostname;
+  togglePopups.disabled = busy || !settings.enabled || !activeHostname || Boolean(locked);
   popupScopeEl.textContent = !activeHostname ? "Available on HTTP(S) pages"
     : scope ? "Inactive while this site is paused"
     : popupScope ? `On for ${popupScope} and its subdomains`
     : "Stops pop-ups, frame takeovers and scripted page changes";
-  const strictScope = activeHostname ? whitelistScope(activeHostname, settings.strictGuardDomains) : "";
+  const strictScope = locked || (activeHostname ? whitelistScope(activeHostname, settings.strictGuardDomains) : "");
   byId("strictGuardRow").hidden = !popupScope;
   toggleStrictGuard.checked = Boolean(strictScope);
-  toggleStrictGuard.disabled = busy || !settings.enabled || !popupScope || Boolean(scope);
-  void showStrictCoverage(settings, strictScope, !settings.enabled || Boolean(scope));
+  toggleStrictGuard.disabled = busy || !settings.enabled || !popupScope || Boolean(scope) || Boolean(locked);
+  void showStrictCoverage(settings, strictScope, !settings.enabled || Boolean(scope), locked);
   const customNetworkBlocks = BlockAdsNetwork.parse(settings.customNetworkFilters ?? "").some(rule => rule.action.type === "block");
   const anyFilters = Boolean(popupScope) || settings.cosmeticFiltering || promptsEnabled && !promptScope || settings.customBlockedDomains.length > 0 || customNetworkBlocks ||
     settings.rulesets.ads_ruleset || settings.rulesets.trackers_ruleset || settings.rulesets.community_ruleset || (settings.rulesets.threats_ruleset && threatStatus?.available);
@@ -452,6 +462,9 @@ toggleStrictGuard.addEventListener("change", () => {
   if (!currentSettings || !activeHostname) return;
   runCommand({ type: "SET_SITE_STRICT", domain: activeHostname, enabled: toggleStrictGuard.checked });
 });
+toggleLockdown.addEventListener("change", () => {
+  if (currentSettings && activeHostname) runCommand({ type: "SET_SITE_LOCKDOWN", domain: activeHostname, enabled: toggleLockdown.checked });
+});
 siteWhitelistBtn.addEventListener("click", () => {
   if (!currentSettings || !activeHostname) return;
   runCommand({
@@ -473,7 +486,7 @@ allowForm.addEventListener("submit", async event => {
 });
 retryButton.addEventListener("click", () => runCommand({ type: "GET_STATE" }));
 api.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains", "maximumProtectionHosts"].some(key => key in changes)) return;
+  if (area !== "local" || !["enabled", "rulesets", "cosmeticFiltering", "genericCosmeticFiltering", "proceduralFiltering", "scriptletFiltering", "cosmeticPausedDomains", "customCosmeticFilters", "customNetworkFilters", "flagSuspects", "whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "lockdownDomains", "allowedDomains", "threatStatus", "communityStatus", "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains", "maximumProtectionHosts"].some(key => key in changes)) return;
   if (busy) refreshPending = true;
   else void runCommand({ type: "GET_STATE" }, true);
 });

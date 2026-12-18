@@ -103,9 +103,10 @@ const DEFAULT_SETTINGS = {
   customBlockedDomains: [],
   popupBlockedDomains: [],
   strictGuardDomains: [],
+  lockdownDomains: [],
   allowedDomains: []
 };
-const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains", "maximumProtectionHosts"];
+const DOMAIN_LIST_KEYS = ["whitelistedDomains", "customBlockedDomains", "popupBlockedDomains", "strictGuardDomains", "lockdownDomains", "allowedDomains", "cosmeticPausedDomains", "promptAllowedDomains", "maximumProtectionHosts"];
 const domainNormalizer = key => ["customBlockedDomains", "allowedDomains", "maximumProtectionHosts"].includes(key) ? normalizeRequestHost : normalizeDomain;
 // Always-allowed domains override every list rule (1-3, including community
 // $important) but not reported threats (5) or custom blocks (50).
@@ -117,6 +118,7 @@ const ALLOWED_DOMAIN_PRIORITY = 4;
 const STRICT_GUARD_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-modals " +
   "allow-orientation-lock allow-pointer-lock allow-presentation allow-storage-access-by-user-activation";
 const PAGE_GUARD_SANDBOX = STRICT_GUARD_SANDBOX + " allow-popups allow-popups-to-escape-sandbox allow-downloads";
+const LOCKDOWN_SANDBOX = "sandbox allow-scripts allow-same-origin allow-presentation allow-orientation-lock allow-pointer-lock; form-action 'none'; object-src 'none'";
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
 const ALL_RESOURCE_TYPES = [
   "main_frame", "sub_frame", "stylesheet", "script", "image", "font", "object",
@@ -491,8 +493,9 @@ async function injectPopupFrame(sender, settings, active) {
   // The top document already gets the registered guard at document_start.
   if (outermost(sender)) return false;
   const topHost = urlParts(topPageURL(sender)).host;
-  if (!active || !topHost || !Number.isInteger(sender.frameId) || typeof sender.documentId !== "string" || !sender.documentId ||
-      !settings.popupBlockedDomains.some(domain => domainMatches(topHost, domain))) return false;
+  if (!active || !topHost || !Number.isInteger(sender.frameId) || typeof sender.documentId !== "string" || !sender.documentId) return false;
+  const locked = settings.lockdownDomains.some(domain => domainMatches(topHost, domain));
+  if (!locked && !settings.popupBlockedDomains.some(domain => domainMatches(topHost, domain))) return false;
   try {
     // Registered scripts cover matching frames at document_start. Targeting the
     // sending document also covers cross-origin children without following a navigation.
@@ -500,8 +503,10 @@ async function injectPopupFrame(sender, settings, active) {
     const injections = [api.scripting.executeScript({ target, files: ["src/blocking/popups.js"], world: "MAIN", injectImmediately: true })];
     // Only the top document's selection applies to its children. Registering
     // Strict in all matching frames would also affect unrelated embedding sites.
-    if (sender.frameId > 0 && settings.strictGuardDomains.some(domain => domainMatches(topHost, domain))) {
-      injections.push(api.scripting.executeScript({ target, files: ["src/blocking/strict-guard.js"], world: "ISOLATED", injectImmediately: true }));
+    if (sender.frameId > 0 && (locked || settings.strictGuardDomains.some(domain => domainMatches(topHost, domain)))) {
+      const files = ["src/blocking/strict-guard.js"];
+      if (locked) files.push("src/blocking/lockdown.js");
+      injections.push(api.scripting.executeScript({ target, files, world: "ISOLATED", injectImmediately: true }));
     }
     await Promise.all(injections);
     return true;
@@ -1139,8 +1144,8 @@ function describeChanges(before, after, includeFilterCounts = true) {
   if (before.proceduralFiltering !== after.proceduralFiltering) changes.push(`Advanced page hiding turned ${onOff(after.proceduralFiltering)}`);
   if (before.scriptletFiltering !== after.scriptletFiltering) changes.push(`Scriptlet filters turned ${onOff(after.scriptletFiltering)}`);
   if (before.notificationPromptBlocking !== after.notificationPromptBlocking) changes.push(`Notification request protection turned ${onOff(after.notificationPromptBlocking)}`);
-  if (before.deceptivePromptBlocking !== after.deceptivePromptBlocking) changes.push(`Deceptive install prompt protection turned ${onOff(after.deceptivePromptBlocking)}`);
-  if (before.deceptiveButtonBlocking !== after.deceptiveButtonBlocking) changes.push(`Deceptive button protection turned ${onOff(after.deceptiveButtonBlocking)}`);
+  if (before.deceptivePromptBlocking !== after.deceptivePromptBlocking) changes.push(`Install and scam prompt protection turned ${onOff(after.deceptivePromptBlocking)}`);
+  if (before.deceptiveButtonBlocking !== after.deceptiveButtonBlocking) changes.push(`Deceptive action protection turned ${onOff(after.deceptiveButtonBlocking)}`);
   if (includeFilterCounts && before.customCosmeticFilters !== after.customCosmeticFilters) changes.push(`Saved ${customCosmeticRules(after.customCosmeticFilters).length} custom cosmetic rules`);
   if (includeFilterCounts && before.customNetworkFilters !== after.customNetworkFilters) changes.push(`Saved ${customNetworkRules(after.customNetworkFilters).length} custom network rules`);
   if (before.flagSuspects !== after.flagSuspects) changes.push(`Flagging suspected ads turned ${onOff(after.flagSuspects)}`);
@@ -1172,6 +1177,7 @@ function describeChanges(before, after, includeFilterCounts = true) {
   }
   changesFor("popupBlockedDomains", guardChange("Pop-up blocking"));
   changesFor("strictGuardDomains", guardChange("Strict mode"));
+  changesFor("lockdownDomains", guardChange("Lockdown"));
   return changes;
 }
 
@@ -1640,6 +1646,16 @@ function makeDynamicRules(settings, reserved = 0) {
   addGuard(settings.popupBlockedDomains.filter(domain => !whitelistScope(domain, strict)), PAGE_GUARD_SANDBOX,
     [...new Set([...settings.whitelistedDomains, ...strict])]);
   addGuard(settings.strictGuardDomains, STRICT_GUARD_SANDBOX, settings.whitelistedDomains);
+  if (settings.lockdownDomains.length) {
+    // Independent of saved popup/Strict choices. Appending CSP retains the
+    // site's own restrictions. DNR uses the browser's third-party decision.
+    addGuard(settings.lockdownDomains, LOCKDOWN_SANDBOX, settings.whitelistedDomains);
+    add({ priority: 100, action: { type: "block" }, condition: {
+      initiatorDomains: settings.lockdownDomains.flatMap(siteHostnames),
+      domainType: "thirdParty", resourceTypes: ["script", "sub_frame"],
+      ...(settings.whitelistedDomains.length ? { excludedInitiatorDomains: settings.whitelistedDomains.flatMap(siteHostnames) } : {})
+    } });
+  }
   const limit = dynamicRuleLimit();
   if (rules.length + reserved > limit) {
     throw new Error(`Too many custom network and domain rules for this browser (limit ${limit}${reserved ? `, including ${reserved} reported-threat rules` : ""}).`);
@@ -1714,14 +1730,27 @@ function makePageScripts(settings, data) {
       runAt: "document_start"
     });
   };
-  addGuardScript(settings.popupBlockedDomains, {
+  const withLockdown = domains => [...new Set([...domains, ...settings.lockdownDomains])];
+  addGuardScript(withLockdown(settings.popupBlockedDomains), {
     id: POPUP_SCRIPT_ID, js: ["src/blocking/popups.js"], world: "MAIN", allFrames: true, matchOriginAsFallback: true
   });
   // Service workers can supply a document without passing through the
   // response-header rule. Start the independent guard before page scripts.
-  addGuardScript(settings.strictGuardDomains, {
+  addGuardScript(withLockdown(settings.strictGuardDomains), {
     id: "strict-guard", js: ["src/blocking/strict-guard.js"], world: "ISOLATED", allFrames: false
   });
+  addGuardScript(settings.lockdownDomains, {
+    id: "lockdown-guard", js: ["src/blocking/lockdown.js"], world: "ISOLATED", allFrames: false
+  });
+  if (settings.deceptiveButtonBlocking && (settings.lockdownDomains.length || settings.maximumProtectionHosts.length)) {
+    const exact = settings.maximumProtectionHosts.flatMap(siteHostnames).map(host => "*://" + host + "/*");
+    scripts.push({
+      id: "clipboard-guard", world: "MAIN", allFrames: false, runAt: "document_start",
+      matches: [...new Set([...exact, ...settings.lockdownDomains.flatMap(guardPatterns)])],
+      excludeMatches: sitesPatterns([...settings.whitelistedDomains, ...settings.promptAllowedDomains]),
+      js: ["src/blocking/clipboard-guard.js"], css: []
+    });
+  }
   if (settings.notificationPromptBlocking) {
     scripts.push({
       id: "notification-guard",
@@ -1915,6 +1944,15 @@ function editSettings(current, message) {
   } else if (message.type === "REMOVE_ALLOWED_DOMAIN") {
     const domain = normalizeRequestHost(message.domain);
     next.allowedDomains = current.allowedDomains.filter(item => item !== domain);
+  } else if (message.type === "SET_SITE_LOCKDOWN" || message.type === "REMOVE_LOCKDOWN_SITE") {
+    const domain = normalizeDomain(message.domain);
+    if (message.type === "REMOVE_LOCKDOWN_SITE") {
+      next.lockdownDomains = current.lockdownDomains.filter(item => item !== domain);
+    } else {
+      if (typeof message.enabled !== "boolean") throw new Error("Invalid Lockdown setting.");
+      next.lockdownDomains = message.enabled ? [...current.lockdownDomains, domain]
+        : current.lockdownDomains.filter(item => !domainMatches(domain, item));
+    }
   } else if (message.type === "SET_SITE_STRICT") {
     const domain = normalizeDomain(message.domain);
     if (typeof message.enabled !== "boolean") throw new Error("Invalid Strict mode setting.");
@@ -2091,7 +2129,7 @@ function websiteTheme(value, url) {
 
 // Content scripts get invalidations or a tab-specific decision. Never forward
 // raw storage changes, full exception lists, server settings or credentials.
-const PAGE_KEYS = ["enabled", "rulesets", "cosmeticFiltering", "flagSuspects", "whitelistedDomains", "popupBlockedDomains",
+const PAGE_KEYS = ["enabled", "rulesets", "cosmeticFiltering", "flagSuspects", "whitelistedDomains", "popupBlockedDomains", "lockdownDomains",
   "genericCosmeticFiltering", "proceduralFiltering", "customCosmeticFilters", "cosmeticPausedDomains",
   "notificationPromptBlocking", "deceptivePromptBlocking", "deceptiveButtonBlocking", "promptAllowedDomains", "maximumProtectionHosts"];
 let pageTabQuery;
@@ -2619,9 +2657,11 @@ function answerPageSettings(message, sender, sendResponse, activeRequest = () =>
     const promptsActive = active && !hosts.some(host => settings.promptAllowedDomains.some(domain => domainMatches(host, domain)));
     // Use the browser's top document, never the frame or a host supplied in the request.
     const top = topPageURL(sender);
-    const maximumProtection = promptsActive && settings.maximumProtectionHosts.length > 0 &&
+    const topHost = promptsActive && (settings.lockdownDomains.length || settings.maximumProtectionHosts.length) ? urlParts(top).host : "";
+    const locked = topHost && settings.lockdownDomains.some(domain => domainMatches(topHost, domain));
+    const maximumProtection = promptsActive && (locked || settings.maximumProtectionHosts.length > 0) &&
       (settings.notificationPromptBlocking || settings.deceptivePromptBlocking || settings.deceptiveButtonBlocking) &&
-      /^https?:\/\//i.test(top || "") && settings.maximumProtectionHosts.includes(urlParts(top).host);
+      /^https?:\/\//i.test(top || "") && (locked || settings.maximumProtectionHosts.includes(topHost));
     const enabled = active && settings.cosmeticFiltering &&
       !hosts.some(host => settings.cosmeticPausedDomains.some(domain => domainMatches(host, domain)));
     const popupGuard = message.installPopupGuard === true && await injectPopupFrame(sender, settings, active);
@@ -2871,7 +2911,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (!message || !["GET_STATE", "UPDATE_SETTINGS", "ADD_CUSTOM_DOMAIN", "REMOVE_CUSTOM_DOMAIN",
-    "ADD_ALLOWED_DOMAIN", "REMOVE_ALLOWED_DOMAIN", "SET_SITE_PAUSED", "SET_SITE_POPUPS",
+    "ADD_ALLOWED_DOMAIN", "REMOVE_ALLOWED_DOMAIN", "SET_SITE_PAUSED", "SET_SITE_POPUPS", "SET_SITE_LOCKDOWN", "REMOVE_LOCKDOWN_SITE",
     "REMOVE_PAUSED_SITE", "REMOVE_POPUP_SITE", "SET_SITE_STRICT", "REMOVE_STRICT_SITE", "SET_SITE_COSMETICS", "REMOVE_COSMETIC_SITE", "SET_SITE_MAXIMUM", "SET_SITE_PROMPTS", "REMOVE_PROMPT_SITE", "SAVE_COSMETIC_FILTERS", "SAVE_NETWORK_FILTERS"].includes(message.type)) return false;
   if (!fromExtensionPage(sender)) {
     sendResponse({ ok: false, error: "Settings can only be changed from the extension interface." });

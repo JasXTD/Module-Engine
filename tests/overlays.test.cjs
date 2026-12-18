@@ -204,6 +204,31 @@ test('a mid-sized feed yields before finishing and never drops the last prompt',
   assert.deepEqual(problems, []);
 });
 
+test('transparent frame checks preserve authored locks, release retired frames and skip Normal', () => {
+  const {doc, engine, prompts, drain, rescan, problems} = setup();
+  const frame = h(doc, 'iframe', {}), off = h(doc, 'iframe', { inert: '' });
+  const wrapper = h(doc, 'div', {stylesheet:{opacity:'0.01'}},frame);
+  const group = h(doc,'div',{stylesheet:{opacity:'0'}},off,h(doc,'button',{},'Help'));
+  doc.body.append(wrapper,group);
+  engine.setRules([prompts.install]); drain();
+  assert.equal(frame.hasAttribute('inert'),false);
+  engine.setRules([],false,true); drain();
+  assert.ok(frame.hasAttribute('inert') && wrapper.hasAttribute('inert'));
+  assert.equal(group.hasAttribute('inert'),false);
+  wrapper.stylesheet.opacity = '1'; rescan({type:'attributes',attributeName:'style',target:wrapper});
+  assert.ok(!frame.hasAttribute('inert') && !wrapper.hasAttribute('inert'));
+  frame.stylesheet.opacity = '0'; rescan();
+  assert.ok(frame.hasAttribute('inert'));
+  frame.remove(); rescan();
+  assert.equal(frame.hasAttribute('inert'),false);
+  wrapper.append(frame); rescan();
+  engine.clear();
+  assert.equal(frame.hasAttribute('inert'),false);
+  assert.equal(off.hasAttribute('inert'),true);
+  assert.equal(doc.defaultView.listeners.get('transitionend').length,0);
+  assert.deepEqual(problems,[]);
+});
+
 test('Maximum Protection coalesces bursts and changing the mode cancels pending scans', () => {
   const { doc, engine, prompts, tick, notify, timers, delays, isHidden } = setup();
   engine.setRules([prompts.notification]);

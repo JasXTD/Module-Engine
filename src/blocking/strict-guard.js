@@ -51,5 +51,7 @@
   }
   const workerAtStart = workerInvolved();
   // Queried only within this extension's isolated top-frame world.
-  globalThis.moduleEngineStrictCoverage = () => ({ host: location.hostname, limited: workerAtStart || workerInvolved() });
+  globalThis.moduleEngineStrictCoverage = () => ({
+    host: location.hostname, limited: workerAtStart || workerInvolved(), locked: globalThis.moduleEngineLockdown === true
+  });
 })();

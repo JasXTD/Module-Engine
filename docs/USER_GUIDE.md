@@ -476,7 +476,7 @@ Add a site that looks wrong to the list. A page's first moment can still be ligh
 In the popup, under **All sites → Prompt & button protection**, the two prompt switches start on, including when upgrading an older installation:
 
 - **Notification requests** answers new page requests with `denied` and rejects the page's push-subscription prompt path with `NotAllowedError`. It also hides recognized English notification reminders, including “Click Allow to prove you are human” overlays with an Allow button.
-- **Deceptive install prompts** hides recognized English dialogs and fixed overlays asking you to install/update a codec, player, plug-in or browser extension to play, watch, download or continue. It requires both the claim and an install action. Ordinary inline download links, product pages, articles, warning text and unrelated dialogs are preserved by the conservative rules.
+- **Install and scam prompts** hides recognized English dialogs and fixed overlays demanding a codec, player, plug-in or browser extension to continue. It also looks for fake human verification that asks you to paste commands into a terminal or Run dialog, virus alerts pressuring you to call support, and urgent browser update traps. These checks require a matching action alongside the claim. Never paste a command into a system prompt to verify yourself.
 
 To allow prompts and button actions on a trusted site, turn off **Prompt & button protection** on the popup's **This site** tab, or add the hostname under **Rules → Prompt and button exceptions**. This exception includes subdomains and leaves ad blocking active. Removing an exception from the Rules page removes that exact row; enabling protection in the popup removes covering parent exceptions, as with the existing site-pause controls. A full site pause or the master switch also disables these protections. Prompt filtering is independent of **Cosmetic Element Hiding**.
 
@@ -490,19 +490,34 @@ Unknown wording, other languages, closed shadow roots and prompts inside protect
 
 Turn on **This site → Maximum Protection** in the popup to look deeper for deceptive prompts and play or download buttons. It starts off for every host. To review, add or remove hosts, open **Rules → Maximum Protection**.
 
-Only the exact hostname shown gets these checks, including frames embedded on its pages. For example, selecting `www.youtube.com` leaves `youtube.com` and `music.youtube.com` at their usual settings. Changes apply to open pages. Site pauses, prompt exceptions and disabled filters still take priority.
+Only the exact hostname shown gets these checks, including frames embedded on its pages. For example, selecting `www.youtube.com` leaves `youtube.com` and `music.youtube.com` at their usual settings. Site pauses, prompt exceptions and disabled filters still take priority.
+
+With **Deceptive actions** enabled, Maximum Protection also disables clicks and focus on nearly transparent frames it detects. After a reload it blocks scripted clipboard writes and copy or cut overrides in the top page and accessible same-origin frames. Native copy and cut still work, but site copy buttons and rich editors may break. It does not inspect your clipboard. Cross-origin frames, page code that bypasses the hooks and tricks that use visible frames can still get through.
 
 The extra checks can use more CPU on busy pages. Leave this off on video sites if playback is your priority. Standard ad and tracker blocking, browser permissions and Strict mode settings stay the same either way.
 
+### Lockdown
+
+This optional setting starts off. Add the domain in **Rules → Lockdown** before you visit, or turn it on under **This site → Lockdown** and reload. It covers the displayed domain and subdomains. Choosing `www.example.com` here covers `example.com` and its subdomains.
+
+Lockdown includes Maximum Protection, pop-up blocking and Strict mode. It blocks third-party scripts and frames requested by the site and restricts forms, new tabs, windows and downloads. First-party scripts and direct media remain eligible to load under the existing filters. External players, sign-in and checkout may stop working. A script running on the site can still send data, including what you type. Avoid entering sensitive information on unfamiliar sites.
+
+**Limited protection** means a service worker may have served the page without the network sandbox. Module Engine still intercepts common form submissions, new-window actions and download clicks. Some navigations, programmatic submissions and downloads can get through. A full pause suspends Lockdown. Prompt exceptions and global prompt switches still apply to the corresponding page checks.
+
+Reload after changing Lockdown. Turning it off in the popup removes covering entries, including a parent domain. To remove only one entry use **Rules → Lockdown**. Your separate Maximum, pop-up and Strict settings are preserved.
+
 ## Deceptive play and download buttons
 
-In the popup, **All sites → Prompt & button protection → Deceptive play/download buttons** starts on, including on upgrade. Reload the extension and existing websites after installing this version. Later button-setting changes take effect in open pages without reloading.
+In the popup, **All sites → Prompt & button protection → Deceptive actions** starts on, including on upgrade. Reload the extension and existing websites after installing this version. Button checks respond to changes on open pages. Reload for changes to the clipboard guard.
 
 Once the page has received its protection settings, it stops these recognizable actions before ordinary page click handlers and link navigation:
 
 - A Play/Download control inside an explicitly marked ad placement or a small nearby visible Ad/Advertisement/Sponsored label.
 - An external link covering a real video player (at least half of the video), including an empty link trapping the click. A player's own title, channel or "watch on" link over a strip of the video stays usable.
 - A Play control linking to an installer or script filename, such as `.exe`, `.msi`, `.crx`, `.xpi` or `.ps1`.
+- A button near matching fake verification, antivirus, support or browser update instructions.
+
+On recognized authorization pages, a warning may appear when the URL explicitly asks for sensitive account permissions such as email or file access. It leaves approval to you. Check the app and permission list even when no warning appears. Basic sign-in and requests whose permissions are hidden from the URL do not trigger this warning.
 
 The brief notice explains the matching reason and lets clicks pass through it. It disappears automatically; the guard does not remove controls, lock scrolling, move focus or replay a blocked action. Ordinary software Download links, direct media links and player controls stay available unless they match one of the additional signals. A Download label or a third-party destination by itself is insufficient.
 

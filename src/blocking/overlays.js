@@ -32,6 +32,9 @@
     // prompt lock and must survive the prompt.
     const baseline = new Map();
     let enabled = false, maximum = false, timer = null, rules = [], scanJob = null, rescan = false;
+    let guardFrames = false, hasFrames = false;
+    const frameEvents = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel'];
+    const protectedFrames = new Set();
     const now = () => win.performance?.now() ?? 0;
     const css = `[${marker}] { display: none !important; pointer-events: none !important; }`;
     const groups = new Map(), added = new Set(), changed = new Set();
@@ -114,6 +117,10 @@
 
     function indexElement(node, selector) {
       if (!nativeMatches.call(node, selector)) { index.delete(node); recheck.delete(node); return; }
+      if (guardFrames && node.localName === 'iframe') {
+        index.set(node, { frame: true });
+        return;
+      }
       // Keep all potential controls here, even those with ordinary labels.
       // The index below holds only live candidates and structural elements.
       recheck.add(node);
@@ -192,7 +199,8 @@
         index.clear(); hosts.clear(); dirty.clear();
         roots.clear(); roots.add(doc);
       }
-      const selector = [structure, ...groups.keys()].join(',');
+      const frameTargets = guardFrames ? new Set() : null;
+      const selector = [structure, ...groups.keys()].join(',') + (guardFrames ? ',iframe' : '');
       const modals = [], mains = [], matches = new Map(), overlays = new Map();
       let elements = 0, components = 0, actions = 0;
       // attachShadow on an existing element need not produce a mutation.
@@ -244,8 +252,20 @@
       }
       // Layout and input values can change without changing the indexed label.
       // Recheck all live candidates and modal ownership on every pass.
+      hasFrames = false;
       for (const [node, entry] of index) {
         if (!inPage(node)) { index.delete(node); continue; }
+        if (entry.frame) {
+          hasFrames = true;
+          checkFrame(node, frameTargets);
+          if (++elements >= batchElements || elements % 8 === 0 && now() >= deadline) {
+            yielded = true;
+            yield;
+            deadline = now() + batchMs;
+            elements = 0;
+          }
+          continue;
+        }
         if (entry.modal) modals.push(node);
         if (entry.main) mains.push(node);
         let candidate = false;
@@ -265,7 +285,28 @@
           overlays.clear();
         }
       }
-      return { modals, mains, matches, yielded };
+      return { modals, mains, matches, yielded, frameTargets };
+    }
+
+    // An invisible frame still takes real pointer and keyboard input. Its
+    // transparent wrapper can intercept the same click after the frame stops.
+    // Only include plain, single-child wrappers, never a content container.
+    function checkFrame(frame, targets) {
+      let opacity = 1, wrapper = true;
+      for (let node = frame, depth = 0; node && depth < 12; node = parentOf(node), depth++) {
+        const style = win.getComputedStyle(node);
+        if (node !== frame) wrapper &&= node.localName === 'div' && node.childNodes.length === 1 &&
+          !node.shadowRoot && !node.hasAttribute('role') && !node.isContentEditable;
+        opacity *= Number(style.opacity ?? 1);
+        if (opacity <= 0.05) {
+          targets.add(frame);
+          if (wrapper) targets.add(node);
+          return;
+        }
+      }
+    }
+    function frameAnimation(event) {
+      if (hasFrames && event.isTrusted && (event.type.startsWith('animation') || event.propertyName === 'opacity')) schedule();
     }
 
     // Cheap pre-check before the text policy: only an action inside a fixed or
@@ -427,7 +468,17 @@
           return;
         }
         scanJob = null;
-        const { modals, mains, matches, yielded } = step.value;
+        const { modals, mains, matches, yielded, frameTargets } = step.value;
+        if (frameTargets) {
+          for (const node of protectedFrames) if (!inPage(node) || !frameTargets.has(node)) {
+            node.removeAttribute('inert');
+            protectedFrames.delete(node);
+          }
+          for (const node of frameTargets) if (inPage(node) && !node.hasAttribute('inert')) {
+            node.setAttribute('inert', '');
+            protectedFrames.add(node);
+          }
+        }
         const desired = new Map();
         for (const [element, properties] of styles) if (!element.isConnected) {
           for (const [property, saved] of properties) if (element.style.getPropertyValue(property) === saved.value && element.style.getPropertyPriority(property) === 'important') {
@@ -536,6 +587,12 @@
     }
     function reset(next) {
       enabled = false;
+      if (guardFrames) {
+        for (const type of frameEvents) win.removeEventListener(type, frameAnimation, true);
+        for (const frame of protectedFrames) frame.removeAttribute('inert');
+        protectedFrames.clear();
+        guardFrames = hasFrames = false;
+      }
       // Rebuilding the index for an unrelated policy must not erase a
       // user's decision to open a dialog managed by a surviving policy.
       for (const rule of rules) if (!next.includes(rule)) rule.stop?.();
@@ -553,20 +610,22 @@
       hidden.clear();
     }
     function clear() { reset([]); }
-    function setRules(next, deeper = false) {
-      if (maximum === deeper && rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
+    function setRules(next, deeper = false, frames = false) {
+      if (maximum === deeper && guardFrames === frames && rules.length === next.length && rules.every((rule, i) => rule === next[i])) return;
       // Restore removed policies before re-evaluating the survivors. One engine
       // owns scroll/inert repairs, so overlapping protections cannot race.
       const previous = rules;
       reset(next);
       maximum = deeper === true;
+      guardFrames = frames === true;
+      if (guardFrames) for (const type of frameEvents) win.addEventListener(type, frameAnimation, true);
       rules = next.slice();
       for (const rule of rules) {
         if (!previous.includes(rule)) rule.start?.();
         if (!groups.has(rule.selector)) groups.set(rule.selector, []);
         groups.get(rule.selector).push(rule);
       }
-      enabled = rules.length > 0;
+      enabled = rules.length > 0 || guardFrames;
       if (enabled) scan();
     }
     return Object.freeze({ setRules, clear });

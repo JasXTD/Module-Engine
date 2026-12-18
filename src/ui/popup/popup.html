@@ -141,9 +141,16 @@
             <div class="layer-row sub" id="strictGuardRow" hidden>
               <div class="layer-info">
                 <span class="layer-name">Strict mode</span>
-                <span class="layer-desc" id="strictGuardScope" role="status">Also blocks new tabs, windows and downloads from this page</span>
+                <span class="layer-desc" id="strictGuardScope" role="status">Checking protection…</span>
               </div>
               <input type="checkbox" id="toggleStrictGuard" aria-label="Strict mode on this site" aria-describedby="strictGuardScope" disabled />
+            </div>
+            <div class="layer-row">
+              <div class="layer-info">
+                <span class="layer-name">Lockdown</span>
+                <span class="layer-desc" id="lockdownScope">Blocks third-party scripts and frames, forms, new windows and downloads. Reload after changing.</span>
+              </div>
+              <input type="checkbox" id="toggleLockdown" aria-label="Lockdown on this site" aria-describedby="lockdownScope" disabled />
             </div>
             <div class="layer-row">
               <div class="layer-info">
@@ -254,17 +261,17 @@
             </div>
             <div class="layer-row">
               <div class="layer-info">
-                <span class="layer-name">Deceptive install prompts</span>
-                <span class="layer-desc">Hides matching codec and extension prompts that demand installation to continue</span>
+                <span class="layer-name">Install and scam prompts</span>
+                <span class="layer-desc">Hides fake verification, support, browser update and installation prompts</span>
               </div>
-              <input type="checkbox" id="toggleInstallPrompts" aria-label="Hide deceptive install prompts" disabled />
+              <input type="checkbox" id="toggleInstallPrompts" aria-label="Hide deceptive install and scam prompts" disabled />
             </div>
             <div class="layer-row">
               <div class="layer-info">
-                <span class="layer-name">Deceptive play/download buttons</span>
-                <span class="layer-desc">Stops recognized ad buttons, outside links covering players and Play links to installers</span>
+                <span class="layer-name">Deceptive actions</span>
+                <span class="layer-desc">Blocks fake play, download and scam buttons. Warns about sensitive account access.</span>
               </div>
-              <input type="checkbox" id="toggleDeceptiveButtons" aria-label="Block deceptive play and download buttons" disabled />
+              <input type="checkbox" id="toggleDeceptiveButtons" aria-label="Block deceptive actions and warn about sensitive permissions" disabled />
             </div>
           </div>
           <a class="layer-desc layer-link" href="../lists/lists.html#promptExceptions" target="_blank">Manage prompt and button exceptions</a>

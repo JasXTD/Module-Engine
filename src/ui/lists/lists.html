@@ -40,6 +40,7 @@
           <li><a href="#listPaused">Paused sites</a></li>
           <li><a href="#listPopups">Pop-ups and redirects</a></li>
           <li><a href="#listStrict">Strict mode</a></li>
+          <li><a href="#listLockdown">Lockdown</a></li>
           <li><a href="#listMaximum">Maximum Protection</a></li>
           <li><a href="#cosmeticExceptions">Hiding disabled</a></li>
         </ul>
@@ -190,9 +191,17 @@
               <p class="muted empty" hidden>No Strict mode sites.</p>
             </section>
 
+        <section class="card" data-list="lockdownDomains" id="listLockdown">
+              <h2>Lockdown sites <span class="muted count"></span></h2>
+              <p class="muted">Includes Strict mode and the enabled Maximum checks. Blocks third-party scripts and frames, form submissions, new windows and downloads. Site scripts still run. Videos and sign-in may break. Covers subdomains. Reload open pages and check the popup for limited protection.</p>
+              <form class="add-form"><input type="text" maxlength="2048" placeholder="Site, e.g. example.com" aria-label="Site for Lockdown" required /><button type="submit">Enable Lockdown</button></form>
+              <div class="table-wrap"><table><thead><tr><th>Site</th><th>Covers</th><th>Action</th></tr></thead><tbody></tbody></table></div>
+              <p class="muted empty" hidden>No Lockdown sites.</p>
+            </section>
+
         <section class="card" data-list="maximumProtectionHosts" id="listMaximum">
               <h2>Maximum Protection <span class="muted count"></span></h2>
-              <p class="muted">Check more deeply for deceptive prompts and buttons on pages of this exact host, including their frames. Enter www.example.com and example.com separately. Uses more CPU. Pauses, exceptions and disabled filters still apply.</p>
+              <p class="muted">Check prompts and buttons more deeply on this exact host. With Deceptive actions enabled, this also guards invisible frames and stops scripted clipboard writes after reload. Enter www.example.com and example.com separately. Uses more CPU. Pauses, exceptions and disabled filters still apply.</p>
               <form class="add-form"><input type="text" maxlength="2048" placeholder="Exact host, e.g. www.example.com" aria-label="Exact host for Maximum Protection" autocomplete="off" spellcheck="false" /><button type="submit">Enable Maximum Protection</button></form>
               <div class="table-wrap"><table><thead><tr><th>Host</th><th>Covers</th><th>Action</th></tr></thead><tbody></tbody></table></div>
               <p class="muted empty" hidden>No hosts selected for deeper checks.</p>
@@ -200,7 +209,7 @@
 
         <section class="card" data-list="promptAllowedDomains" id="promptExceptions">
               <h2>Prompt and button exceptions <span class="muted count"></span></h2>
-              <p class="muted">Allow notification requests, install prompts and play/download actions on trusted sites and their subdomains. Ad blocking stays active. Reload for notification changes; existing browser permissions are unchanged.</p>
+              <p class="muted">Allow prompts and actions on trusted sites and subdomains. This also disables account warnings, invisible frame checks and clipboard protection. Ad blocking and Lockdown network rules stay active. Reload for notification and clipboard changes.</p>
               <form class="add-form"><input type="text" maxlength="2048" placeholder="Trusted site, e.g. example.com" aria-label="Site to allow prompts and buttons on" autocomplete="off" spellcheck="false" /><button type="submit">Allow site</button></form>
               <div class="table-wrap"><table><thead><tr><th>Site</th><th>Covers</th><th>Action</th></tr></thead><tbody></tbody></table></div>
               <p class="muted empty" hidden>No prompt or button exceptions.</p>

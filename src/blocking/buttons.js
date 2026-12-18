@@ -10,8 +10,22 @@
   const MESSAGES = Object.freeze({
     'ad-button': 'Module Engine blocked a play/download action inside an ad placement.',
     'player-overlay': 'Module Engine blocked an outside link covering the video player.',
-    'play-installer': 'Module Engine blocked a Play button linking to an installer or script.'
+    'play-installer': 'Module Engine blocked a Play button linking to an installer or script.',
+    verification: 'Module Engine blocked a suspicious verification step. Never run a command to prove you are human.',
+    support: 'Module Engine blocked a suspected support scam. Do not call the number or grant remote access.',
+    update: 'Module Engine blocked a suspected fake update. Use the browser’s own update menu.',
+    consent: 'Module Engine · This app requests sensitive account access. Check the app and the requested permissions before approving.'
   });
+
+  // Look only at the requested scopes on an authorization page. A request
+  // for broad access warrants a warning, never a verdict about the app.
+  function sensitiveGrant(location) {
+    if (!location || !/\/(?:authorize|dialog\/oauth|oauth2(?:\/v2)?\/auth)\/?$/i.test(location.pathname) ||
+        !location.search || location.search.length > 8192) return false;
+    const params = new URL(location.href).searchParams;
+    return Boolean(params.get('client_id')) && params.getAll('scope').some(value =>
+      value.split(/[\s,]+/).some(scope => /^(?:(?:https:\/\/(?:www\.googleapis\.com\/auth|graph\.microsoft\.com)\/)?(?:mail|gmail|drive|files|contacts|calendars?|directory|sites)(?:\.[a-z0-9_-]+)*|https:\/\/mail\.google\.com\/?|repo|admin:org)$/i.test(scope)));
+  }
 
   function actionKind(label) {
     if (typeof label !== 'string' || label.length > 160) return '';
@@ -87,16 +101,33 @@
         shadow.append(style, noticeText);
         doc.documentElement.append(notice);
       }
-      const text = `${MESSAGES[reason]} You can allow it using “Prompt & button protection” for this site in the extension.`;
+      const text = MESSAGES[reason] + (['ad-button','play-installer','player-overlay'].includes(reason)
+        ? ' You can allow it using “Prompt & button protection” for this site in the extension.' : '');
       if (noticeText.textContent !== text) noticeText.textContent = text;
       notice.setAttribute('data-module-engine-button-notice', reason);
       if (noticeTimer !== null) win.clearTimeout(noticeTimer);
-      noticeTimer = win.setTimeout(clearNotice, 6000);
+      noticeTimer = win.setTimeout(clearNotice, reason === 'consent' ? 15000 : 6000);
     }
 
-    function kindOf(action) {
+    // The overlay policy handles dialogs. Also stop matching inline controls
+    // and early activations before a scheduled overlay scan gets a turn.
+    function scamAt(action, label) {
+      const prompts = globalThis.BlockAdsPrompts;
+      if (!prompts?.scamAction(label)) return '';
+      let box = action;
+      for (let i = 0; box && i < (maximum ? 8 : 4); i++, box = box.parentElement) {
+        if (matches.call(box, BOUNDARY + ',pre,code') || isEditable(box)) break;
+        const message = prompts.promptText(box, true);
+        if (!message && box !== action) break;
+        const reason = prompts.scamReason(message, label);
+        if (reason) return reason;
+      }
+      return '';
+    }
+
+    function kindOf(action, text) {
       for (const value of [action.getAttribute('aria-label'), action.getAttribute('title'),
-        matches.call(action, 'input') ? action.value : null, shortText(action)]) {
+        matches.call(action, 'input') ? action.value : null, text]) {
         const kind = actionKind(value);
         if (kind) return kind;
       }
@@ -172,7 +203,8 @@
       if (path.some(node => node.nodeType === 1 && isEditable(node))) return '';
       const action = path.find(node => node.nodeType === 1 && matches.call(node, ACTION));
       if (!action || action.disabled) return '';
-      const kind = kindOf(action);
+      const text = shortText(action);
+      const kind = kindOf(action, text);
       const link = path.find(node => node.nodeType === 1 && matches.call(node, 'a[href]'));
       let external = false, installer = false;
       if (link) {
@@ -185,7 +217,8 @@
         }
       }
       return reasonFor({ kind, ad: Boolean(kind && inAdPlacement(action)), external,
-        overPlayer: external && overPlayer(action, link, event), installer });
+        overPlayer: external && overPlayer(action, link, event), installer }) ||
+        scamAt(action, text || action.getAttribute('aria-label') || (matches.call(action, 'input') ? action.value : ''));
     }
 
     function intercept(event) {
@@ -214,12 +247,14 @@
       win.addEventListener(type, intercept, { capture: true, passive: false });
     }
     function setEnabled(value, deeper = false) {
+      const wasEnabled = enabled;
       enabled = value === true && !failed;
       maximum = deeper === true;
       if (!enabled) clearNotice();
+      else if (!wasEnabled && win.top === win && sensitiveGrant(doc.location)) showNotice('consent');
     }
     return Object.freeze({ setEnabled, clear });
   }
 
-  globalThis.BlockAdsButtons = Object.freeze({ create, actionKind, installerDestination, reasonFor });
+  globalThis.BlockAdsButtons = Object.freeze({ create, actionKind, installerDestination, reasonFor, sensitiveGrant });
 })();

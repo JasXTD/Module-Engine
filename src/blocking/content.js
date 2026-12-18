@@ -282,7 +282,8 @@
         ...(state.enabled && !state.disableAll ? redditPolicies : []),
         state.notificationPrompts ? BlockAdsPrompts.notification : null,
         state.installPrompts ? BlockAdsPrompts.install : null
-      ].filter(Boolean), state.maximumProtection && (state.notificationPrompts || state.installPrompts));
+      ].filter(Boolean), state.maximumProtection && (state.notificationPrompts || state.installPrompts),
+        state.maximumProtection && state.deceptiveButtons);
       proceduralShield.setRules(state.enabled && !state.disableAll && state.procedural !== false ? state.proceduralRules || [] : []);
       setAdSignScanning(Boolean(state.flag));
       staticAllowed = Boolean(state.enabled && state.genericStatic);

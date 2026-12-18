@@ -74,7 +74,7 @@ These show the dark theme with the default lime accent in Chrome. The scripts ar
 - **Independent modules:** control ad blocking and userscripts separately, with per-site exceptions.
 - **[Translator](#translator)** translates selected text, a range of paragraphs or a whole page using a supported browser engine or your own local LLM server.
 - **Ad and tracker blocking:** seven community lists, [dynamic filtering](docs/USER_GUIDE.md#dynamic-filtering), custom network rules, page hiding and a visual element picker.
-- **Page protection** reduces pop-ups, unwanted prompts and deceptive play and download buttons. [Maximum Protection](docs/USER_GUIDE.md#maximum-protection) checks more deeply for prompts and buttons on exact hosts you choose. [Strict mode](#strict-mode) separately restricts new tabs, windows and downloads.
+- **Page protection** recognizes deceptive play and download buttons, fake verification instructions, support scams and browser update traps. It also warns about some sensitive account access requests. [Maximum Protection](docs/USER_GUIDE.md#maximum-protection) adds clipboard and invisible frame guards on selected hosts. [Lockdown](#lockdown) adds stricter site restrictions.
 - **Signed list updates** check once on browser launch or extension reload when enabled. Open **Rules** to check manually or change the settings for ad filters and the optional Reported Threats list. [Coverage and limits](docs/USER_GUIDE.md#controls-and-scope)
 - **Userscript manager:** create, import, organize and update scripts with reviewed site scopes and permissions, local values and cached dependencies. [Supported APIs](docs/USER_GUIDE.md#modules-and-userscripts).
 - **Editor tools:** syntax highlighting, error checks, metadata suggestions, tags, execution order and optional external-file editing.
@@ -137,6 +137,12 @@ If you [connect your own local LLM server](docs/USER_GUIDE.md#connect-your-own-l
 The site and its scripts can change the source text and read translations displayed on the page. Choose **Private translation** to keep the result off the site.
 
 **Review [userscript network access](docs/USER_GUIDE.md#userscript-http-requests) before connecting.** Allowing the extension's origin on your server can also allow requests from userscripts with HTTP or download access to that address. Those scripts can contact the server independently of Translator's site approvals.
+
+### Lockdown
+
+Add a site under **Rules → Lockdown** before visiting it, or switch on **This site → Lockdown** in the popup and reload. The site and its subdomains get Maximum Protection and Strict mode. Lockdown blocks third-party scripts and frames, form submissions, new windows and downloads. The site's own scripts can still run. Players that rely on external scripts or embedded frames, sign-in and checkout may break.
+
+Lockdown starts off. You can turn it off and reload to return to your saved settings. [Coverage, exceptions and service worker limits](docs/USER_GUIDE.md#lockdown)
 
 ### Strict mode
 

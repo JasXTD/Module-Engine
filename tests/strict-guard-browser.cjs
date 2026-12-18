@@ -226,7 +226,9 @@ async function verify({ browser, until, check, send, origin, requests, downloadD
       check(requests.includes('/guard/next/' + mode), mode + ': normal same-tab links still work');
       await browser.front(page);
       await browser.reload(popup);
-      await wait("!busy && toggleStrictGuard.checked && strictGuardScope.textContent.includes('Also blocks')");
+      // Firefox can restore checkbox state before the new popup has loaded
+      // settings. Require this document's verified snapshot and coverage probe.
+      await wait("!!currentSettings && strictStatusFor===currentSettings && !busy && toggleStrictGuard.checked && strictGuardScope.textContent.includes('Also blocks')");
       check(true, mode + ': the worker warning clears on a network document');
       if (mode === 'generated') {
         // Substitute only the reported hostname in an isolated loopback tab.

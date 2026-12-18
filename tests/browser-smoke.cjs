@@ -590,7 +590,8 @@ if (require.main === module) (async () => {
     sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(extension, file))).digest('hex');
   }
   const strictGuardOnly = process.argv.includes('--strict-guard-only');
-  const redditFixtures = strictGuardOnly ? [] : [await require('./reddit-browser.cjs').aliasFixture(extension)];
+  const siteProtectionOnly = process.argv.includes('--site-protection-only');
+  const redditFixtures = strictGuardOnly || siteProtectionOnly ? [] : [await require('./reddit-browser.cjs').aliasFixture(extension)];
   const youtubeFixtures = process.argv.includes('--youtube-only') ? await require('./youtube-browser.cjs').aliasFixture(extension) : [];
   const requests = [];
   // This proxy never resolves or forwards a destination. Every non-loopback
@@ -622,6 +623,7 @@ if (require.main === module) (async () => {
     if (require('./website-theme-browser.cjs').serve(req, res)) return;
     if (require('./scriptlets-browser.cjs').serve(req, res)) return;
     requests.push(req.url);
+    if (require('./site-protection-browser.cjs').serve(req, res)) return;
     if (require('./strict-guard-browser.cjs').serve(req, res)) return;
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Content-Type', 'text/html');
@@ -735,6 +737,18 @@ if (require.main === module) (async () => {
         'Firefox dotted path groups preserve the path boundary');
       for (const key of ['static','grouped','domain','pattern']) check(results[key].length && results[key + '.'].length, 'Firefox matches both DNS spellings for ' + key);
       if (process.argv.includes('--dns-only')) { evidence.success = true; return; }
+    }
+    if (siteProtectionOnly) {
+      await require('./site-protection-browser.cjs').verify({ browser, until, check, send, origin: new URL(fixtureUrl).origin,
+        requests, temporary, downloadDirectory });
+      check(!browser.events.some(event => event.method === 'Runtime.exceptionThrown' ||
+        event.method === 'log.entryAdded' && event.params.level === 'error' && event.params.type === 'javascript'),
+        'no uncaught JavaScript errors in site protection checks');
+      if (browser.consoleErrors) {
+        evidence.extensionErrors = await browser.consoleErrors();
+        check(!evidence.extensionErrors.length, 'no Firefox extension errors during site protection checks');
+      }
+      evidence.success = true; return;
     }
     if (strictGuardOnly) {
       await require('./strict-guard-browser.cjs').verify({ browser, until, check, send, origin: new URL(fixtureUrl).origin, requests, downloadDirectory, temporary });

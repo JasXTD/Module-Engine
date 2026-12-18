@@ -112,6 +112,7 @@ class Document extends Node {
       innerWidth: 1280, innerHeight: 800, scrollX: 0, scrollY: 0, scrollTo() {}, setTimeout: () => 0, clearTimeout() {},
       // Listeners by type, for tests that dispatch synthetic events themselves.
       listeners: new Map(), addEventListener(type, listener) { this.listeners.set(type, [...this.listeners.get(type) || [], listener]); },
+      removeEventListener(type, listener) { this.listeners.set(type, (this.listeners.get(type) || []).filter(item => item !== listener)); },
       // An element's own sheet values, overridden by its inline style, as in the cascade.
       getComputedStyle: element => {
         const values = { display: 'block', visibility: 'visible', position: 'static', pointerEvents: 'auto', touchAction: 'auto',
