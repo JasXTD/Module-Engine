@@ -1276,7 +1276,7 @@
       unwrap: metadata.unwrap, topLevelAwait: metadata.topLevelAwait, ...metadata.informational },
       uuid: script.id, injectInto: metadata.world === 'MAIN' ? 'page' : 'content', scriptMetaStr: metadata.metaStr,
       sandboxMode: 'dom', downloadMode: granted(metadata, 'download') ? 'browser' : 'disabled',
-      scriptWillUpdate: checks && policy.autoApply === true, scriptHandler: 'Module Engine', version: '1.11.0',
+      scriptWillUpdate: checks && policy.autoApply === true, scriptHandler: 'Module Engine', version: '1.11.1',
       scriptSource: script.source };
     // Site code can read page-world runtime data, so page-world GM_info gets
     // the identity-derived pageUUID. Content worlds keep the install ID.
